@@ -204,6 +204,14 @@ dart run tool/source_triage.dart <path-to-fjs.dll> <exported-sources.json>
 - The delivery notes in [`book_sources/README.md`](book_sources/README.md)
   record what each Windows run measured, and which rows were never executed.
 
+### Development checks
+
+During development, run the tests and checks for the affected modules. Before
+publishing a batch, verify the integrated tree against the delivery-phase matrix
+and drive the changed Windows product flows. Reuse results while the tested code
+and dependencies remain unchanged. Independent work can continue while CI runs;
+ticket closure and platform claims wait for their required evidence.
+
 ### Driving the UI
 
 The Windows app is reviewed by driving it, not by clicking on the machine's own

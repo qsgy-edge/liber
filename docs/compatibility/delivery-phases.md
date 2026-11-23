@@ -1,10 +1,8 @@
 # Delivery phases and acceptance gates
 
-Ticket: #8. Decided 2026-09-17; when this decision is published, the resolution
-comment on #8 becomes the record of the session and this document the durable
-copy future batches cite. An independent read-only review of the draft ran twice
-on the same day; its findings and their fixes go into that comment with the
-decision.
+This document defines the delivery phases and acceptance gates decided in #8.
+Tickets hold current execution status and evidence; the contracts below define
+what each completion claim requires.
 
 Inputs: [first-slice.md](first-slice.md) (#6),
 [book-source-differential-contract.md](book-source-differential-contract.md),
@@ -60,8 +58,6 @@ retain their boundaries.
    flow) and switch-source are product work built on the already-committed
    search/information/TOC stages; they produce no compatibility rows and close
    after the compatibility claim.
-7. **No P4 work now.** The five-platform shell is defined and sequenced; it is
-   not started in this session, and its build rows are not claimed as existing.
 
 ## Phase table
 

@@ -1,9 +1,12 @@
 {
+  "defaultProvider": "router",
+  "defaultModel": "auto",
   "subagents": {
+    "defaultProvider": "router",
+    "defaultModel": "router/auto",
     "agentOverrides": {
       "worker": {
-        "model": "mistral-vibe/deepseek-v4-1-flash-1017",
-        "thinking": "max"
+        "model": "router/auto"
       }
     }
   }
