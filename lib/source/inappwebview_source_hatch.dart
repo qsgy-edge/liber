@@ -64,12 +64,21 @@ class InAppWebViewSourceHatch implements SourceHatchSurface {
   ) async {
     final navigator = sourceHatchNavigatorKey.currentState;
     if (navigator == null) return SourceHatchAnswer.closed;
-    final answer = await navigator.push<SourceHatchAnswer>(
-      MaterialPageRoute<SourceHatchAnswer>(
-        builder: (context) => SourceHatchPage(request: request, stop: stop),
-      ),
+    final route = MaterialPageRoute<SourceHatchAnswer>(
+      builder: (context) => SourceHatchPage(request: request, stop: stop),
     );
-    return answer ?? SourceHatchAnswer.closed;
+    final answer = navigator.push(route);
+    unawaited(
+      stop.ended.then((_) {
+        if (!route.isActive) return;
+        if (route.isCurrent) {
+          navigator.pop(SourceHatchAnswer.ended);
+        } else {
+          navigator.removeRoute(route, SourceHatchAnswer.ended);
+        }
+      }),
+    );
+    return await answer ?? SourceHatchAnswer.closed;
   }
 
   /// Shows the confirmed page without waiting, which is the frozen
@@ -308,12 +317,6 @@ class SourceHatchPage extends StatefulWidget {
 class _SourceHatchPageState extends State<SourceHatchPage> {
   InAppWebViewController? _controller;
   late String _title = widget.request.title;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.stop?.ended.then((_) => _close(SourceHatchAnswer.ended));
-  }
 
   void _close(SourceHatchAnswer answer) {
     if (!mounted) return;

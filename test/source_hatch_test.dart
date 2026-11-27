@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_service.dart';
@@ -18,6 +19,27 @@ import 'package:liber/source/source_rate_limiter.dart';
 import 'native_library.dart';
 
 import 'l10n_support.dart';
+
+class _TestWebViewPlatform extends InAppWebViewPlatform {
+  @override
+  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
+    PlatformInAppWebViewWidgetCreationParams params,
+  ) => _TestWebViewWidget(params);
+}
+
+class _TestWebViewWidget extends PlatformInAppWebViewWidget {
+  _TestWebViewWidget(super.params) : super.implementation();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+
+  @override
+  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
+      throw UnimplementedError();
+
+  @override
+  void dispose() {}
+}
 
 class _RoutePushObserver extends NavigatorObserver {
   int pushes = 0;
@@ -725,11 +747,22 @@ void main() {
       return bytes!;
     }
 
-    Future<void> pumpApp(WidgetTester tester) async {
+    Future<void> pumpApp(
+      WidgetTester tester, {
+      NavigatorObserver? observer,
+    }) async {
+      final app = localizedApp(
+        navigatorKey: sourceHatchNavigatorKey,
+        home: const Scaffold(body: SizedBox()),
+      );
       await tester.pumpWidget(
-        localizedApp(
-          navigatorKey: sourceHatchNavigatorKey,
-          home: const Scaffold(body: SizedBox()),
+        MaterialApp(
+          navigatorKey: app.navigatorKey,
+          home: app.home,
+          locale: app.locale,
+          localizationsDelegates: app.localizationsDelegates,
+          supportedLocales: app.supportedLocales,
+          navigatorObservers: [?observer],
         ),
       );
       await tester.pump();
@@ -832,6 +865,137 @@ void main() {
       expect(find.text('Newer route'), findsOneWidget);
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(answer?.outcome, SourceHatchOutcome.refused);
+    });
+
+    testWidgets('stopping a covered waiting page preserves the newer route', (
+      tester,
+    ) async {
+      InAppWebViewPlatform.instance = _TestWebViewPlatform();
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      SourceHatchAnswer? answer;
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(request(kind: SourceHatchKind.waitingPage), stop)
+            .then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开页面'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SourceHatchPage), findsOneWidget);
+      final navigator = sourceHatchNavigatorKey.currentState!;
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Newer route')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+      expect(answer?.outcome, SourceHatchOutcome.ended);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(SourceHatchPage), findsNothing);
+    });
+
+    testWidgets('stopping a pushed waiting page before build removes it', (
+      tester,
+    ) async {
+      InAppWebViewPlatform.instance = _TestWebViewPlatform();
+      final observer = _RoutePushObserver();
+      await pumpApp(tester, observer: observer);
+      final stop = SourceHatchStop();
+      SourceHatchAnswer? answer;
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(request(kind: SourceHatchKind.waitingPage), stop)
+            .then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开页面'));
+      await tester.pump();
+      expect(observer.pushes, 3);
+      expect(find.byType(SourceHatchPage), findsNothing);
+      final navigator = sourceHatchNavigatorKey.currentState!;
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Newer route')),
+          ),
+        ),
+      );
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+      expect(answer?.outcome, SourceHatchOutcome.ended);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(SourceHatchPage), findsNothing);
+    });
+
+    testWidgets('a waiting page closes normally and ignores a later stop', (
+      tester,
+    ) async {
+      InAppWebViewPlatform.instance = _TestWebViewPlatform();
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      SourceHatchAnswer? answer;
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(request(kind: SourceHatchKind.waitingPage), stop)
+            .then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开页面'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('hatch-page-close')));
+      await tester.pumpAndSettle();
+      expect(answer?.outcome, SourceHatchOutcome.closed);
+      final navigator = sourceHatchNavigatorKey.currentState!;
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Newer route')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+    });
+
+    testWidgets('an active waiting page can finish or be stopped', (
+      tester,
+    ) async {
+      InAppWebViewPlatform.instance = _TestWebViewPlatform();
+      await pumpApp(tester);
+      for (final finish in [true, false]) {
+        final stop = SourceHatchStop();
+        SourceHatchAnswer? answer;
+        unawaited(
+          InAppWebViewSourceHatch()
+              .interact(request(kind: SourceHatchKind.waitingPage), stop)
+              .then((value) => answer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        if (finish) {
+          await tester.tap(find.byKey(const ValueKey('hatch-page-done')));
+        } else {
+          stop.end();
+        }
+        await tester.pumpAndSettle();
+        expect(
+          answer?.outcome,
+          finish ? SourceHatchOutcome.answered : SourceHatchOutcome.ended,
+        );
+        expect(find.byType(SourceHatchPage), findsNothing);
+      }
     });
 
     testWidgets('the confirmations buttons answer what they name', (
