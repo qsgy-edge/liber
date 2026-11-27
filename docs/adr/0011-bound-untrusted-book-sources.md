@@ -165,9 +165,12 @@ across those boundaries. Each operation still has its own view. The partition ke
 `localStorage` across views; a new view does not inherit `sessionStorage`. Unsaved trials have no durable
 partition.
 
-A partition survives a restart only when Liber can establish a systemd user scope for the installation.
-The runner must verify its admission to that scope before starting any WebKit workers that can write
-website data or opening an on-disk partition. Another launch cannot open the same partition while an
+On Linux, Liber claims exclusive ownership of the installation directory before opening its store,
+independently of systemd. This keeps deletion and WebView revocation in the same app process. The
+app lock does not establish that WebKit workers have exited. A partition survives a restart only
+when Liber can establish a systemd user scope for the installation. The runner must verify its
+admission to that scope before starting any WebKit workers that can write website data or opening
+an on-disk partition. Another launch cannot open the same partition while an
 older owner scope still contains a writer, even if the prior app process has exited. A busy scope is not
 an unavailable manager. When there is no usable scope, Liber still opens normally and gives each stored
 source a process-memory partition instead; it does not open, modify or reclaim any durable WebKit

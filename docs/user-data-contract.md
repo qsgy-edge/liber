@@ -264,7 +264,9 @@ an additional suffix. An explicit `LIBER_WORKSPACE_ROOT` build define or widget
 store accepts that resolved directory; its legacy `defaultRoot()` only resolves
 Windows `APPDATA`, so standalone tools on other platforms supply their own root.
 This directory holds installation data, independently of user-selected local
-book folders.
+book folders. On Linux, one Liber process owns an installation at a time, including
+without a systemd user scope. A second launch into the same directory reports that
+the installation is already open; separate installation directories can run in parallel.
 
 One database per space keeps the D9 query boundary literal. Engine-owned Linux website
 data is isolated under the owning space directory when the installation has a verified
