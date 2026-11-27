@@ -252,7 +252,8 @@ Relational, never a mask:
 ```
 <installation directory>/
   manifest.json             # installation level: space registry, format/version, UI prefs
-  spaces/<spaceId>/data.db   # everything the space owns
+  spaces/<spaceId>/data.db   # application-managed space data
+  spaces/<spaceId>/…         # Linux: WebKit-owned per-source website data (ADR 0011 §4)
 ```
 
 Application startup creates this directory on first use (#120). Windows keeps
@@ -265,8 +266,9 @@ Windows `APPDATA`, so standalone tools on other platforms supply their own root.
 This directory holds installation data, independently of user-selected local
 book folders.
 
-One database per space makes the D9 boundary literal: a space *is* a file, so a private
-space can later be encrypted as a unit.
+One database per space keeps the D9 query boundary literal. Engine-owned Linux website
+data is isolated under the owning space directory; any future private-space encryption
+must also cover it (ADR 0011 §4).
 
 Relational tables, no bitmasks: `sources`, `books`, `groups`, `book_groups`, `chapters`,
 `text_index` (the sparse byte↔code-unit anchors per local file), `progress`,
@@ -284,8 +286,8 @@ become transactions; a content cache later becomes a table with partial reads. L
 *Cost, stated plainly:* one native dependency and a migration discipline (D6). Native SQLite
 arrives through `package:sqlite3` v3 **hooks** — `sqlite3_flutter_libs` is end-of-life and
 must not be added — which downloads a pre-compiled, sha256-verified binary during the build,
-so the first build and CI need network. Encryption, when a private space arrives, is a
-three-line pubspec user-define (`sqlite3mc` or `sqlcipher`).
+so the first build and CI need network. A future private space needs both database
+and Linux website-data encryption; the encryption implementation is not decided.
 
 ### D6 — Versioning and upgrade *decided: drift owns the schema*
 

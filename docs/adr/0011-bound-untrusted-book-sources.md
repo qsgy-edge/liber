@@ -123,10 +123,9 @@ run yet, and the capability matrix records them as deferred gaps rather than as 
 
 ## 3. Host-surface state persists inside the space's store, and cookies are scoped to a source's own site
 
-`cookie.*`, `cache.*`, rule state and the source variables exist in the space's database (`data.db`, ADR 0007
-D5) — the same file the shelf and the sources live in, so a private space's later encryption covers them as a
-unit and no state file sits beside the store. Nothing about the shape changes for that: an encrypted space is
-an encrypted file, not a second store for runtime state. Implementation is #21.
+`cookie.*`, `cache.*`, rule state and the source variables live in the space's `data.db` (ADR 0007, #21),
+with the shelf and the sources. This is the application-managed state; Linux WebKit website data has its own
+storage boundary in §4.
 
 **Cookie keys become the registrable domain** (eTLD+1 through a public-suffix list; an IP literal stays itself),
 which is the baseline's own key — `CookieStore.kt:27` stores under `NetworkUtils.getSubDomain(url)`, and
@@ -157,8 +156,21 @@ and the baseline's global key space is not reproduced. What is *not* decided her
 ## 4. WebView and verification: headless where a page is the answer, user-confirmed where a person is
 
 The `webView` request option (with `webJs` and `webViewDelayTime`) is allowed: it is how a source reaches a
-page whose content only exists after scripts run, and it is executed headlessly through the platform adapter
-#2 owns, sharing the session cookie jar with the HTTP path, with a fixed timeout and http(s) only.
+page whose content only exists after scripts run. It is executed headlessly through the platform adapter #2
+owns, with a fixed timeout and HTTP(S) only. The HTTP session remains in the application jar (§3).
+
+**Linux website data (#139).** A stored source uses a WebKit-owned partition under its space directory,
+keyed by the exact stored source identity. Profiles are opened on demand and must not be shared across
+sources, spaces or installations. Each operation still has its own view. The same partition keeps native
+cookies across views; session cookies do not survive a process restart, and page `sessionStorage` does not
+carry into a new view. `localStorage` and native cookies that WebKit considers persistent may survive a
+restart. Unsaved trials have no durable partition. Deleting or re-pointing a source must revoke and reclaim
+its old partition, without copying its state to the new source. The partition is part of the space's cleanup
+and future encryption boundary, but it is not a Liber database, a backup field or a schema change.
+
+Native browser state is separate from the HTTP jar. Cookie handoff is an explicit, independently verified
+boundary when the reading flow needs it (#141); partition reuse does not grant HTTP cookie access or
+change the confirmation and TLS policy.
 
 `java.startBrowser`, `startBrowserAwait`, `getVerificationCode` and `openUrl` require the user's confirmation,
 naming the source and the URL, and the source waits with a timeout and a cancel path. The interaction has an
