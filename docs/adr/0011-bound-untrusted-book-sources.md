@@ -159,16 +159,26 @@ The `webView` request option (with `webJs` and `webViewDelayTime`) is allowed: i
 page whose content only exists after scripts run. It is executed headlessly through the platform adapter #2
 owns, with a fixed timeout and HTTP(S) only. The HTTP session remains in the application jar (§3).
 
-**Linux website data (#139).** A stored source uses a WebKit-owned partition under its space directory,
-keyed by the exact stored source identity. Profiles are opened on demand and must not be shared across
-sources, spaces or installations. Each operation still has its own view. The same partition keeps native
-cookies across views; session cookies do not survive a process restart, and page `sessionStorage` does not
-carry into a new view. `localStorage` and native cookies that WebKit considers persistent may survive a
-restart. Unsaved trials have no durable partition. Deleting or re-pointing a source immediately revokes
-its old partition; re-importing that source starts with an empty partition and never reuses the retired
-path. Reclaim retired files only after verifying that WebKit can no longer write to them. The partition is
-part of the space's cleanup and future encryption boundary, but it is not a Liber database, a backup field
-or a schema change.
+**Linux website data (#139).** A stored source has a WebKit-owned partition identified by its owning
+installation, space and exact stored source identity. Profiles are opened on demand and must not be shared
+across those boundaries. Each operation still has its own view. The partition keeps native cookies and
+`localStorage` across views; a new view does not inherit `sessionStorage`. Unsaved trials have no durable
+partition.
+
+A partition survives a restart only when Liber can establish a systemd user scope for the installation.
+The runner must verify its admission to that scope before starting any WebKit workers that can write
+website data or opening an on-disk partition. Another launch cannot open the same partition while an
+older owner scope still contains a writer, even if the prior app process has exited. A busy scope is not
+an unavailable manager. When there is no usable scope, Liber still opens normally and gives each stored
+source a process-memory partition instead; it does not open, modify or reclaim any durable WebKit
+profile. Managed restarts retain WebKit's persistent cookies and `localStorage`, not session cookies.
+No system service, administrator access, or system configuration change is required.
+
+Deleting or re-pointing a source immediately revokes its old partition, including when only memory
+profiles are available. Re-importing that source starts empty and never reuses the retired path. Reclaim
+retired files only after verifying that WebKit can no longer write to them. Durable profiles live under
+the owning space directory and are covered by space cleanup and any future private-space encryption.
+Native website data is not a Liber database, a backup field or a schema change.
 
 Native browser state is separate from the HTTP jar. Cookie handoff is an explicit, independently verified
 boundary when the reading flow needs it (#141); partition reuse does not grant HTTP cookie access or

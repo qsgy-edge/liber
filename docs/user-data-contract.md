@@ -267,8 +267,10 @@ This directory holds installation data, independently of user-selected local
 book folders.
 
 One database per space keeps the D9 query boundary literal. Engine-owned Linux website
-data is isolated under the owning space directory; any future private-space encryption
-must also cover it (ADR 0011 §4).
+data is isolated under the owning space directory when the installation has a verified
+systemd user scope. Without one, the browser uses process memory and leaves any existing
+durable website data unopened. Space cleanup and any future private-space encryption
+must also cover durable website data (ADR 0011 §4).
 
 Relational tables, no bitmasks: `sources`, `books`, `groups`, `book_groups`, `chapters`,
 `text_index` (the sparse byte↔code-unit anchors per local file), `progress`,
