@@ -110,6 +110,36 @@ class InAppWebViewSourceHatch implements SourceHatchSurface {
   }
 }
 
+DialogRoute<T> _pushSourceHatchDialog<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  SourceHatchStop? stop,
+  T? stoppedResult,
+}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = DialogRoute<T>(
+    context: context,
+    builder: builder,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    barrierColor:
+        DialogTheme.of(context).barrierColor ??
+        Theme.of(context).dialogTheme.barrierColor ??
+        Colors.black54,
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+  );
+  unawaited(navigator.push(route));
+  // The wait can end before the dialog builder runs, or while another route
+  // covers it. Only this dialog belongs to the stop.
+  if (stop != null) {
+    unawaited(
+      stop.ended.then((_) {
+        if (route.isActive) route.navigator?.removeRoute(route, stoppedResult);
+      }),
+    );
+  }
+  return route;
+}
+
 /// The confirmation one hatch asks before anything is shown.
 ///
 /// It names the source and the address, states whether the source will wait, and
@@ -128,20 +158,11 @@ Future<bool> showSourceHatchConfirmation(
       ? request.sourceRef
       : request.sourceName;
   final image = request.kind == SourceHatchKind.waitingImage;
-  final confirmed = await showDialog<bool>(
-    context: context,
+  final route = _pushSourceHatchDialog<bool>(
+    context,
+    stop: stop,
+    stoppedResult: false,
     builder: (context) {
-      if (stop != null) {
-        unawaited(
-          stop.ended.then((_) {
-            if (!context.mounted) return;
-            final route = ModalRoute.of(context);
-            if (route != null && route.isActive) {
-              route.navigator?.removeRoute(route, false);
-            }
-          }),
-        );
-      }
       final l10n = AppLocalizations.of(context);
       final wait = request.waits ? l10n.hatchWaits : l10n.hatchDoesNotWait;
       return AlertDialog(
@@ -165,7 +186,7 @@ Future<bool> showSourceHatchConfirmation(
       );
     },
   );
-  return confirmed ?? false;
+  return await route.popped ?? false;
 }
 
 /// Whether the confirmed page may load [host] despite the certificate the engine
@@ -204,86 +225,68 @@ Future<SourceHatchAnswer> showSourceHatchImageDialog(
   required SourceHatchImage image,
   required SourceHatchStop stop,
 }) async {
-  final controller = TextEditingController();
   final name = request.sourceName.isEmpty
       ? request.sourceRef
       : request.sourceName;
-  ModalRoute<dynamic>? dialogRoute;
-  try {
-    final answer = await showDialog<SourceHatchAnswer>(
-      context: context,
-      builder: (context) {
-        if (dialogRoute == null) {
-          dialogRoute = ModalRoute.of(context);
-          final route = dialogRoute;
-          unawaited(
-            stop.ended.then((_) {
-              if (route != null && route.isActive) {
-                route.navigator?.removeRoute(route);
-              }
-            }),
-          );
-        }
-        final l10n = AppLocalizations.of(context);
-        return AlertDialog(
-          title: Text(l10n.hatchCodeTitle),
-          content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l10n.hatchSource(name)),
-                  const SizedBox(height: 8),
-                  if (image.bytes != null)
-                    Image.memory(
-                      Uint8List.fromList(image.bytes!),
-                      key: const ValueKey('hatch-image'),
-                    )
-                  else
-                    Text(
-                      l10n.hatchImageFailed(image.failure),
-                      key: const ValueKey('hatch-image-failure'),
-                    ),
-                  const SizedBox(height: 8),
-                  SelectableText(request.url),
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const ValueKey('hatch-code'),
-                    controller: controller,
-                    autofocus: true,
-                    decoration: InputDecoration(labelText: l10n.hatchAnswer),
+  TextEditingController? codeController;
+  final route = _pushSourceHatchDialog<SourceHatchAnswer>(
+    context,
+    stop: stop,
+    builder: (context) {
+      final controller = codeController ??= TextEditingController();
+      final l10n = AppLocalizations.of(context);
+      return AlertDialog(
+        title: Text(l10n.hatchCodeTitle),
+        content: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.hatchSource(name)),
+                const SizedBox(height: 8),
+                if (image.bytes != null)
+                  Image.memory(
+                    Uint8List.fromList(image.bytes!),
+                    key: const ValueKey('hatch-image'),
+                  )
+                else
+                  Text(
+                    l10n.hatchImageFailed(image.failure),
+                    key: const ValueKey('hatch-image-failure'),
                   ),
-                ],
-              ),
+                const SizedBox(height: 8),
+                SelectableText(request.url),
+                const SizedBox(height: 12),
+                TextField(
+                  key: const ValueKey('hatch-code'),
+                  controller: controller,
+                  autofocus: true,
+                  decoration: InputDecoration(labelText: l10n.hatchAnswer),
+                ),
+              ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(SourceHatchAnswer.closed),
-              child: Text(l10n.cancel),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(SourceHatchAnswer.closed),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(
+              SourceHatchAnswer(SourceHatchOutcome.answered, controller.text),
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(
-                SourceHatchAnswer(SourceHatchOutcome.answered, controller.text),
-              ),
-              child: Text(l10n.confirm),
-            ),
-          ],
-        );
-      },
-    );
-    return answer ?? SourceHatchAnswer.closed;
-  } finally {
-    final route = dialogRoute;
-    if (route != null) {
-      unawaited(route.completed.then((_) => controller.dispose()));
-    } else {
-      controller.dispose();
-    }
-  }
+            child: Text(l10n.confirm),
+          ),
+        ],
+      );
+    },
+  );
+  unawaited(route.completed.then((_) => codeController?.dispose()));
+  return await route.popped ?? SourceHatchAnswer.closed;
 }
 
 /// One confirmed page: the platform engine in a route the user can close.

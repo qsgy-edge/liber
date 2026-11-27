@@ -784,6 +784,30 @@ void main() {
       expect(find.byType(SourceHatchPage), findsNothing);
     });
 
+    testWidgets('stopping a pushed confirmation before build shows no prompt', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      final navigator = sourceHatchNavigatorKey.currentState!;
+      final prompt = find.byType(AlertDialog);
+      SourceHatchAnswer? answer;
+      expect(navigator.canPop(), isFalse);
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(request(), stop)
+            .then((value) => answer = value),
+      );
+      expect(navigator.canPop(), isTrue);
+      expect(prompt, findsNothing);
+
+      stop.end();
+      await tester.pump();
+      expect(prompt, findsNothing);
+      await tester.pumpAndSettle();
+      expect(answer?.outcome, SourceHatchOutcome.refused);
+    });
+
     testWidgets('stopping a covered confirmation preserves the newer route', (
       tester,
     ) async {
@@ -980,6 +1004,49 @@ void main() {
       expect(find.byKey(const ValueKey('hatch-code')), findsNothing);
       expect(answer?.outcome, SourceHatchOutcome.closed);
     });
+
+    testWidgets(
+      'stopping a pushed image dialog before build shows no code field',
+      (tester) async {
+        await pumpApp(tester);
+        final stop = SourceHatchStop();
+        final fetch = Completer<SourceHatchImage>();
+        final navigator = sourceHatchNavigatorKey.currentState!;
+        final code = find.byKey(const ValueKey('hatch-code'));
+        SourceHatchAnswer? answer;
+        unawaited(
+          InAppWebViewSourceHatch()
+              .interact(
+                SourceHatchRequest(
+                  member: 'java.getVerificationCode',
+                  kind: SourceHatchKind.waitingImage,
+                  sourceRef: 'http://source.test',
+                  sourceName: '验证源',
+                  url: _pageUrl,
+                  fetchImage: () => fetch.future,
+                ),
+                stop,
+              )
+              .then((value) => answer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('显示图片'));
+        await tester.pumpAndSettle();
+        expect(navigator.canPop(), isFalse);
+
+        fetch.complete(const SourceHatchImage.failed('offline'));
+        // Flush the completed fetch and route push, but do not build a frame.
+        await tester.idle();
+        expect(navigator.canPop(), isTrue);
+        expect(code, findsNothing);
+
+        stop.end();
+        await tester.pump();
+        expect(code, findsNothing);
+        await tester.pumpAndSettle();
+        expect(answer?.outcome, SourceHatchOutcome.closed);
+      },
+    );
 
     testWidgets('both dialogs fit the window they are shown in', (
       tester,
