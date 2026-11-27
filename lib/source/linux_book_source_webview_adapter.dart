@@ -16,6 +16,7 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
   LinuxBookSourceWebViewAdapter(this._scope);
 
   static const _channel = MethodChannel('liber/linux_book_source_webview');
+  static const _maxSnifferPatternBytes = 4 * 1024;
   static int _nextId = 0;
 
   final BookSourceWebViewAdapterFactory _scope;
@@ -47,14 +48,30 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
   }
 
   Map<String, Object> _arguments(SourceWebViewRequest request) {
-    if (request.sourceRegex?.trim().isNotEmpty ?? false) {
-      throw UnsupportedError('Linux WebView does not support sourceRegex');
-    }
-    if (request.overrideUrlRegex?.trim().isNotEmpty ?? false) {
-      throw UnsupportedError('Linux WebView does not support overrideUrlRegex');
-    }
+    final sourceRegex = _activeRegex(request.sourceRegex);
+    final overrideUrlRegex = _activeRegex(request.overrideUrlRegex);
+    final regex = sourceRegex ?? overrideUrlRegex;
     final html = request.html?.isEmpty == true ? null : request.html;
     final url = request.url;
+    final script = request.javaScript;
+    if (regex != null) {
+      if (sourceRegex != null && overrideUrlRegex != null) {
+        throw UnsupportedError(
+          'Linux WebView supports only one of sourceRegex or overrideUrlRegex',
+        );
+      }
+      final option = sourceRegex != null ? 'sourceRegex' : 'overrideUrlRegex';
+      if (html != null || (script?.isNotEmpty ?? false)) {
+        throw UnsupportedError(
+          'Linux WebView $option requires a direct GET without inline HTML or '
+          'supplied JavaScript',
+        );
+      }
+      if (regex.length > _maxSnifferPatternBytes ||
+          utf8.encode(regex).length > _maxSnifferPatternBytes) {
+        throw ArgumentError('Linux WebView $option exceeds 4096 UTF-8 bytes');
+      }
+    }
     if (html != null && request.encoding.toLowerCase() != 'utf-8') {
       throw UnsupportedError('Linux WebView inline HTML requires UTF-8');
     }
@@ -82,16 +99,18 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
           if (html == null) headers[entry.key] = entry.value;
       }
     }
-    final script = request.javaScript;
     final args = <String, Object>{
       'id': _id,
       'url': url ?? '',
       'html': ?html,
       'headers': headers,
       'userAgent': userAgent ?? _scope.userAgent,
-      'script': script == null || script.isEmpty
-          ? 'document.documentElement.outerHTML'
-          : script,
+      if (regex == null)
+        'script': script == null || script.isEmpty
+            ? 'document.documentElement.outerHTML'
+            : script,
+      'sourceRegex': ?sourceRegex,
+      'overrideUrlRegex': ?overrideUrlRegex,
       'delayTime': request.delayTime,
     };
     // Flutter's Linux codec exposes strings to native code as C strings.
@@ -102,6 +121,9 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
     }
     return args;
   }
+
+  static String? _activeRegex(String? value) =>
+      value == null || value.trim().isEmpty ? null : value;
 
   static bool _containsNul(String value) => value.contains('\u0000');
 
