@@ -106,6 +106,17 @@ export PATH="$HOME/.local/share/liber/flutter-3.44.6/bin:$HOME/.cargo/bin:$PATH"
 This affects only that shell; it does not edit shell startup files. The script is
 not run by CI or as part of a lane.
 
+The Linux runner can build the hidden Book Source WebView when pkg-config
+finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
+`libwebkit2gtk-4.1-dev` on Ubuntu). A build with the adapter requires the system
+WebKitGTK runtime; it is not bundled. Without the development package, the app
+shell still builds and only rendered requests report `SourceWebViewUnavailable`.
+This slice uses an ephemeral profile per request and rejects invalid TLS
+certificates without offering a saved exception. It does not share browser state
+or support resource sniffing, navigation-override matching, non-UTF-8 inline
+HTML, or a visible Linux verification page. Linux native compatibility still
+requires independent execution.
+
 ```bash
 flutter pub get --enforce-lockfile
 flutter run -d windows          # the application
