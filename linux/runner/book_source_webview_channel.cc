@@ -1,0 +1,586 @@
+#include "book_source_webview_channel.h"
+
+#include <libsoup/soup.h>
+#include <webkit2/webkit2.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace {
+
+constexpr char kChannel[] = "liber/linux_book_source_webview";
+constexpr guint kTimeoutMs = 60000;
+constexpr guint kEvalIntervalMs = 1000;
+constexpr int kEvalRetries = 31;
+constexpr size_t kMaxTextBytes = 8 * 1024 * 1024;
+constexpr size_t kMaxOptionBytes = 64 * 1024;
+
+bool IsWebUrl(const char* url) {
+  if (!url || strlen(url) > kMaxOptionBytes) return false;
+  g_autoptr(GUri) uri = g_uri_parse(url, G_URI_FLAGS_NONE, nullptr);
+  if (!uri) return false;
+  const char* scheme = g_uri_get_scheme(uri);
+  const char* host = g_uri_get_host(uri);
+  // ADR 0011 accepts LAN and loopback as well as public addresses.
+  return host && *host &&
+         (g_strcmp0(scheme, "http") == 0 || g_strcmp0(scheme, "https") == 0);
+}
+
+bool IsHeaderValue(const char* text) {
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text);
+       *p; ++p) {
+    if ((*p < 0x20 && *p != '\t') || *p == 0x7f) return false;
+  }
+  return true;
+}
+
+bool IsHeaderName(const char* name) {
+  if (!*name) return false;
+  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(name);
+       *p; ++p) {
+    if (!g_ascii_isalnum(*p) && !strchr("!#$%&'*+-.^_`|~", *p)) return false;
+  }
+  return true;
+}
+
+const char* Text(FlValue* value) {
+  return value && fl_value_get_type(value) == FL_VALUE_TYPE_STRING
+             ? fl_value_get_string(value)
+             : nullptr;
+}
+
+struct Request {
+  std::string url;
+  bool is_inline = false;
+  std::string html;
+  std::string script;
+  std::string user_agent;
+  std::map<std::string, std::string> headers;
+  guint delay_ms = 0;
+};
+
+const char* ReadRequest(FlValue* args, Request* request) {
+  const char* url = Text(fl_value_lookup_string(args, "url"));
+  const char* script = Text(fl_value_lookup_string(args, "script"));
+  const char* agent = Text(fl_value_lookup_string(args, "userAgent"));
+  FlValue* html_value = fl_value_lookup_string(args, "html");
+  const char* html = Text(html_value);
+  FlValue* headers = fl_value_lookup_string(args, "headers");
+  FlValue* delay = fl_value_lookup_string(args, "delayTime");
+  if (!url || !script || !agent || (html_value && !html) || !headers ||
+      !delay || fl_value_get_type(headers) != FL_VALUE_TYPE_MAP ||
+      fl_value_get_type(delay) != FL_VALUE_TYPE_INT) {
+    return "Malformed Linux WebView request";
+  }
+  if ((*url && !IsWebUrl(url)) || (!*url && !html)) {
+    return "Linux WebView requires an HTTP(S) URL or inline HTML";
+  }
+  if (strlen(script) > kMaxOptionBytes || strlen(agent) > kMaxOptionBytes ||
+      (html && strlen(html) > kMaxTextBytes) || !IsHeaderValue(agent)) {
+    return "Linux WebView request exceeds input limits or has an invalid "
+           "User-Agent";
+  }
+  request->url = url;
+  request->is_inline = html != nullptr;
+  if (html) request->html = html;
+  request->script = script;
+  request->user_agent = agent;
+  request->delay_ms = static_cast<guint>(std::max<int64_t>(
+      0,
+      std::min<int64_t>(kTimeoutMs - kEvalIntervalMs, fl_value_get_int(delay)) +
+          kEvalIntervalMs));
+  size_t header_bytes = 0;
+  for (size_t i = 0; i < fl_value_get_length(headers); ++i) {
+    const char* name = Text(fl_value_get_map_key(headers, i));
+    const char* value = Text(fl_value_get_map_value(headers, i));
+    if (!name || !value || !IsHeaderName(name) || !IsHeaderValue(value)) {
+      return "Invalid Linux WebView request header";
+    }
+    if (g_ascii_strcasecmp(name, "Cookie") == 0) continue;
+    // The engine owns request framing and the User-Agent setting, not source
+    // headers. Do not let custom headers change the wire method or framing.
+    g_autofree char* lower = g_ascii_strdown(name, -1);
+    for (const char* forbidden :
+         {"host", "connection", "content-length", "transfer-encoding",
+          "upgrade", "user-agent", "cookie2", "proxy-connection"}) {
+      if (strcmp(lower, forbidden) == 0) {
+        return "Linux WebView does not accept engine-controlled headers";
+      }
+    }
+    header_bytes += strlen(name) + strlen(value);
+    if (header_bytes > kMaxOptionBytes)
+      return "Linux WebView headers too large";
+    if (html) return "Linux WebView inline HTML has no request headers";
+    request->headers[lower] = value;
+  }
+  return nullptr;
+}
+
+class Operation;
+using Operations = std::map<int64_t, std::shared_ptr<Operation>>;
+
+class Operation : public std::enable_shared_from_this<Operation> {
+ public:
+  Operation(Operations& operations, int64_t id, Request request)
+      : operations_(operations), id_(id), request_(std::move(request)) {}
+
+  ~Operation() {
+    ClearTimer(&deadline_);
+    ClearTimer(&finish_timer_);
+    StopEvaluation();
+    if (view_) {
+      g_signal_handlers_disconnect_by_data(view_, this);
+      webkit_web_view_stop_loading(view_);
+    }
+    if (window_) {
+      gtk_widget_destroy(window_);
+      g_object_unref(window_);
+    }
+    // The load reply is the terminal acknowledgement, after releasing the view.
+    if (call_) {
+      if (result_) {
+        fl_method_call_respond_success(call_, result_, nullptr);
+      } else {
+        fl_method_call_respond_error(call_, error_code_, error_message_.c_str(),
+                                     nullptr, nullptr);
+      }
+      g_object_unref(call_);
+    }
+    if (result_) fl_value_unref(result_);
+  }
+
+  void Create() {
+    // A mapped offscreen container lets WebKit execute page timers without
+    // showing a window or parenting the browser into Flutter's widget tree.
+    window_ = GTK_WIDGET(g_object_ref_sink(gtk_offscreen_window_new()));
+    g_autoptr(WebKitWebContext) context = webkit_web_context_new_ephemeral();
+    webkit_website_data_manager_set_tls_errors_policy(
+        webkit_web_context_get_website_data_manager(context),
+        WEBKIT_TLS_ERRORS_POLICY_FAIL);
+    g_signal_connect(context, "download-started", G_CALLBACK(CancelDownload),
+                     nullptr);
+    view_ = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(context));
+    auto* settings = webkit_web_view_get_settings(view_);
+    webkit_settings_set_user_agent(settings, request_.user_agent.c_str());
+    webkit_settings_set_enable_developer_extras(settings, FALSE);
+    webkit_settings_set_allow_file_access_from_file_urls(settings, FALSE);
+    webkit_settings_set_allow_universal_access_from_file_urls(settings, FALSE);
+    webkit_settings_set_javascript_can_open_windows_automatically(settings,
+                                                                  FALSE);
+    g_signal_connect(view_, "decide-policy", G_CALLBACK(DecidePolicy), this);
+    g_signal_connect(view_, "load-changed", G_CALLBACK(LoadChanged), this);
+    g_signal_connect(view_, "load-failed", G_CALLBACK(LoadFailed), this);
+    g_signal_connect(view_, "load-failed-with-tls-errors",
+                     G_CALLBACK(TlsFailed), this);
+    g_signal_connect(view_, "web-process-terminated", G_CALLBACK(ProcessEnded),
+                     this);
+    g_signal_connect(view_, "permission-request", G_CALLBACK(DenyPermission),
+                     this);
+    g_signal_connect(view_, "run-file-chooser", G_CALLBACK(CancelFileChooser),
+                     this);
+    g_signal_connect(view_, "authenticate", G_CALLBACK(CancelAuthentication),
+                     this);
+    g_signal_connect(view_, "script-dialog", G_CALLBACK(DismissDialog), this);
+    gtk_container_add(GTK_CONTAINER(window_), GTK_WIDGET(view_));
+    gtk_widget_show_all(window_);
+    deadline_ = g_timeout_add(kTimeoutMs, OnDeadline, this);
+  }
+
+  bool Load(FlMethodCall* call) {
+    if (call_ || finish_timer_) return false;
+    call_ = FL_METHOD_CALL(g_object_ref(call));
+    if (request_.is_inline) {
+      webkit_web_view_load_html(
+          view_, request_.html.c_str(),
+          request_.url.empty() ? nullptr : request_.url.c_str());
+      std::string().swap(request_.html);
+    } else {
+      g_autoptr(WebKitURIRequest) request =
+          webkit_uri_request_new(request_.url.c_str());
+      auto* headers = webkit_uri_request_get_http_headers(request);
+      if (!headers) {
+        Fail("invalidRequest", "WebKitGTK could not create an HTTP(S) request");
+        return true;
+      }
+      for (const auto& header : request_.headers) {
+        soup_message_headers_replace(headers, header.first.c_str(),
+                                     header.second.c_str());
+      }
+      webkit_web_view_load_request(view_, request);
+      request_.headers.clear();
+    }
+    return true;
+  }
+
+  void Cancel() {
+    if (result_) fl_value_unref(std::exchange(result_, nullptr));
+    error_code_ = "cancelled";
+    error_message_ = "Linux WebView cancelled";
+  }
+
+ private:
+  struct Evaluation {
+    std::weak_ptr<Operation> operation;
+    uint64_t navigation;
+  };
+
+  static void ClearTimer(guint* timer) {
+    if (*timer) g_source_remove(std::exchange(*timer, 0));
+  }
+
+  void StopEvaluation() {
+    ClearTimer(&eval_timer_);
+    if (eval_cancellable_) {
+      g_cancellable_cancel(eval_cancellable_);
+      g_clear_object(&eval_cancellable_);
+    }
+  }
+
+  void Finish() {
+    ClearTimer(&deadline_);
+    StopEvaluation();
+    // Don't destroy the emitting WebView from inside a policy or load signal.
+    finish_timer_ = g_idle_add_full(
+        G_PRIORITY_DEFAULT,
+        [](gpointer data) -> gboolean {
+          auto* self = static_cast<Operation*>(data);
+          self->finish_timer_ = 0;
+          const int64_t id = self->id_;
+          self->operations_.erase(id);
+          return G_SOURCE_REMOVE;
+        },
+        this, nullptr);
+  }
+
+  void Fail(const char* code, const char* message) {
+    if (finish_timer_) return;
+    error_code_ = code;
+    error_message_ = message;
+    Finish();
+  }
+
+  static gboolean OnDeadline(gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    self->deadline_ = 0;
+    self->Fail("timeout", "Linux WebView timed out");
+    return G_SOURCE_REMOVE;
+  }
+
+  static gboolean DecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
+                               WebKitPolicyDecisionType type, gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    if (self->finish_timer_ ||
+        type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+      webkit_policy_decision_ignore(decision);
+      return TRUE;
+    }
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+      auto* action = webkit_navigation_policy_decision_get_navigation_action(
+          WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+      auto* request = webkit_navigation_action_get_request(action);
+      const char* url = webkit_uri_request_get_uri(request);
+      // about:blank is browser-internal, including the no-base inline load.
+      if (!IsWebUrl(url) && g_strcmp0(url, "about:blank") != 0) {
+        webkit_policy_decision_ignore(decision);
+        return TRUE;
+      }
+    } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+      auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+      auto* headers = webkit_uri_response_get_http_headers(
+          webkit_response_policy_decision_get_response(response));
+      g_autofree char* disposition = nullptr;
+      if (headers) {
+        soup_message_headers_get_content_disposition(headers, &disposition,
+                                                     nullptr);
+      }
+      if (!webkit_response_policy_decision_is_mime_type_supported(response) ||
+          (disposition && g_ascii_strcasecmp(disposition, "attachment") == 0)) {
+        webkit_policy_decision_ignore(decision);
+        if (webkit_response_policy_decision_is_main_frame_main_resource(
+                response)) {
+          self->Fail("unsupportedDocument",
+                     "Linux WebView does not open downloads");
+        }
+        return TRUE;
+      }
+    }
+    return FALSE;
+  }
+
+  bool IsPageUrl(const char* uri) const {
+    return IsWebUrl(uri) || (request_.is_inline && request_.url.empty() &&
+                             g_strcmp0(uri, "about:blank") == 0);
+  }
+
+  static void LoadChanged(WebKitWebView* view, WebKitLoadEvent event,
+                          gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    if (!self->call_ || self->finish_timer_) return;
+    const char* uri = webkit_web_view_get_uri(view);
+    switch (event) {
+      case WEBKIT_LOAD_STARTED:
+        ++self->navigation_;
+        self->StopEvaluation();
+        self->committed_ = false;
+        self->load_failed_ = false;
+        break;
+      case WEBKIT_LOAD_REDIRECTED:
+        self->redirected_ = true;
+        break;
+      case WEBKIT_LOAD_COMMITTED:
+        if (!self->IsPageUrl(uri)) {
+          self->Fail("blockedNavigation",
+                     "Linux WebView committed a non-HTTP(S) URL");
+          return;
+        }
+        if (!self->previous_url_.empty() && self->previous_url_ != uri) {
+          self->redirected_ = true;
+        }
+        self->previous_url_ = uri;
+        self->committed_ = true;
+        break;
+      case WEBKIT_LOAD_FINISHED:
+        // Render committed HTTP failures (e.g. 404/500) as documents. A
+        // network failure also delivers FINISHED, but must never evaluate.
+        if (self->committed_ && !self->load_failed_) {
+          self->ScheduleEvaluation(self->request_.delay_ms);
+        }
+        break;
+    }
+  }
+
+  static gboolean LoadFailed(WebKitWebView*, WebKitLoadEvent, const gchar*,
+                             GError* error, gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    self->load_failed_ = true;
+    // A superseding navigation can cancel the previous load; its STARTED will
+    // reset the generation and only the newly committed page can be evaluated.
+    if (!g_error_matches(error, WEBKIT_NETWORK_ERROR,
+                         WEBKIT_NETWORK_ERROR_CANCELLED) &&
+        !g_error_matches(
+            error, WEBKIT_POLICY_ERROR,
+            WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)) {
+      self->Fail("networkFailure", "Linux WebView could not load the page");
+    }
+    return TRUE;  // Never substitute a native error page for a network failure.
+  }
+
+  static gboolean TlsFailed(WebKitWebView*, const gchar* uri, GTlsCertificate*,
+                            GTlsCertificateFlags, gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    g_autoptr(GUri) url =
+        IsWebUrl(uri) ? g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr) : nullptr;
+    std::string message = "Linux WebView rejected the server certificate";
+    if (url) message += std::string(" for ") + g_uri_get_host(url);
+    self->Fail("tlsRejected", message.c_str());
+    return TRUE;
+  }
+
+  static void ProcessEnded(WebKitWebView*, WebKitWebProcessTerminationReason,
+                           gpointer data) {
+    static_cast<Operation*>(data)->Fail("rendererFailure",
+                                        "Linux WebView renderer terminated");
+  }
+
+  static void CancelDownload(WebKitWebContext*, WebKitDownload* download,
+                             gpointer) {
+    webkit_download_cancel(download);
+  }
+
+  static gboolean DenyPermission(WebKitWebView*,
+                                 WebKitPermissionRequest* request, gpointer) {
+    webkit_permission_request_deny(request);
+    return TRUE;
+  }
+
+  static gboolean CancelFileChooser(WebKitWebView*,
+                                    WebKitFileChooserRequest* request,
+                                    gpointer) {
+    webkit_file_chooser_request_cancel(request);
+    return TRUE;
+  }
+
+  static gboolean CancelAuthentication(WebKitWebView*,
+                                       WebKitAuthenticationRequest* request,
+                                       gpointer) {
+    webkit_authentication_request_cancel(request);
+    return TRUE;
+  }
+
+  static gboolean DismissDialog(WebKitWebView*, WebKitScriptDialog*, gpointer) {
+    // Returning handled with no retained dialog prevents GTK dialogs and leaves
+    // WebKit's default (unconfirmed) result in place.
+    return TRUE;
+  }
+
+  void ScheduleEvaluation(guint delay_ms) {
+    ClearTimer(&eval_timer_);
+    eval_timer_ = g_timeout_add(
+        delay_ms,
+        [](gpointer data) -> gboolean {
+          auto* self = static_cast<Operation*>(data);
+          self->eval_timer_ = 0;
+          self->eval_cancellable_ = g_cancellable_new();
+          webkit_web_view_evaluate_javascript(
+              self->view_, self->request_.script.c_str(), -1, nullptr, nullptr,
+              self->eval_cancellable_, Evaluated,
+              new Evaluation{self->shared_from_this(), self->navigation_});
+          return G_SOURCE_REMOVE;
+        },
+        this);
+  }
+
+  static void Evaluated(GObject* object, GAsyncResult* result, gpointer data) {
+    std::unique_ptr<Evaluation> evaluation(static_cast<Evaluation*>(data));
+    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(
+        WEBKIT_WEB_VIEW(object), result, nullptr);
+    auto self = evaluation->operation.lock();
+    if (!self || self->finish_timer_ ||
+        evaluation->navigation != self->navigation_)
+      return;
+    g_clear_object(&self->eval_cancellable_);
+    g_autoptr(GBytes) body =
+        value && !jsc_value_is_null(value) && !jsc_value_is_undefined(value)
+            ? jsc_value_to_string_as_bytes(value)
+            : nullptr;
+    if (!body) {
+      if (self->retries_++ < kEvalRetries) {
+        self->ScheduleEvaluation(kEvalIntervalMs);
+      } else {
+        self->Fail("jsTimeout",
+                   "Linux WebView JavaScript exhausted its retry budget");
+      }
+      return;
+    }
+    gsize length = 0;
+    const auto* bytes =
+        static_cast<const uint8_t*>(g_bytes_get_data(body, &length));
+    if (length > kMaxTextBytes) {
+      self->Fail("resultTooLarge", "Linux WebView result exceeds 8 MiB");
+      return;
+    }
+    const char* uri = webkit_web_view_get_uri(self->view_);
+    if (!self->IsPageUrl(uri)) {
+      self->Fail("blockedNavigation",
+                 "Linux WebView result requires an HTTP(S) URL");
+      return;
+    }
+    self->result_ = fl_value_new_map();
+    fl_value_set_string_take(self->result_, "url", fl_value_new_string(uri));
+    fl_value_set_string_take(self->result_, "body",
+                             fl_value_new_uint8_list(bytes, length));
+    fl_value_set_string_take(self->result_, "redirected",
+                             fl_value_new_bool(self->redirected_));
+    self->Finish();
+  }
+
+  Operations& operations_;
+  const int64_t id_;
+  Request request_;
+  GtkWidget* window_ = nullptr;
+  WebKitWebView* view_ = nullptr;  // Owned by window_.
+  FlMethodCall* call_ = nullptr;
+  GCancellable* eval_cancellable_ = nullptr;
+  guint deadline_ = 0;
+  guint eval_timer_ = 0;
+  guint finish_timer_ = 0;
+  uint64_t navigation_ = 0;
+  int retries_ = 0;
+  bool committed_ = false;
+  bool load_failed_ = false;
+  bool redirected_ = false;
+  std::string previous_url_;
+  FlValue* result_ = nullptr;
+  const char* error_code_ = "cancelled";
+  std::string error_message_ = "Linux WebView cancelled";
+};
+
+struct Channel {
+  FlMethodChannel* channel;
+  Operations operations;
+
+  ~Channel() { g_object_unref(channel); }
+};
+
+void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+  auto& operations = static_cast<Channel*>(data)->operations;
+  const char* method = fl_method_call_get_name(call);
+  FlValue* args = fl_method_call_get_args(call);
+  const bool create = strcmp(method, "create") == 0;
+  const bool load = strcmp(method, "load") == 0;
+  if (!create && !load && strcmp(method, "cancel") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  FlValue* key = args;
+  if (create) {
+    key = args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP
+              ? fl_value_lookup_string(args, "id")
+              : nullptr;
+  }
+  if (!key || fl_value_get_type(key) != FL_VALUE_TYPE_INT ||
+      fl_value_get_int(key) <= 0) {
+    fl_method_call_respond_error(call, "invalidRequest",
+                                 "Invalid Linux WebView operation ID", nullptr,
+                                 nullptr);
+    return;
+  }
+  int64_t id = fl_value_get_int(key);
+  auto found = operations.find(id);
+  if (create) {
+    Request request;
+    const char* error = found != operations.end()
+                            ? "Duplicate Linux WebView operation ID"
+                            : ReadRequest(args, &request);
+    if (error) {
+      fl_method_call_respond_error(call, "invalidRequest", error, nullptr,
+                                   nullptr);
+      return;
+    }
+    auto operation =
+        std::make_shared<Operation>(operations, id, std::move(request));
+    operations.emplace(id, operation);
+    operation->Create();
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (load) {
+    if (found == operations.end() || !found->second->Load(call)) {
+      fl_method_call_respond_error(
+          call, "cancelled",
+          "Linux WebView operation is not available for loading", nullptr,
+          nullptr);
+    }
+  } else {
+    if (found != operations.end()) {
+      found->second->Cancel();
+      operations.erase(found);
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+}
+
+void CloseChannel(GtkWidget*, gpointer data) {
+  auto* owner = static_cast<Channel*>(data);
+  fl_method_channel_set_method_call_handler(owner->channel, nullptr, nullptr,
+                                            nullptr);
+  owner->operations.clear();
+}
+
+}  // namespace
+
+void RegisterBookSourceWebViewChannel(GtkWindow* window,
+                                      FlBinaryMessenger* messenger) {
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  auto* owner = new Channel{
+      fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec)), {}};
+  fl_method_channel_set_method_call_handler(owner->channel, HandleCall, owner,
+                                            nullptr);
+  g_signal_connect_data(
+      window, "destroy", G_CALLBACK(CloseChannel), owner,
+      [](gpointer data, GClosure*) { delete static_cast<Channel*>(data); },
+      static_cast<GConnectFlags>(0));
+}

@@ -1,0 +1,190 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+
+import 'book_source_webview_adapter.dart';
+
+void installLinuxBookSourceWebViewAdapter() {
+  BookSourceWebViewAdapterFactory.engineBinding =
+      LinuxBookSourceWebViewAdapter.new;
+}
+
+/// One GTK-thread operation in the Linux runner. Each native view owns an
+/// ephemeral profile; neither cookies nor TLS exceptions cross operations.
+class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
+  LinuxBookSourceWebViewAdapter(this._scope);
+
+  static const _channel = MethodChannel('liber/linux_book_source_webview');
+  static int _nextId = 0;
+
+  final BookSourceWebViewAdapterFactory _scope;
+  final int _id = ++_nextId;
+  Completer<SourceWebViewResponse>? _pending;
+  Timer? _deadline;
+  bool _disposed = false;
+  bool _createSent = false;
+  bool _hasWebView = false;
+
+  @override
+  bool get isDisposed => _disposed;
+
+  @override
+  bool get hasWebView => _hasWebView;
+
+  @override
+  Future<SourceWebViewResponse> load(SourceWebViewRequest request) {
+    if (_disposed) return Future.error(const SourceWebViewCancelled());
+    if (_pending != null) {
+      return Future.error(StateError('A Linux WebView adapter loads once'));
+    }
+    final pending = _pending = Completer<SourceWebViewResponse>();
+    _deadline = Timer(const Duration(seconds: 60), () {
+      _finish(error: const SourceWebViewTimeout());
+    });
+    unawaited(_load(request));
+    return pending.future;
+  }
+
+  Map<String, Object> _arguments(SourceWebViewRequest request) {
+    if (request.sourceRegex?.trim().isNotEmpty ?? false) {
+      throw UnsupportedError('Linux WebView does not support sourceRegex');
+    }
+    if (request.overrideUrlRegex?.trim().isNotEmpty ?? false) {
+      throw UnsupportedError('Linux WebView does not support overrideUrlRegex');
+    }
+    final html = request.html;
+    final url = request.url;
+    if (html != null && request.encoding.toLowerCase() != 'utf-8') {
+      throw UnsupportedError('Linux WebView inline HTML requires UTF-8');
+    }
+    if (url != null && url.isNotEmpty) {
+      final parsed = Uri.tryParse(url);
+      if (parsed == null ||
+          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+          parsed.host.isEmpty) {
+        throw ArgumentError('Linux WebView requires an HTTP(S) URL');
+      }
+    } else if (html == null) {
+      throw ArgumentError('Linux WebView requires a URL or inline HTML');
+    }
+    final headers = <String, String>{};
+    String? userAgent;
+    for (final entry in request.headers.entries) {
+      switch (entry.key.toLowerCase()) {
+        case 'cookie':
+          break;
+        case 'user-agent':
+          userAgent ??= entry.value;
+        default:
+          // Only a direct GET generates a first request here. POST headers were
+          // used on the HTTP bootstrap, not on the returned HTML document.
+          if (html == null) headers[entry.key] = entry.value;
+      }
+    }
+    final script = request.javaScript;
+    final args = <String, Object>{
+      'id': _id,
+      'url': url ?? '',
+      'html': ?html,
+      'headers': headers,
+      'userAgent': userAgent ?? _scope.userAgent,
+      'script': script == null || script.isEmpty
+          ? 'document.documentElement.outerHTML'
+          : script,
+      'delayTime': request.delayTime,
+    };
+    // Flutter's Linux codec exposes strings to native code as C strings.
+    if (args.values.whereType<String>().any(_containsNul) ||
+        headers.keys.any(_containsNul) ||
+        headers.values.any(_containsNul)) {
+      throw ArgumentError('Linux WebView inputs cannot contain NUL');
+    }
+    return args;
+  }
+
+  static bool _containsNul(String value) => value.contains('\u0000');
+
+  Future<void> _load(SourceWebViewRequest request) async {
+    try {
+      final args = _arguments(request);
+      _createSent = true;
+      await _channel.invokeMethod<void>('create', args);
+      if (_disposed) return;
+      _hasWebView = true;
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'load',
+        _id,
+      );
+      if (_disposed) return;
+      _createSent = false; // Native load completion follows native teardown.
+      final pageUrl = result!['url'] as String;
+      final body = utf8.decode(result['body'] as Uint8List);
+      _finish(
+        response: result['redirected'] == true
+            ? SourceWebViewResponse.redirected(
+                pageUrl: pageUrl,
+                originUrl: request.url?.isNotEmpty == true
+                    ? request.url!
+                    : pageUrl,
+                body: body,
+              )
+            : SourceWebViewResponse.page(pageUrl, body),
+      );
+    } on MissingPluginException {
+      _createSent = false;
+      _finish(error: const SourceWebViewUnavailable());
+    } on PlatformException catch (error) {
+      _createSent = false;
+      _finish(
+        error: switch (error.code) {
+          'timeout' => const SourceWebViewTimeout(),
+          'jsTimeout' => const SourceWebViewJsTimeout(),
+          'cancelled' => const SourceWebViewCancelled(),
+          // In particular, tlsRejected is NOT a certificate failure which
+          // could enter the shared prompt-and-persist exception flow.
+          _ => error,
+        },
+      );
+    } catch (error, stack) {
+      _finish(error: error, stack: stack);
+    }
+  }
+
+  @override
+  void destroy() => _finish(error: const SourceWebViewCancelled());
+
+  void _finish({
+    SourceWebViewResponse? response,
+    Object? error,
+    StackTrace? stack,
+  }) {
+    if (_disposed) return;
+    _disposed = true;
+    _hasWebView = false;
+    _deadline?.cancel();
+    _deadline = null;
+    if (_createSent) {
+      _createSent = false;
+      // MethodChannel is FIFO: cancel works even when create has not answered.
+      unawaited(_cancelNative());
+    }
+    final pending = _pending;
+    _pending = null;
+    if (error != null) {
+      pending?.completeError(error, stack);
+    } else {
+      pending?.complete(response!);
+    }
+  }
+
+  Future<void> _cancelNative() async {
+    try {
+      await _channel.invokeMethod<void>('cancel', _id);
+    } on MissingPluginException {
+      // There is no native operation in a build without WebKitGTK.
+    } on PlatformException {
+      // Native also owns the deadline and tears down on the GTK window's close.
+    }
+  }
+}

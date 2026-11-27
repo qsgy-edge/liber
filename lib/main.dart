@@ -25,6 +25,7 @@ import 'source/content_processing.dart';
 import 'source/http_source_transport.dart';
 import 'source/inappwebview_book_source_adapter.dart';
 import 'source/inappwebview_source_hatch.dart';
+import 'source/linux_book_source_webview_adapter.dart';
 import 'source/source_login.dart';
 import 'source/source_login_dialog.dart';
 import 'source/source_trial_page.dart';
@@ -60,7 +61,11 @@ void main() {
 /// Dart VM, and keeps the install single-sourced instead of copied per
 /// entry point.
 void installApplicationBindings() {
-  installInAppWebViewBookSourceAdapter();
+  if (!kIsWeb && Platform.isLinux) {
+    installLinuxBookSourceWebViewAdapter();
+  } else {
+    installInAppWebViewBookSourceAdapter();
+  }
   installInAppWebViewSourceHatch();
 }
 

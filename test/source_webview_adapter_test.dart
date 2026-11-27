@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_pipeline.dart' show SourceChapter;
@@ -7,7 +9,9 @@ import 'package:liber/source/book_source_service.dart';
 import 'package:liber/source/book_source_webview_adapter.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/js_source_runtime.dart';
+import 'package:liber/source/linux_book_source_webview_adapter.dart';
 import 'package:liber/source/source_host_state.dart';
+import 'package:liber/source/source_url_rules.dart';
 import 'package:liber/store/shelf.dart';
 
 import 'native_library.dart';
@@ -121,6 +125,9 @@ const _renderedBook =
     '<div class="item"><h3><a href="/book/">rendered book</a></h3></div>';
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  _linuxChannelTests(binding.defaultBinaryMessenger);
+
   setUpAll(
     () => InProcessSourceScriptRuntime.initialize(
       libraryPath: nativeLibraryPath(),
@@ -642,6 +649,319 @@ void main() {
     expect(
       runtime.messages.where((message) => message.kind == 'refused'),
       hasLength(members.length),
+    );
+  });
+}
+
+void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
+  // This exercises the Dart binding/messenger contract, not GTK or WebKitGTK.
+  const channel = MethodChannel('liber/linux_book_source_webview');
+  const start = 'http://127.0.0.1:34001/start';
+  const target = 'http://127.0.0.1:34001/final/index';
+  const get = SourceWebViewRequest(url: start);
+
+  LinuxBookSourceWebViewAdapter adapter() => LinuxBookSourceWebViewAdapter(
+    BookSourceWebViewAdapterFactory(sourceRef: start, userAgent: 'scope UA'),
+  );
+
+  Map<String, Object> page(
+    String url,
+    String body, {
+    bool redirected = false,
+  }) => {
+    'url': url,
+    'body': Uint8List.fromList(utf8.encode(body)),
+    'redirected': redirected,
+  };
+
+  group('Linux WebView channel', () {
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    test(
+      'factory binding sends direct GET headers and maps final DOM',
+      () async {
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'load'
+              ? page(target, '<html>rendered\u0000正文</html>', redirected: true)
+              : null;
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final view = BookSourceWebViewAdapterFactory(sourceRef: start).create();
+        final result = await view.load(
+          const SourceWebViewRequest(
+            url: start,
+            headers: {
+              'CoOkIe': 'do not send',
+              'uSeR-aGeNt': 'configured UA',
+              'X-Source': 'reading',
+            },
+            delayTime: 10,
+          ),
+        );
+        final request = calls.first.arguments as Map;
+        expect(request, {
+          'id': calls.last.arguments,
+          'url': start,
+          'headers': {'X-Source': 'reading'},
+          'userAgent': 'configured UA',
+          'script': 'document.documentElement.outerHTML',
+          'delayTime': 10,
+        });
+        expect(result.url, target);
+        expect(result.priorUrl, start);
+        expect(result.priorCode, 302);
+        expect(result.body, '<html>rendered\u0000正文</html>');
+        expect(view.isDisposed, isTrue);
+        expect(view.hasWebView, isFalse);
+        view.destroy();
+        expect(calls.map((c) => c.method), ['create', 'load']);
+      },
+    );
+
+    test(
+      'POST-bootstrap HTML uses the response URL and configured script',
+      () async {
+        Map? request;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'create') request = call.arguments as Map;
+          return call.method == 'load' ? page(target, 'rendered') : null;
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final loaded = await loadSourceWebView(
+          factory: BookSourceWebViewAdapterFactory(
+            sourceRef: start,
+            userAgent: 'scope UA',
+          ),
+          options: const SourceUrlOptions(webJs: 'document.title'),
+          url: Uri.parse(start),
+          method: 'POST',
+          headers: {'X-Bootstrap': 'already sent over HTTP'},
+          cancellation: SourceCancellation(),
+          bootstrap: () async => SourceHttpResponse(
+            url: Uri.parse(target),
+            body: '<title>rendered</title>',
+            statusCode: 200,
+            headers: const {},
+          ),
+        );
+        expect(request, containsPair('url', target));
+        expect(request, containsPair('html', '<title>rendered</title>'));
+        expect(request, containsPair('headers', isEmpty));
+        expect(request, containsPair('userAgent', 'scope UA'));
+        expect(request, containsPair('script', 'document.title'));
+        expect(loaded, (url: Uri.parse(target), body: 'rendered'));
+      },
+    );
+
+    test(
+      'inline HTML without a base keeps the frozen placeholder URL',
+      () async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'create') {
+            expect(call.arguments, containsPair('url', ''));
+            expect(call.arguments, containsPair('html', '<p>inline</p>'));
+          }
+          return call.method == 'load' ? page('about:blank', '') : null;
+        });
+        final result = await adapter().load(
+          const SourceWebViewRequest(html: '<p>inline</p>', javaScript: "''"),
+        );
+        expect(result.url, 'http://localhost/');
+        expect(result.body, '');
+      },
+    );
+
+    test('missing native module fails by name only on rendered use', () async {
+      final view = adapter();
+      await expectLater(
+        view.load(get),
+        throwsA(isA<SourceWebViewUnavailable>()),
+      );
+      expect(view.isDisposed, isTrue);
+      expect(view.hasWebView, isFalse);
+    });
+
+    test(
+      'rejects unsupported or non-HTTP(S) requests before creation',
+      () async {
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          return null;
+        });
+        const unsupported = {
+          'sourceRegex': SourceWebViewRequest(url: start, sourceRegex: '.+'),
+          'overrideUrlRegex': SourceWebViewRequest(
+            url: start,
+            overrideUrlRegex: '.+',
+          ),
+          'UTF-8': SourceWebViewRequest(html: '<p>inline</p>', encoding: 'GBK'),
+        };
+        for (final entry in unsupported.entries) {
+          await expectLater(
+            adapter().load(entry.value),
+            throwsA(
+              isA<UnsupportedError>().having(
+                (e) => e.message,
+                'message',
+                contains(entry.key),
+              ),
+            ),
+          );
+        }
+        for (final url in [
+          'file:///tmp/source',
+          'content://provider/page',
+          'https:/missing-host',
+        ]) {
+          await expectLater(
+            adapter().load(SourceWebViewRequest(url: url)),
+            throwsArgumentError,
+          );
+        }
+        expect(calls, isEmpty);
+      },
+    );
+
+    test(
+      'cancel before create or while its acknowledgement is pending',
+      () async {
+        final calls = <MethodCall>[];
+        final create = Completer<void>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'create') await create.future;
+          return null;
+        });
+        final neverCreated = adapter()..destroy();
+        await expectLater(
+          neverCreated.load(get),
+          throwsA(isA<SourceWebViewCancelled>()),
+        );
+        expect(calls, isEmpty);
+
+        final view = adapter();
+        final result = view.load(get);
+        final cancelled = expectLater(
+          result,
+          throwsA(isA<SourceWebViewCancelled>()),
+        );
+        expect(view.hasWebView, isFalse);
+        view.destroy();
+        view.destroy();
+        await cancelled;
+        create.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(calls.map((c) => c.method), ['create', 'cancel']);
+        expect(calls.last.arguments, (calls.first.arguments as Map)['id']);
+        expect(view.hasWebView, isFalse);
+      },
+    );
+
+    test(
+      'cancel during native evaluation leaves the sibling operation intact',
+      () async {
+        final loading = <int, Completer<Object?>>{};
+        final cancelledIds = <int>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'load':
+              return (loading[call.arguments as int] = Completer<Object?>())
+                  .future;
+            case 'cancel':
+              cancelledIds.add(call.arguments as int);
+          }
+          return null;
+        });
+        final first = adapter();
+        final second = adapter();
+        final firstLoad = first.load(get);
+        final secondLoad = second.load(get);
+        await Future<void>.delayed(Duration.zero);
+        expect(loading, hasLength(2));
+        expect(first.hasWebView && second.hasWebView, isTrue);
+        final cancelled = expectLater(
+          firstLoad,
+          throwsA(isA<SourceWebViewCancelled>()),
+        );
+        first.destroy();
+        await cancelled;
+        expect(cancelledIds, [loading.keys.first]);
+        loading.values.first.complete(page(start, 'late'));
+        expect(first.isDisposed, isTrue);
+        expect(first.hasWebView, isFalse);
+        expect(second.hasWebView, isTrue);
+        loading.values.last.complete(page(target, 'sibling'));
+        expect((await secondLoad).body, 'sibling');
+        expect(second.isDisposed, isTrue);
+      },
+    );
+
+    testWidgets(
+      'total timeout cancels the native load and ignores its late reply',
+      (tester) async {
+        final calls = <MethodCall>[];
+        final load = Completer<Object?>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'load' ? load.future : null;
+        });
+        final view = adapter();
+        final timedOut = expectLater(
+          view.load(get),
+          throwsA(isA<SourceWebViewTimeout>()),
+        );
+        await tester.pump();
+        expect(view.hasWebView, isTrue);
+        await tester.pump(const Duration(seconds: 60));
+        await timedOut;
+        expect(calls.map((c) => c.method), ['create', 'load', 'cancel']);
+        expect(calls.last.arguments, calls[1].arguments);
+        load.complete(page(start, 'late'));
+        await tester.pump();
+        expect(view.isDisposed, isTrue);
+        expect(view.hasWebView, isFalse);
+      },
+    );
+
+    test(
+      'terminal replies keep renderable HTTP, network and TLS distinct',
+      () async {
+        String? failure;
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method != 'load') return null;
+          if (failure != null) throw PlatformException(code: failure);
+          return page(start, 'rendered HTTP 500 body');
+        });
+        expect((await adapter().load(get)).body, 'rendered HTTP 500 body');
+        for (final code in [
+          'networkFailure',
+          'tlsRejected',
+          'resultTooLarge',
+        ]) {
+          failure = code;
+          final view = adapter();
+          await expectLater(
+            view.load(get),
+            throwsA(
+              isA<PlatformException>().having((e) => e.code, 'code', code),
+            ),
+          );
+          expect(view.isDisposed, isTrue);
+          expect(view.hasWebView, isFalse);
+        }
+        failure = 'jsTimeout';
+        await expectLater(
+          adapter().load(get),
+          throwsA(isA<SourceWebViewJsTimeout>()),
+        );
+        // These are replies from a natively settled and removed operation.
+        expect(calls, isNot(contains('cancel')));
+      },
     );
   });
 }
