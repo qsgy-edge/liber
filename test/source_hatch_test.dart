@@ -19,6 +19,15 @@ import 'native_library.dart';
 
 import 'l10n_support.dart';
 
+class _RoutePushObserver extends NavigatorObserver {
+  int pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushes++;
+  }
+}
+
 /// The confirmation surface a test installs: it records what the runtime asked
 /// for — naming the source, the member and the address — and answers what the
 /// test programs, so refuse, answer, timeout and cancel are all driven without a
@@ -775,6 +784,32 @@ void main() {
       expect(find.byType(SourceHatchPage), findsNothing);
     });
 
+    testWidgets('stopping a covered confirmation preserves the newer route', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      SourceHatchAnswer? answer;
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(request(), stop)
+            .then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: sourceHatchNavigatorKey.currentContext!,
+          builder: (_) => const AlertDialog(title: Text('Newer route')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(answer?.outcome, SourceHatchOutcome.refused);
+    });
+
     testWidgets('the confirmations buttons answer what they name', (
       tester,
     ) async {
@@ -832,6 +867,118 @@ void main() {
       await tester.pump();
       expect(answer?.outcome, SourceHatchOutcome.answered);
       expect(answer?.text, '测试码');
+    });
+
+    testWidgets('stopping a covered image preserves the newer route', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      SourceHatchAnswer? answer;
+      unawaited(
+        showSourceHatchImageDialog(
+          sourceHatchNavigatorKey.currentContext!,
+          request: request(kind: SourceHatchKind.waitingImage),
+          image: const SourceHatchImage.failed('offline'),
+          stop: stop,
+        ).then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: sourceHatchNavigatorKey.currentContext!,
+          builder: (_) => const AlertDialog(title: Text('Newer route')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(answer?.outcome, SourceHatchOutcome.closed);
+    });
+
+    testWidgets('a late image stop does not close a newer route', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final stop = SourceHatchStop();
+      unawaited(
+        showSourceHatchImageDialog(
+          sourceHatchNavigatorKey.currentContext!,
+          request: request(kind: SourceHatchKind.waitingImage),
+          image: const SourceHatchImage.failed('offline'),
+          stop: stop,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: sourceHatchNavigatorKey.currentContext!,
+          builder: (_) => const AlertDialog(title: Text('Newer route')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stop.end();
+      await tester.pumpAndSettle();
+      expect(find.text('Newer route'), findsOneWidget);
+    });
+
+    testWidgets('a stopped image fetch never presents a late dialog', (
+      tester,
+    ) async {
+      final app = localizedApp(home: const Scaffold());
+      final observer = _RoutePushObserver();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: sourceHatchNavigatorKey,
+          locale: app.locale,
+          localizationsDelegates: app.localizationsDelegates,
+          supportedLocales: app.supportedLocales,
+          navigatorObservers: [observer],
+          home: const Scaffold(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final stop = SourceHatchStop();
+      final fetch = Completer<SourceHatchImage>();
+      SourceHatchAnswer? answer;
+      unawaited(
+        InAppWebViewSourceHatch()
+            .interact(
+              SourceHatchRequest(
+                member: 'java.getVerificationCode',
+                kind: SourceHatchKind.waitingImage,
+                sourceRef: 'http://source.test',
+                sourceName: '验证源',
+                url: _pageUrl,
+                fetchImage: () => fetch.future,
+              ),
+              stop,
+            )
+            .then((value) => answer = value),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('显示图片'));
+      await tester.pumpAndSettle();
+      stop.end();
+      unawaited(
+        showDialog<void>(
+          context: sourceHatchNavigatorKey.currentContext!,
+          builder: (_) => const AlertDialog(title: Text('Newer route')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final pushesBeforeFetch = observer.pushes;
+      fetch.complete(const SourceHatchImage.failed('offline'));
+      await tester.pumpAndSettle();
+      expect(observer.pushes, pushesBeforeFetch);
+      expect(find.text('Newer route'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const ValueKey('hatch-code')), findsNothing);
+      expect(answer?.outcome, SourceHatchOutcome.closed);
     });
 
     testWidgets('both dialogs fit the window they are shown in', (

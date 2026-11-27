@@ -100,7 +100,7 @@ class InAppWebViewSourceHatch implements SourceHatchSurface {
     // the source's own headers and cookies, so it is the user's agreement that
     // lets the fetch happen.
     final image = await request.fetchImage!();
-    if (!context.mounted) return SourceHatchAnswer.closed;
+    if (!context.mounted || stop.isEnded) return SourceHatchAnswer.closed;
     return await showSourceHatchImageDialog(
       context,
       request: request,
@@ -134,7 +134,11 @@ Future<bool> showSourceHatchConfirmation(
       if (stop != null) {
         unawaited(
           stop.ended.then((_) {
-            if (context.mounted) Navigator.of(context).pop(false);
+            if (!context.mounted) return;
+            final route = ModalRoute.of(context);
+            if (route != null && route.isActive) {
+              route.navigator?.removeRoute(route, false);
+            }
           }),
         );
       }
@@ -204,15 +208,22 @@ Future<SourceHatchAnswer> showSourceHatchImageDialog(
   final name = request.sourceName.isEmpty
       ? request.sourceRef
       : request.sourceName;
-  unawaited(
-    stop.ended.then((_) {
-      if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
-    }),
-  );
+  ModalRoute<dynamic>? dialogRoute;
   try {
     final answer = await showDialog<SourceHatchAnswer>(
       context: context,
       builder: (context) {
+        if (dialogRoute == null) {
+          dialogRoute = ModalRoute.of(context);
+          final route = dialogRoute;
+          unawaited(
+            stop.ended.then((_) {
+              if (route != null && route.isActive) {
+                route.navigator?.removeRoute(route);
+              }
+            }),
+          );
+        }
         final l10n = AppLocalizations.of(context);
         return AlertDialog(
           title: Text(l10n.hatchCodeTitle),
@@ -266,7 +277,12 @@ Future<SourceHatchAnswer> showSourceHatchImageDialog(
     );
     return answer ?? SourceHatchAnswer.closed;
   } finally {
-    controller.dispose();
+    final route = dialogRoute;
+    if (route != null) {
+      unawaited(route.completed.then((_) => controller.dispose()));
+    } else {
+      controller.dispose();
+    }
   }
 }
 
