@@ -164,9 +164,11 @@ keyed by the exact stored source identity. Profiles are opened on demand and mus
 sources, spaces or installations. Each operation still has its own view. The same partition keeps native
 cookies across views; session cookies do not survive a process restart, and page `sessionStorage` does not
 carry into a new view. `localStorage` and native cookies that WebKit considers persistent may survive a
-restart. Unsaved trials have no durable partition. Deleting or re-pointing a source must revoke and reclaim
-its old partition, without copying its state to the new source. The partition is part of the space's cleanup
-and future encryption boundary, but it is not a Liber database, a backup field or a schema change.
+restart. Unsaved trials have no durable partition. Deleting or re-pointing a source immediately revokes
+its old partition; re-importing that source starts with an empty partition and never reuses the retired
+path. Reclaim retired files only after verifying that WebKit can no longer write to them. The partition is
+part of the space's cleanup and future encryption boundary, but it is not a Liber database, a backup field
+or a schema change.
 
 Native browser state is separate from the HTTP jar. Cookie handoff is an explicit, independently verified
 boundary when the reading flow needs it (#141); partition reuse does not grant HTTP cookie access or
