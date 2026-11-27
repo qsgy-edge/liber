@@ -32,4 +32,11 @@ if(WEBKITGTK_FOUND)
   target_sources(${BINARY_NAME} PRIVATE "book_source_webview_channel.cc")
   target_compile_definitions(${BINARY_NAME} PRIVATE LIBER_HAS_WEBKITGTK)
   target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WEBKITGTK)
+
+  # PCRE2 enables only the bounded URL sniffers, not DOM/JS rendering.
+  pkg_check_modules(PCRE2 QUIET IMPORTED_TARGET libpcre2-8>=10.42)
+  if(PCRE2_FOUND)
+    target_compile_definitions(${BINARY_NAME} PRIVATE LIBER_HAS_PCRE2)
+    target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::PCRE2)
+  endif()
 endif()

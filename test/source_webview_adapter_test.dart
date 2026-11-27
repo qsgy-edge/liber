@@ -813,6 +813,81 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
       },
     );
 
+    for (final (mode, request, pattern) in [
+      (
+        'sourceRegex',
+        const SourceWebViewRequest(
+          url: start,
+          sourceRegex: r'.*/asset\?token=abc',
+          overrideUrlRegex: ' \t',
+        ),
+        r'.*/asset\?token=abc',
+      ),
+      (
+        'overrideUrlRegex',
+        const SourceWebViewRequest(
+          url: start,
+          html: '',
+          javaScript: '',
+          overrideUrlRegex: ' .*/asset ',
+        ),
+        ' .*/asset ',
+      ),
+    ]) {
+      test(
+        '$mode sends only its pattern and returns the matched URL',
+        () async {
+          final calls = <MethodCall>[];
+          const matched = '$target?token=abc';
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            return call.method == 'load' ? page(start, matched) : null;
+          });
+          final view = adapter();
+          final result = await view.load(request);
+          expect(calls.map((c) => c.method), ['create', 'load']);
+          expect(calls.first.arguments, {
+            'id': calls.last.arguments,
+            'url': start,
+            'headers': <String, String>{},
+            'userAgent': 'scope UA',
+            mode: pattern,
+            'delayTime': 0,
+          });
+          expect(result.url, start);
+          expect(result.body, matched);
+          expect(result.code, 200);
+          expect(result.priorCode, isNull);
+          expect(result.priorUrl, isNull);
+          expect(view.isDisposed, isTrue);
+          expect(view.hasWebView, isFalse);
+          view.destroy();
+          expect(calls.map((c) => c.method), ['create', 'load']);
+        },
+      );
+    }
+
+    test('blank regexes leave DOM rendering unchanged', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'create') {
+          final args = call.arguments as Map;
+          expect(args, containsPair('script', 'document.title'));
+          expect(args.keys, isNot(contains('sourceRegex')));
+          expect(args.keys, isNot(contains('overrideUrlRegex')));
+        }
+        return call.method == 'load' ? page(start, 'DOM result') : null;
+      });
+      final result = await adapter().load(
+        const SourceWebViewRequest(
+          url: start,
+          sourceRegex: '  ',
+          overrideUrlRegex: '\t\n',
+          javaScript: 'document.title',
+        ),
+      );
+      expect(result.body, 'DOM result');
+    });
+
     test('missing native module fails by name only on rendered use', () async {
       final view = adapter();
       await expectLater(
@@ -832,9 +907,19 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
           return null;
         });
         const unsupported = {
-          'sourceRegex': SourceWebViewRequest(url: start, sourceRegex: '.+'),
-          'overrideUrlRegex': SourceWebViewRequest(
+          'only one of sourceRegex or overrideUrlRegex': SourceWebViewRequest(
             url: start,
+            sourceRegex: '.+',
+            overrideUrlRegex: '.+',
+          ),
+          'inline HTML': SourceWebViewRequest(
+            url: start,
+            html: '<p>inline</p>',
+            sourceRegex: '.+',
+          ),
+          'supplied JavaScript': SourceWebViewRequest(
+            url: start,
+            javaScript: 'location.assign("/final/index")',
             overrideUrlRegex: '.+',
           ),
           'UTF-8': SourceWebViewRequest(html: '<p>inline</p>', encoding: 'GBK'),
@@ -861,9 +946,37 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
             throwsArgumentError,
           );
         }
+        for (final request in [
+          const SourceWebViewRequest(sourceRegex: '.+'),
+          const SourceWebViewRequest(url: 'file:///tmp/a', sourceRegex: '.+'),
+          const SourceWebViewRequest(url: start, sourceRegex: '.+\u0000'),
+          SourceWebViewRequest(url: start, overrideUrlRegex: 'é' * 2049),
+        ]) {
+          await expectLater(adapter().load(request), throwsArgumentError);
+        }
         expect(calls, isEmpty);
       },
     );
+
+    test('native sniffer refusals do not send load or cancel', () async {
+      for (final code in ['invalidSnifferRegex', 'snifferUnavailable']) {
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'create') throw PlatformException(code: code);
+          return null;
+        });
+        final view = adapter();
+        await expectLater(
+          view.load(const SourceWebViewRequest(url: start, sourceRegex: '(')),
+          throwsA(isA<PlatformException>().having((e) => e.code, 'code', code)),
+        );
+        expect(view.isDisposed, isTrue);
+        expect(view.hasWebView, isFalse);
+        view.destroy();
+        expect(calls, ['create']);
+      }
+    });
 
     test(
       'cancel before create or while its acknowledgement is pending',
@@ -940,7 +1053,7 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
     );
 
     testWidgets(
-      'total timeout cancels the native load and ignores its late reply',
+      'unmatched sniffer times out, cancels, and ignores a late match',
       (tester) async {
         final calls = <MethodCall>[];
         final load = Completer<Object?>();
@@ -950,7 +1063,9 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         });
         final view = adapter();
         final timedOut = expectLater(
-          view.load(get),
+          view.load(
+            const SourceWebViewRequest(url: start, overrideUrlRegex: '.*/late'),
+          ),
           throwsA(isA<SourceWebViewTimeout>()),
         );
         await tester.pump();
@@ -959,7 +1074,7 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         await timedOut;
         expect(calls.map((c) => c.method), ['create', 'load', 'cancel']);
         expect(calls.last.arguments, calls[1].arguments);
-        load.complete(page(start, 'late'));
+        load.complete(page(start, '$start/late'));
         await tester.pump();
         expect(view.isDisposed, isTrue);
         expect(view.hasWebView, isFalse);
@@ -982,11 +1097,15 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
           'networkFailure',
           'tlsRejected',
           'resultTooLarge',
+          'snifferLimit',
         ]) {
           failure = code;
           final view = adapter();
+          final request = code == 'snifferLimit'
+              ? const SourceWebViewRequest(url: start, overrideUrlRegex: '.+')
+              : get;
           await expectLater(
-            view.load(get),
+            view.load(request),
             throwsA(
               isA<PlatformException>().having((e) => e.code, 'code', code),
             ),

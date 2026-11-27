@@ -3,6 +3,11 @@
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
 
+#ifdef LIBER_HAS_PCRE2
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
+#endif
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -19,9 +24,95 @@ constexpr guint kEvalIntervalMs = 1000;
 constexpr int kEvalRetries = 31;
 constexpr size_t kMaxTextBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxOptionBytes = 64 * 1024;
+constexpr size_t kMaxSnifferPatternBytes = 4 * 1024;
+constexpr size_t kMaxSnifferUrlBytes = 8 * 1024;
+
+enum class SnifferMode { kNone, kSource, kOverride };
+
+struct SnifferError {
+  const char* code;
+  const char* message;
+};
+
+#ifdef LIBER_HAS_PCRE2
+class WholeUrlMatcher {
+ public:
+  enum class Outcome { kNoMatch, kMatch, kLimit, kError };
+
+  SnifferError Compile(const std::string& pattern) {
+    constexpr SnifferError setup_error{
+        "snifferMatcherFailure", "Linux WebView could not set up PCRE2"};
+    std::unique_ptr<pcre2_compile_context,
+                    decltype(&pcre2_compile_context_free)>
+        context(pcre2_compile_context_create(nullptr),
+                pcre2_compile_context_free);
+    if (!context ||
+        pcre2_set_parens_nest_limit(context.get(), kNestingLimit) != 0) {
+      return setup_error;
+    }
+    int error = 0;
+    PCRE2_SIZE offset = 0;
+    constexpr uint32_t options =
+        PCRE2_UTF | PCRE2_NEVER_BACKSLASH_C | PCRE2_ANCHORED | PCRE2_ENDANCHORED;
+    code_.reset(pcre2_compile(reinterpret_cast<PCRE2_SPTR>(pattern.data()),
+                              pattern.size(), options, &error, &offset,
+                              context.get()));
+    if (!code_) {
+      if (error == PCRE2_ERROR_HEAP_FAILED) return setup_error;
+      return {"invalidSnifferRegex",
+              "Linux WebView sniffer requires valid bounded PCRE2 syntax"};
+    }
+    match_context_.reset(pcre2_match_context_create(nullptr));
+    // Only the full-match span is needed, not the captures.
+    match_data_.reset(pcre2_match_data_create(1, nullptr));
+    if (!match_context_ || !match_data_ ||
+        pcre2_set_match_limit(match_context_.get(), kMatchLimit) != 0 ||
+        pcre2_set_depth_limit(match_context_.get(), kDepthLimit) != 0 ||
+        pcre2_set_heap_limit(match_context_.get(), kHeapLimitKiB) != 0) {
+      return setup_error;
+    }
+    return {};
+  }
+
+  Outcome Match(const char* url, size_t length) {
+    if (attempts_ == kMaxAttempts) return Outcome::kLimit;
+    ++attempts_;
+    const int rc =
+        pcre2_match(code_.get(), reinterpret_cast<PCRE2_SPTR>(url), length, 0,
+                    PCRE2_NO_JIT, match_data_.get(), match_context_.get());
+    if (rc >= 0) {
+      // PCRE2 constructs like \K and (*ACCEPT) can change the reported span.
+      const auto* span = pcre2_get_ovector_pointer(match_data_.get());
+      if (span[0] == 0 && span[1] == length) return Outcome::kMatch;
+      return Outcome::kNoMatch;
+    }
+    if (rc == PCRE2_ERROR_NOMATCH) return Outcome::kNoMatch;
+    if (rc == PCRE2_ERROR_MATCHLIMIT || rc == PCRE2_ERROR_DEPTHLIMIT ||
+        rc == PCRE2_ERROR_HEAPLIMIT) {
+      return Outcome::kLimit;
+    }
+    return Outcome::kError;
+  }
+
+ private:
+  static constexpr uint32_t kNestingLimit = 32;
+  static constexpr unsigned kMaxAttempts = 256;
+  static constexpr uint32_t kMatchLimit = 10000;
+  static constexpr uint32_t kDepthLimit = 128;
+  static constexpr uint32_t kHeapLimitKiB = 256;
+
+  std::unique_ptr<pcre2_code, decltype(&pcre2_code_free)> code_{
+      nullptr, pcre2_code_free};
+  std::unique_ptr<pcre2_match_context, decltype(&pcre2_match_context_free)>
+      match_context_{nullptr, pcre2_match_context_free};
+  std::unique_ptr<pcre2_match_data, decltype(&pcre2_match_data_free)>
+      match_data_{nullptr, pcre2_match_data_free};
+  unsigned attempts_ = 0;
+};
+#endif
 
 bool IsWebUrl(const char* url) {
-  if (!url || strlen(url) > kMaxOptionBytes) return false;
+  if (!url || strnlen(url, kMaxOptionBytes + 1) > kMaxOptionBytes) return false;
   g_autoptr(GUri) uri = g_uri_parse(url, G_URI_FLAGS_NONE, nullptr);
   if (!uri) return false;
   const char* scheme = g_uri_get_scheme(uri);
@@ -29,6 +120,22 @@ bool IsWebUrl(const char* url) {
   // ADR 0011 accepts LAN and loopback as well as public addresses.
   return host && *host &&
          (g_strcmp0(scheme, "http") == 0 || g_strcmp0(scheme, "https") == 0);
+}
+
+size_t SnifferCandidateLength(const char* url) {
+  if (!url) return 0;
+  const size_t length = strnlen(url, kMaxSnifferUrlBytes + 1);
+  if (length <= kMaxSnifferUrlBytes) return IsWebUrl(url) ? length : 0;
+
+  // An over-limit WebKit request URL can only fail, not reach the matcher.
+  // Check for an HTTP(S) scheme and nonempty authority without a full parse.
+  const char* authority = nullptr;
+  if (g_ascii_strncasecmp(url, "http://", 7) == 0) {
+    authority = url + 7;
+  } else if (g_ascii_strncasecmp(url, "https://", 8) == 0) {
+    authority = url + 8;
+  }
+  return authority && !strchr("/?#", *authority) ? length : 0;
 }
 
 bool IsHeaderValue(const char* text) {
@@ -59,6 +166,8 @@ struct Request {
   bool is_inline = false;
   std::string html;
   std::string script;
+  SnifferMode sniffer_mode = SnifferMode::kNone;
+  std::string sniffer_regex;
   std::string user_agent;
   std::map<std::string, std::string> headers;
   guint delay_ms = 0;
@@ -66,30 +175,53 @@ struct Request {
 
 const char* ReadRequest(FlValue* args, Request* request) {
   const char* url = Text(fl_value_lookup_string(args, "url"));
-  const char* script = Text(fl_value_lookup_string(args, "script"));
   const char* agent = Text(fl_value_lookup_string(args, "userAgent"));
+  FlValue* script_value = fl_value_lookup_string(args, "script");
   FlValue* html_value = fl_value_lookup_string(args, "html");
+  FlValue* source_value = fl_value_lookup_string(args, "sourceRegex");
+  FlValue* override_value = fl_value_lookup_string(args, "overrideUrlRegex");
+  const char* script = Text(script_value);
   const char* html = Text(html_value);
+  const char* source = Text(source_value);
+  const char* override_regex = Text(override_value);
   FlValue* headers = fl_value_lookup_string(args, "headers");
   FlValue* delay = fl_value_lookup_string(args, "delayTime");
-  if (!url || !script || !agent || (html_value && !html) || !headers ||
-      !delay || fl_value_get_type(headers) != FL_VALUE_TYPE_MAP ||
+  if (!url || !agent || (script_value && !script) || (html_value && !html) ||
+      (source_value && !source) || (override_value && !override_regex) ||
+      !headers || !delay || fl_value_get_type(headers) != FL_VALUE_TYPE_MAP ||
       fl_value_get_type(delay) != FL_VALUE_TYPE_INT) {
     return "Malformed Linux WebView request";
   }
   if (html && !*html) html = nullptr;
+  const char* regex = source ? source : override_regex;
+  if (regex && ((source && override_regex) || !*regex || html ||
+                (script && *script) || !*url)) {
+    return "Linux WebView sniffing requires one regex and a direct HTTP(S) GET "
+           "without inline HTML or supplied JavaScript";
+  }
+  if (!regex && !script) return "Missing Linux WebView script";
   if ((*url && !IsWebUrl(url)) || (!*url && !html)) {
     return "Linux WebView requires an HTTP(S) URL or inline HTML";
   }
-  if (strlen(script) > kMaxOptionBytes || strlen(agent) > kMaxOptionBytes ||
+  if ((script && strlen(script) > kMaxOptionBytes) ||
+      strlen(agent) > kMaxOptionBytes ||
       (html && strlen(html) > kMaxTextBytes) || !IsHeaderValue(agent)) {
     return "Linux WebView request exceeds input limits or has an invalid "
            "User-Agent";
   }
+  if (regex && strnlen(regex, kMaxSnifferPatternBytes + 1) >
+                   kMaxSnifferPatternBytes) {
+    return "Linux WebView sniffer pattern exceeds 4096 UTF-8 bytes";
+  }
   request->url = url;
   request->is_inline = html != nullptr;
   if (html) request->html = html;
-  request->script = script;
+  if (script) request->script = script;
+  if (regex) {
+    request->sniffer_mode =
+        source ? SnifferMode::kSource : SnifferMode::kOverride;
+    request->sniffer_regex = regex;
+  }
   request->user_agent = agent;
   request->delay_ms = static_cast<guint>(std::max<int64_t>(
       0,
@@ -155,6 +287,15 @@ class Operation : public std::enable_shared_from_this<Operation> {
     if (result_) fl_value_unref(result_);
   }
 
+  SnifferError PrepareSniffer() {
+    if (request_.sniffer_mode == SnifferMode::kNone) return {};
+#ifdef LIBER_HAS_PCRE2
+    return matcher_.Compile(request_.sniffer_regex);
+#else
+    return {"snifferUnavailable", "Linux WebView sniffers require libpcre2-8"};
+#endif
+  }
+
   void Create() {
     // A mapped offscreen container lets WebKit execute page timers without
     // showing a window or parenting the browser into Flutter's widget tree.
@@ -174,6 +315,10 @@ class Operation : public std::enable_shared_from_this<Operation> {
     webkit_settings_set_javascript_can_open_windows_automatically(settings,
                                                                   FALSE);
     g_signal_connect(view_, "decide-policy", G_CALLBACK(DecidePolicy), this);
+    if (request_.sniffer_mode == SnifferMode::kSource) {
+      g_signal_connect(view_, "resource-load-started",
+                       G_CALLBACK(ResourceStarted), this);
+    }
     g_signal_connect(view_, "load-changed", G_CALLBACK(LoadChanged), this);
     g_signal_connect(view_, "load-failed", G_CALLBACK(LoadFailed), this);
     g_signal_connect(view_, "load-failed-with-tls-errors",
@@ -272,6 +417,50 @@ class Operation : public std::enable_shared_from_this<Operation> {
     return G_SOURCE_REMOVE;
   }
 
+  // Returns true for any terminal outcome. An override must ignore the
+  // decision even on a matcher failure: the candidate could not be ruled out.
+  bool TrySniff(const char* url, size_t length) {
+    if (!call_ || finish_timer_) return false;
+    if (length > kMaxSnifferUrlBytes) {
+      Fail("snifferLimit", "Linux WebView sniffer URL exceeds 8192 UTF-8 bytes");
+      return true;
+    }
+#ifdef LIBER_HAS_PCRE2
+    switch (matcher_.Match(url, length)) {
+      case WholeUrlMatcher::Outcome::kNoMatch:
+        return false;
+      case WholeUrlMatcher::Outcome::kLimit:
+        Fail("snifferLimit", "Linux WebView sniffer exceeded its match limits");
+        return true;
+      case WholeUrlMatcher::Outcome::kError:
+        Fail("snifferMatcherFailure", "Linux WebView PCRE2 match failed");
+        return true;
+      case WholeUrlMatcher::Outcome::kMatch:
+        result_ = fl_value_new_map();
+        fl_value_set_string_take(result_, "url",
+                                 fl_value_new_string(request_.url.c_str()));
+        fl_value_set_string_take(
+            result_, "body",
+            fl_value_new_uint8_list(reinterpret_cast<const uint8_t*>(url),
+                                    length));
+        fl_value_set_string_take(result_, "redirected",
+                                 fl_value_new_bool(FALSE));
+        Finish();
+        return true;
+    }
+#endif
+    return false;
+  }
+
+  static void ResourceStarted(WebKitWebView*, WebKitWebResource*,
+                              WebKitURIRequest* request, gpointer data) {
+    auto* self = static_cast<Operation*>(data);
+    if (!self->call_ || self->finish_timer_) return;
+    const char* url = webkit_uri_request_get_uri(request);
+    const size_t length = SnifferCandidateLength(url);
+    if (length) self->TrySniff(url, length);
+  }
+
   static gboolean DecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
                                WebKitPolicyDecisionType type, gpointer data) {
     auto* self = static_cast<Operation*>(data);
@@ -285,6 +474,26 @@ class Operation : public std::enable_shared_from_this<Operation> {
           WEBKIT_NAVIGATION_POLICY_DECISION(decision));
       auto* request = webkit_navigation_action_get_request(action);
       const char* url = webkit_uri_request_get_uri(request);
+      const auto navigation_type =
+          webkit_navigation_action_get_navigation_type(action);
+      if (self->call_ &&
+          self->request_.sniffer_mode == SnifferMode::kOverride &&
+          self->initial_document_committed_ &&
+          !webkit_navigation_action_is_redirect(action) &&
+          (navigation_type == WEBKIT_NAVIGATION_TYPE_OTHER ||
+           navigation_type == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)) {
+        // Classify eligible callbacks before the generic URL policy so its
+        // larger size cutoff cannot hide a sniffer limit failure.
+        const size_t length = SnifferCandidateLength(url);
+        if (length) {
+          if (self->TrySniff(url, length)) {
+            // TrySniff latched the result before ignore can emit load failures.
+            webkit_policy_decision_ignore(decision);
+            return TRUE;
+          }
+          return FALSE;  // A validated HTTP(S) nonmatch uses WebKit's default.
+        }
+      }
       // about:blank is browser-internal, including the no-base inline load.
       if (!IsWebUrl(url) && g_strcmp0(url, "about:blank") != 0) {
         webkit_policy_decision_ignore(decision);
@@ -344,11 +553,15 @@ class Operation : public std::enable_shared_from_this<Operation> {
         }
         self->previous_url_ = uri;
         self->committed_ = true;
+        // The programmatic bootstrap must proceed even if its URL matches.
+        // Once committed, later page actions may legitimately use that URL.
+        self->initial_document_committed_ = true;
         break;
       case WEBKIT_LOAD_FINISHED:
         // Render committed HTTP failures (e.g. 404/500) as documents. A
         // network failure also delivers FINISHED, but must never evaluate.
-        if (self->committed_ && !self->load_failed_) {
+        if (self->request_.sniffer_mode == SnifferMode::kNone &&
+            self->committed_ && !self->load_failed_) {
           self->ScheduleEvaluation(self->request_.delay_ms);
         }
         break;
@@ -491,6 +704,9 @@ class Operation : public std::enable_shared_from_this<Operation> {
   Operations& operations_;
   const int64_t id_;
   Request request_;
+#ifdef LIBER_HAS_PCRE2
+  WholeUrlMatcher matcher_;
+#endif
   GtkWidget* window_ = nullptr;
   WebKitWebView* view_ = nullptr;  // Owned by window_.
   FlMethodCall* call_ = nullptr;
@@ -501,6 +717,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   uint64_t navigation_ = 0;
   int retries_ = 0;
   bool committed_ = false;
+  bool initial_document_committed_ = false;
   bool load_failed_ = false;
   bool redirected_ = false;
   std::string previous_url_;
@@ -553,6 +770,12 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     }
     auto operation =
         std::make_shared<Operation>(operations, id, std::move(request));
+    const auto sniffer_error = operation->PrepareSniffer();
+    if (sniffer_error.code) {
+      fl_method_call_respond_error(call, sniffer_error.code,
+                                   sniffer_error.message, nullptr, nullptr);
+      return;
+    }
     operations.emplace(id, operation);
     operation->Create();
     fl_method_call_respond_success(call, nullptr, nullptr);

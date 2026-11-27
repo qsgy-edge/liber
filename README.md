@@ -111,11 +111,30 @@ finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
 `libwebkit2gtk-4.1-dev` on Ubuntu). A build with the adapter requires the system
 WebKitGTK runtime; it is not bundled. Without the development package, the app
 shell still builds and only rendered requests report `SourceWebViewUnavailable`.
-This slice uses an ephemeral profile per request and rejects invalid TLS
+The adapter uses an ephemeral profile per request and rejects invalid TLS
 certificates without offering a saved exception. It does not share browser state
-or support resource sniffing, navigation-override matching, non-UTF-8 inline
-HTML, or a visible Linux verification page. Linux native compatibility still
-requires independent execution.
+or support non-UTF-8 inline HTML or a visible Linux verification page.
+
+With system `libpcre2-8` 10.42 or newer at build time, Linux also supports one
+nonblank `sourceRegex` or `overrideUrlRegex` on a direct HTTP(S) GET without
+inline HTML or supplied sniffer JavaScript. Without PCRE2, sniffers fail with
+`snifferUnavailable`; DOM and JavaScript rendering still work. A sniffer matches
+the whole callback URL, including any query, using non-JIT PCRE2 syntax (not
+Kotlin regex parity). Resource matching observes resource starts without
+intercepting or refetching requests. Override matching vetoes eligible link and
+script navigation actions synchronously after the initial document commits;
+redirect, form, history, and reload actions are not matched. A match returns the
+input URL and a synthetic 200 with the matched URL as its body, without a prior
+response. A load without a match never falls back to DOM; it retains the existing
+deadline, cancellation, and load failures.
+
+The sniffer caps patterns at 4096 UTF-8 bytes and 32 nested groups, candidate
+URLs at 8192 UTF-8 bytes, and each operation at 256 eligible match attempts.
+Each match uses PCRE2's 10,000 match-limit units, a depth limit of 128 backtracking
+frames, and a 256 KiB match-heap limit; these are not wall-clock guarantees.
+An exhausted matching budget fails with `snifferLimit`; in override mode that
+candidate is vetoed before the wire rather than allowed as a nonmatch. Linux
+native compatibility still requires independent execution.
 
 ```bash
 flutter pub get --enforce-lockfile
