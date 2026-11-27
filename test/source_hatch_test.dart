@@ -21,11 +21,18 @@ import 'native_library.dart';
 import 'l10n_support.dart';
 
 class _TestWebViewPlatform extends InAppWebViewPlatform {
+  int creations = 0;
+
   @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
     PlatformInAppWebViewWidgetCreationParams params,
-  ) => _TestWebViewWidget(params);
+  ) {
+    creations++;
+    return _TestWebViewWidget(params);
+  }
 }
+
+class _TestWebViewController extends Fake implements InAppWebViewController {}
 
 class _TestWebViewWidget extends PlatformInAppWebViewWidget {
   _TestWebViewWidget(super.params) : super.implementation();
@@ -721,12 +728,14 @@ void main() {
     /// nothing may be shown at all.
     SourceHatchRequest request({
       SourceHatchKind kind = SourceHatchKind.openUrl,
+      SourceHostState? hostState,
     }) => SourceHatchRequest(
       member: 'java.openUrl',
       kind: kind,
       sourceRef: 'http://source.test',
       sourceName: '验证源',
       url: _pageUrl,
+      hostState: hostState,
     );
 
     /// One real PNG, encoded by the engine itself: `Image.memory` decodes it
@@ -901,40 +910,149 @@ void main() {
       expect(find.byType(SourceHatchPage), findsNothing);
     });
 
-    testWidgets('stopping a pushed waiting page before build removes it', (
-      tester,
+    testWidgets(
+      'stopping a pushed waiting page before build never creates its WebView',
+      (tester) async {
+        final platform = _TestWebViewPlatform();
+        InAppWebViewPlatform.instance = platform;
+        final observer = _RoutePushObserver();
+        await pumpApp(tester, observer: observer);
+        final stop = SourceHatchStop();
+        SourceHatchAnswer? answer;
+        unawaited(
+          InAppWebViewSourceHatch()
+              .interact(request(kind: SourceHatchKind.waitingPage), stop)
+              .then((value) => answer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        // Let the push complete without drawing the waiting page's first frame.
+        await tester.idle();
+        expect(observer.pushes, 3);
+        expect(platform.creations, 0);
+        final navigator = sourceHatchNavigatorKey.currentState!;
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Newer route')),
+            ),
+          ),
+        );
+        stop.end();
+        await tester.pumpAndSettle();
+        expect(find.text('Newer route'), findsOneWidget);
+        expect(answer?.outcome, SourceHatchOutcome.ended);
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(SourceHatchPage), findsNothing);
+        expect(platform.creations, 0);
+      },
+    );
+
+    Future<void> openWaitingPage(
+      WidgetTester tester,
+      SourceHatchStop stop,
+      SourceHatchRequest page,
+      void Function(SourceHatchAnswer) onDone,
     ) async {
       InAppWebViewPlatform.instance = _TestWebViewPlatform();
-      final observer = _RoutePushObserver();
-      await pumpApp(tester, observer: observer);
-      final stop = SourceHatchStop();
-      SourceHatchAnswer? answer;
-      unawaited(
-        InAppWebViewSourceHatch()
-            .interact(request(kind: SourceHatchKind.waitingPage), stop)
-            .then((value) => answer = value),
-      );
+      await pumpApp(tester);
+      unawaited(InAppWebViewSourceHatch().interact(page, stop).then(onDone));
       await tester.pumpAndSettle();
       await tester.tap(find.text('打开页面'));
-      await tester.pump();
-      expect(observer.pushes, 3);
-      expect(find.byType(SourceHatchPage), findsNothing);
-      final navigator = sourceHatchNavigatorKey.currentState!;
-      unawaited(
-        navigator.push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Text('Newer route')),
+      await tester.pumpAndSettle();
+    }
+
+    Future<ServerTrustAuthResponse?> challengeWaitingPage(
+      WidgetTester tester,
+    ) =>
+        tester
+            .widget<InAppWebView>(find.byType(InAppWebView))
+            .platform
+            .params
+            .onReceivedServerTrustAuthRequest!(
+          _TestWebViewController(),
+          ServerTrustChallenge(
+            protectionSpace: URLProtectionSpace(host: 'source.test'),
           ),
-        ),
-      );
-      stop.end();
-      await tester.pumpAndSettle();
-      expect(find.text('Newer route'), findsOneWidget);
-      expect(answer?.outcome, SourceHatchOutcome.ended);
-      navigator.pop();
-      await tester.pumpAndSettle();
-      expect(find.byType(SourceHatchPage), findsNothing);
-    });
+        );
+
+    testWidgets(
+      'stopping a waiting page refuses only its covered trust prompt',
+      (tester) async {
+        final stop = SourceHatchStop();
+        final state = SourceHostState();
+        final page = request(
+          kind: SourceHatchKind.waitingPage,
+          hostState: state,
+        );
+        SourceHatchAnswer? answer;
+        await openWaitingPage(tester, stop, page, (value) => answer = value);
+        ServerTrustAuthResponseAction? action;
+        unawaited(
+          challengeWaitingPage(tester).then((value) => action = value?.action),
+        );
+        await tester.pumpAndSettle();
+        final title = find.text('证书校验失败', skipOffstage: false);
+        expect(title, findsOneWidget);
+
+        unawaited(
+          showDialog<void>(
+            context: sourceHatchNavigatorKey.currentContext!,
+            builder: (_) => const AlertDialog(title: Text('Newer dialog')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        stop.end();
+        await tester.pumpAndSettle();
+
+        expect(answer?.outcome, SourceHatchOutcome.ended);
+        expect(find.text('Newer dialog'), findsOneWidget);
+        expect(
+          (action, title.evaluate().length),
+          (ServerTrustAuthResponseAction.CANCEL, 0),
+        );
+        expect(
+          state.allowsInvalidCertificate(page.sourceRef, 'source.test'),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'a trust answer queued before the waiting page stops is not stored',
+      (tester) async {
+        final stop = SourceHatchStop();
+        final state = SourceHostState();
+        final page = request(
+          kind: SourceHatchKind.waitingPage,
+          hostState: state,
+        );
+        SourceHatchAnswer? answer;
+        await openWaitingPage(tester, stop, page, (value) => answer = value);
+        ServerTrustAuthResponseAction? action;
+        unawaited(
+          challengeWaitingPage(tester).then((value) => action = value?.action),
+        );
+        await tester.pumpAndSettle();
+
+        // Deliver the button answer without yielding to the decision's await.
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '继续（不安全）'))
+            .onPressed!();
+        stop.end();
+        await tester.pumpAndSettle();
+
+        expect(answer?.outcome, SourceHatchOutcome.ended);
+        expect(
+          (
+            action,
+            state.allowsInvalidCertificate(page.sourceRef, 'source.test'),
+          ),
+          (ServerTrustAuthResponseAction.CANCEL, false),
+        );
+      },
+    );
 
     testWidgets('a waiting page closes normally and ignores a later stop', (
       tester,

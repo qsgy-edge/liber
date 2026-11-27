@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../domain/contracts.dart';
 import '../l10n/app_localizations.dart';
+import 'source_hatch.dart';
 import 'source_host_state.dart';
 
 /// Runs one source operation under ADR 0011 §5's per-source TLS exception.
@@ -53,7 +56,8 @@ Future<T> withTlsExceptionConfirmation<T>({
 ///
 /// A refusal — the dialog's default — answers false, stores nothing and lets the
 /// caller cancel the challenge, so the page fails the way it does without the
-/// exception. The answer is whether the challenge may proceed.
+/// exception. A waiting page's [stop] also refuses its challenge and dismisses
+/// its pending confirmation. The answer is whether the challenge may proceed.
 ///
 /// A null [hostState] answers false without asking, because a decision with no
 /// store is not ADR 0011 §5's: there is no exception to read, and the answer the
@@ -66,11 +70,13 @@ Future<bool> confirmTlsExceptionForPage({
   required String sourceRef,
   required String sourceName,
   required SourceTlsCertificateFailure failure,
+  SourceHatchStop? stop,
 }) async {
   final state = hostState;
-  if (state == null) return false;
+  if (state == null || stop?.isEnded == true) return false;
   final ref = failure.sourceRef.isEmpty ? sourceRef : failure.sourceRef;
   await state.ready();
+  if (stop?.isEnded == true) return false;
   if (state.allowsInvalidCertificate(ref, failure.host)) return true;
   // A page whose surface is gone has no confirmation to ask, and asking is the
   // whole decision: the challenge is refused, exactly as an unanswerable one is.
@@ -79,10 +85,11 @@ Future<bool> confirmTlsExceptionForPage({
     context,
     sourceName: sourceName,
     failure: failure,
+    stop: stop,
   );
-  if (!confirmed) return false;
+  if (!confirmed || stop?.isEnded == true) return false;
   await state.allowInvalidCertificate(ref, failure.host);
-  return true;
+  return stop?.isEnded != true;
 }
 
 /// The confirmation itself: it names the source and the host, states the
@@ -93,28 +100,50 @@ Future<bool> showTlsExceptionConfirmation(
   BuildContext context, {
   required String sourceName,
   required SourceTlsCertificateFailure failure,
+  SourceHatchStop? stop,
 }) async {
+  if (stop?.isEnded == true) return false;
   final l10n = AppLocalizations.of(context);
   final name = sourceName.isEmpty ? failure.sourceRef : sourceName;
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(l10n.certificateFailedTitle),
-      content: Text(
-        l10n.certificateFailedBody(name, failure.host, failure.reason),
-      ),
-      actions: [
-        TextButton(
-          autofocus: true,
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(l10n.cancel),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(l10n.unsafeContinue),
-        ),
-      ],
+  Widget buildDialog(BuildContext context) => AlertDialog(
+    title: Text(l10n.certificateFailedTitle),
+    content: Text(
+      l10n.certificateFailedBody(name, failure.host, failure.reason),
     ),
+    actions: [
+      TextButton(
+        autofocus: true,
+        onPressed: () => Navigator.of(context).pop(false),
+        child: Text(l10n.cancel),
+      ),
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(true),
+        child: Text(l10n.unsafeContinue),
+      ),
+    ],
   );
-  return confirmed ?? false;
+  if (stop == null) {
+    return await showDialog<bool>(context: context, builder: buildDialog) ??
+        false;
+  }
+
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = DialogRoute<bool>(
+    context: context,
+    builder: (context) =>
+        stop.isEnded ? const SizedBox.shrink() : buildDialog(context),
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    barrierColor:
+        DialogTheme.of(context).barrierColor ??
+        Theme.of(context).dialogTheme.barrierColor ??
+        Colors.black54,
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+  );
+  final answer = navigator.push(route);
+  unawaited(
+    stop.ended.then((_) {
+      if (route.isActive) navigator.removeRoute(route, false);
+    }),
+  );
+  return await answer ?? false;
 }

@@ -65,7 +65,10 @@ class InAppWebViewSourceHatch implements SourceHatchSurface {
     final navigator = sourceHatchNavigatorKey.currentState;
     if (navigator == null) return SourceHatchAnswer.closed;
     final route = MaterialPageRoute<SourceHatchAnswer>(
-      builder: (context) => SourceHatchPage(request: request, stop: stop),
+      // A newer transition can keep the removed route's overlay alive.
+      builder: (context) => stop.isEnded
+          ? const SizedBox.shrink()
+          : SourceHatchPage(request: request, stop: stop),
     );
     final answer = navigator.push(route);
     unawaited(
@@ -212,11 +215,13 @@ Future<bool> confirmHatchPageCertificate(
   BuildContext context, {
   required SourceHatchRequest request,
   required String host,
+  SourceHatchStop? stop,
 }) => confirmTlsExceptionForPage(
   context: context,
   hostState: request.hostState,
   sourceRef: request.sourceRef,
   sourceName: request.sourceName,
+  stop: stop,
   failure: sourceWebViewUntrustedCertificateFailure(
     sourceRef: request.sourceRef,
     host: host,
@@ -347,6 +352,7 @@ class _SourceHatchPageState extends State<SourceHatchPage> {
   @override
   Widget build(BuildContext context) {
     final request = widget.request;
+    final stop = widget.stop;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -388,18 +394,19 @@ class _SourceHatchPageState extends State<SourceHatchPage> {
         // certificate, so the decision is the same confirmation the headless
         // path reaches: a stored exception proceeds silently, and without one the
         // dialog asks and its answer is what the load follows.
-        onReceivedServerTrustAuthRequest: (controller, challenge) async =>
-            await confirmHatchPageCertificate(
-              context,
-              request: widget.request,
-              host: challenge.protectionSpace.host,
-            )
-            ? ServerTrustAuthResponse(
-                action: ServerTrustAuthResponseAction.PROCEED,
-              )
-            : ServerTrustAuthResponse(
-                action: ServerTrustAuthResponseAction.CANCEL,
-              ),
+        onReceivedServerTrustAuthRequest: (controller, challenge) async {
+          final allowed = await confirmHatchPageCertificate(
+            context,
+            request: request,
+            host: challenge.protectionSpace.host,
+            stop: stop,
+          );
+          return ServerTrustAuthResponse(
+            action: allowed && stop?.isEnded != true
+                ? ServerTrustAuthResponseAction.PROCEED
+                : ServerTrustAuthResponseAction.CANCEL,
+          );
+        },
         onLoadStop: (controller, url) async {
           // The frozen `WebViewActivity.onPageFinished` writes what the page
           // received back into the source's own cookie store, which is what the
