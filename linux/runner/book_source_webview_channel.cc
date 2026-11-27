@@ -77,6 +77,7 @@ const char* ReadRequest(FlValue* args, Request* request) {
       fl_value_get_type(delay) != FL_VALUE_TYPE_INT) {
     return "Malformed Linux WebView request";
   }
+  if (html && !*html) html = nullptr;
   if ((*url && !IsWebUrl(url)) || (!*url && !html)) {
     return "Linux WebView requires an HTTP(S) URL or inline HTML";
   }
@@ -435,6 +436,17 @@ class Operation : public std::enable_shared_from_this<Operation> {
         this);
   }
 
+  static GBytes* EncodeEvaluationBody(JSCValue* value) {
+    if (!value || jsc_value_is_null(value) || jsc_value_is_undefined(value)) {
+      return nullptr;
+    }
+    if (!jsc_value_is_object(value)) return jsc_value_to_string_as_bytes(value);
+    // JavaScript's string coercion drops the array brackets and object fields.
+    // The source JSON stage needs the structured value serialized as JSON.
+    char* json = jsc_value_to_json(value, 0);
+    return json ? g_bytes_new_take(json, strlen(json)) : nullptr;
+  }
+
   static void Evaluated(GObject* object, GAsyncResult* result, gpointer data) {
     std::unique_ptr<Evaluation> evaluation(static_cast<Evaluation*>(data));
     g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(
@@ -444,10 +456,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
         evaluation->navigation != self->navigation_)
       return;
     g_clear_object(&self->eval_cancellable_);
-    g_autoptr(GBytes) body =
-        value && !jsc_value_is_null(value) && !jsc_value_is_undefined(value)
-            ? jsc_value_to_string_as_bytes(value)
-            : nullptr;
+    g_autoptr(GBytes) body = EncodeEvaluationBody(value);
     if (!body) {
       if (self->retries_++ < kEvalRetries) {
         self->ScheduleEvaluation(kEvalIntervalMs);

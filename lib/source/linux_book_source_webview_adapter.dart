@@ -53,7 +53,7 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
     if (request.overrideUrlRegex?.trim().isNotEmpty ?? false) {
       throw UnsupportedError('Linux WebView does not support overrideUrlRegex');
     }
-    final html = request.html;
+    final html = request.html?.isEmpty == true ? null : request.html;
     final url = request.url;
     if (html != null && request.encoding.toLowerCase() != 'utf-8') {
       throw UnsupportedError('Linux WebView inline HTML requires UTF-8');
@@ -77,8 +77,8 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
         case 'user-agent':
           userAgent ??= entry.value;
         default:
-          // Only a direct GET generates a first request here. POST headers were
-          // used on the HTTP bootstrap, not on the returned HTML document.
+          // The GET carries its headers; loading a nonempty HTML document
+          // generates no initial request.
           if (html == null) headers[entry.key] = entry.value;
       }
     }

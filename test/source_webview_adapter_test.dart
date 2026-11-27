@@ -756,6 +756,46 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
     );
 
     test(
+      'empty POST bootstrap loads the effective response URL as GET',
+      () async {
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'load' ? page(target, 'rendered GET') : null;
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final loaded = await loadSourceWebView(
+          factory: BookSourceWebViewAdapterFactory(sourceRef: start),
+          options: const SourceUrlOptions(),
+          url: Uri.parse(start),
+          method: 'POST',
+          headers: {
+            'X-Source': 'preserve on GET',
+            'User-Agent': 'configured UA',
+            'Cookie': 'do not send',
+          },
+          cancellation: SourceCancellation(),
+          bootstrap: () async => SourceHttpResponse(
+            url: Uri.parse(target),
+            body: '',
+            statusCode: 200,
+            headers: const {},
+          ),
+        );
+        expect(calls.map((call) => call.method), ['create', 'load']);
+        final request = calls.first.arguments as Map;
+        expect(request, containsPair('url', target));
+        expect(request.keys, isNot(contains('html')));
+        expect(
+          request,
+          containsPair('headers', {'X-Source': 'preserve on GET'}),
+        );
+        expect(request, containsPair('userAgent', 'configured UA'));
+        expect(loaded, (url: Uri.parse(target), body: 'rendered GET'));
+      },
+    );
+
+    test(
       'inline HTML without a base keeps the frozen placeholder URL',
       () async {
         messenger.setMockMethodCallHandler(channel, (call) async {
