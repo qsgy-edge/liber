@@ -25,6 +25,7 @@ constexpr int kEvalRetries = 31;
 constexpr size_t kMaxTextBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxOptionBytes = 64 * 1024;
 constexpr size_t kMaxSnifferPatternBytes = 4 * 1024;
+constexpr size_t kMaxSnifferUrlBytes = 8 * 1024;
 
 enum class SnifferMode { kNone, kSource, kOverride };
 
@@ -74,7 +75,7 @@ class WholeUrlMatcher {
   }
 
   Outcome Match(const char* url, size_t length) {
-    if (length > kMaxUrlBytes || attempts_ == kMaxAttempts) return Outcome::kLimit;
+    if (attempts_ == kMaxAttempts) return Outcome::kLimit;
     ++attempts_;
     const int rc =
         pcre2_match(code_.get(), reinterpret_cast<PCRE2_SPTR>(url), length, 0,
@@ -95,7 +96,6 @@ class WholeUrlMatcher {
 
  private:
   static constexpr uint32_t kNestingLimit = 32;
-  static constexpr size_t kMaxUrlBytes = 8 * 1024;
   static constexpr unsigned kMaxAttempts = 256;
   static constexpr uint32_t kMatchLimit = 10000;
   static constexpr uint32_t kDepthLimit = 128;
@@ -120,6 +120,22 @@ bool IsWebUrl(const char* url) {
   // ADR 0011 accepts LAN and loopback as well as public addresses.
   return host && *host &&
          (g_strcmp0(scheme, "http") == 0 || g_strcmp0(scheme, "https") == 0);
+}
+
+size_t SnifferCandidateLength(const char* url) {
+  if (!url) return 0;
+  const size_t length = strnlen(url, kMaxSnifferUrlBytes + 1);
+  if (length <= kMaxSnifferUrlBytes) return IsWebUrl(url) ? length : 0;
+
+  // An over-limit WebKit request URL can only fail, not reach the matcher.
+  // Check for an HTTP(S) scheme and nonempty authority without a full parse.
+  const char* authority = nullptr;
+  if (g_ascii_strncasecmp(url, "http://", 7) == 0) {
+    authority = url + 7;
+  } else if (g_ascii_strncasecmp(url, "https://", 8) == 0) {
+    authority = url + 8;
+  }
+  return authority && !strchr("/?#", *authority) ? length : 0;
 }
 
 bool IsHeaderValue(const char* text) {
@@ -403,10 +419,13 @@ class Operation : public std::enable_shared_from_this<Operation> {
 
   // Returns true for any terminal outcome. An override must ignore the
   // decision even on a matcher failure: the candidate could not be ruled out.
-  bool TrySniff(const char* url) {
-#ifdef LIBER_HAS_PCRE2
+  bool TrySniff(const char* url, size_t length) {
     if (!call_ || finish_timer_) return false;
-    const size_t length = strlen(url);
+    if (length > kMaxSnifferUrlBytes) {
+      Fail("snifferLimit", "Linux WebView sniffer URL exceeds 8192 UTF-8 bytes");
+      return true;
+    }
+#ifdef LIBER_HAS_PCRE2
     switch (matcher_.Match(url, length)) {
       case WholeUrlMatcher::Outcome::kNoMatch:
         return false;
@@ -438,7 +457,8 @@ class Operation : public std::enable_shared_from_this<Operation> {
     auto* self = static_cast<Operation*>(data);
     if (!self->call_ || self->finish_timer_) return;
     const char* url = webkit_uri_request_get_uri(request);
-    if (IsWebUrl(url)) self->TrySniff(url);
+    const size_t length = SnifferCandidateLength(url);
+    if (length) self->TrySniff(url, length);
   }
 
   static gboolean DecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
@@ -454,21 +474,28 @@ class Operation : public std::enable_shared_from_this<Operation> {
           WEBKIT_NAVIGATION_POLICY_DECISION(decision));
       auto* request = webkit_navigation_action_get_request(action);
       const char* url = webkit_uri_request_get_uri(request);
-      const bool is_web_url = IsWebUrl(url);
-      // about:blank is browser-internal, including the no-base inline load.
-      if (!is_web_url && g_strcmp0(url, "about:blank") != 0) {
-        webkit_policy_decision_ignore(decision);
-        return TRUE;
-      }
       const auto navigation_type =
           webkit_navigation_action_get_navigation_type(action);
-      if (is_web_url && self->request_.sniffer_mode == SnifferMode::kOverride &&
+      if (self->call_ &&
+          self->request_.sniffer_mode == SnifferMode::kOverride &&
           self->initial_document_committed_ &&
           !webkit_navigation_action_is_redirect(action) &&
           (navigation_type == WEBKIT_NAVIGATION_TYPE_OTHER ||
-           navigation_type == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED) &&
-          self->TrySniff(url)) {
-        // TrySniff latched the result before ignore can emit load failures.
+           navigation_type == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)) {
+        // Classify eligible callbacks before the generic URL policy so its
+        // larger size cutoff cannot hide a sniffer limit failure.
+        const size_t length = SnifferCandidateLength(url);
+        if (length) {
+          if (self->TrySniff(url, length)) {
+            // TrySniff latched the result before ignore can emit load failures.
+            webkit_policy_decision_ignore(decision);
+            return TRUE;
+          }
+          return FALSE;  // A validated HTTP(S) nonmatch uses WebKit's default.
+        }
+      }
+      // about:blank is browser-internal, including the no-base inline load.
+      if (!IsWebUrl(url) && g_strcmp0(url, "about:blank") != 0) {
         webkit_policy_decision_ignore(decision);
         return TRUE;
       }
