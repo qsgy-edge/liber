@@ -46,6 +46,8 @@ class _PendingCatalogs {
       revisions[bookId] ?? parent?.revisionOf(bookId);
 }
 
+typedef LinuxWebViewProfileRef = ({String spaceId, String profileId});
+
 /// The exact stored source lifetime observed by a caller in an owned space.
 /// It cannot be transferred to another store or refreshed after deletion.
 class LinuxWebViewSourceLease {
@@ -60,6 +62,11 @@ class LinuxWebViewSourceLease {
   final SpaceTransactionScope _observation;
   final String sourceRef;
   final int revision;
+
+  Future<LinuxWebViewProfileRef> reserveProfile() async => (
+    spaceId: _owner.spaceId,
+    profileId: await _owner.reserveLinuxWebViewProfile(this),
+  );
 }
 
 const _linuxWebViewProfileKeyPrefix = 'linuxWebViewProfile.v1:';
@@ -79,18 +86,23 @@ typedef _LinuxWebViewProfile = ({
 /// widget nor the importer has to re-implement them. Writes take drift's
 /// companions, reads return the rows.
 class SpaceStore {
-  SpaceStore(this.db, {this.spaceId = ''}) : linuxWebViewDirectory = null;
+  SpaceStore(this.db, {this.spaceId = ''})
+    : linuxWebViewDirectory = null,
+      _retireLinuxWebViewProfile = null;
 
   SpaceStore.file(
     File file, {
     required this.spaceId,
     bool linuxWebViewProfiles = false,
+    this._retireLinuxWebViewProfile,
   }) : db = SpaceDatabase.file(file),
        linuxWebViewDirectory = linuxWebViewProfiles ? file.parent : null;
 
   final SpaceDatabase db;
   final String spaceId;
   final Directory? linuxWebViewDirectory;
+  final Future<void> Function(LinuxWebViewProfileRef)?
+  _retireLinuxWebViewProfile;
   int _activeTransactions = 0;
   Completer<void>? _transactionsIdle;
   bool _openedExclusiveScope = false;
@@ -296,6 +308,13 @@ class SpaceStore {
         live: null,
         retired: [...profile.retired, ?profile.live],
       ));
+      final profileId = profile.live;
+      final retire = _retireLinuxWebViewProfile;
+      if (profileId != null && retire != null) {
+        db.currentTransaction!.afterCommit(
+          () => retire((spaceId: spaceId, profileId: profileId)),
+        );
+      }
     }
 
     if (linuxWebViewDirectory != null) {

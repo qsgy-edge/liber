@@ -18,6 +18,7 @@ import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:liber/store/shelf.dart';
+import 'package:liber/store/space_store.dart';
 import 'package:liber/store/workspace.dart';
 
 import 'l10n_support.dart';
@@ -817,6 +818,20 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
     BookSourceWebViewAdapterFactory(sourceRef: start, userAgent: 'scope UA'),
   );
 
+  Future<SpaceStore> openTrackedSpace() async {
+    final root = await Directory.systemTemp.createTemp(
+      'liber-native-partition-',
+    );
+    addTearDown(() => deleteTempDirectory(root));
+    final workspace = await Workspace.open(
+      root: root,
+      linuxWebViewProfiles: true,
+      retireLinuxWebViewProfile: LinuxBookSourceWebViewAdapter.retireProfile,
+    );
+    addTearDown(workspace.close);
+    return workspace.openSpace();
+  }
+
   Map<String, Object> page(
     String url,
     String body, {
@@ -870,6 +885,82 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         expect(view.hasWebView, isFalse);
         view.destroy();
         expect(calls.map((c) => c.method), ['create', 'load']);
+      },
+    );
+
+    test(
+      'stored adapter sends only its space and committed profile id',
+      () async {
+        final space = await openTrackedSpace();
+        final shelf = ShelfService(space);
+        await space.putSourceJson(_source());
+        final saved = (await shelf.sources()).single;
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'checkAvailability') {
+            expect(call.arguments, isNull);
+          }
+          return call.method == 'load' ? page(target, 'rendered') : null;
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: 'https://different-raw-key.invalid',
+          linuxWebViewLease: saved.linuxWebViewLease!,
+        );
+        await expectLater(
+          factory.create().load(
+            const SourceWebViewRequest(url: 'file:///tmp/a'),
+          ),
+          throwsArgumentError,
+        );
+        expect(calls, isEmpty);
+        expect(await space.setting('linuxWebViewProfile.v1.sequence'), isNull);
+
+        const loadMethods = ['checkAvailability', 'create', 'load'];
+        for (var i = 0; i < 2; i++) {
+          expect((await factory.create().load(get)).body, 'rendered');
+        }
+        expect(calls.map((call) => call.method), [
+          ...loadMethods,
+          ...loadMethods,
+        ]);
+        final creates = calls.where((call) => call.method == 'create').toList();
+        final old = (creates.first.arguments as Map)['partition'] as Map;
+        expect(old, {
+          'spaceId': space.spaceId,
+          'profileId': matches(RegExp(r'^[0-9a-f]{32}$')),
+        });
+        expect((creates.last.arguments as Map)['partition'], old);
+        await shelf.deleteSource(saved.id);
+        expect(calls.last.method, 'retireProfile');
+        expect(calls.last.arguments, old);
+        await space.putSourceJson(saved.data);
+        final count = calls.length;
+        await expectLater(factory.create().load(get), throwsStateError);
+        expect(calls.skip(count).map((call) => call.method), [
+          'checkAvailability',
+        ]);
+
+        final reimported = (await shelf.sources()).single;
+        final freshFactory = BookSourceWebViewAdapterFactory(
+          sourceRef: saved.id,
+          linuxWebViewLease: reimported.linuxWebViewLease!,
+        );
+        final freshStart = calls.length;
+        await freshFactory.create().load(get);
+        expect(calls.skip(freshStart).map((call) => call.method), loadMethods);
+        final fresh =
+            (calls[freshStart + 1].arguments as Map)['partition'] as Map;
+        expect(fresh['profileId'], isNot(old['profileId']));
+
+        // Deletion must still retire an existing ID in a no-WebKitGTK build.
+        messenger.setMockMethodCallHandler(channel, null);
+        await shelf.deleteSource(saved.id);
+        expect(await space.retiredLinuxWebViewProfiles(), [
+          old['profileId'],
+          fresh['profileId'],
+        ]);
       },
     );
 
@@ -1051,6 +1142,41 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
       expect(view.hasWebView, isFalse);
     });
 
+    for (final (leaseState, stale) in [('current', false), ('stale', true)]) {
+      test(
+        'missing native module does not mint a profile for a $leaseState stored lease',
+        () async {
+          final space = await openTrackedSpace();
+          await space.putSourceJson(_source());
+          final shelf = ShelfService(space);
+          final saved = (await shelf.sources()).single;
+          if (stale) {
+            await shelf.deleteSource(saved.id);
+            await space.putSourceJson(saved.data);
+          }
+          final profileKey = 'linuxWebViewProfile.v1:${saved.id}';
+          final profileBefore = await space.setting(profileKey);
+          final view = LinuxBookSourceWebViewAdapter(
+            BookSourceWebViewAdapterFactory(
+              sourceRef: saved.id,
+              linuxWebViewLease: saved.linuxWebViewLease!,
+            ),
+          );
+
+          // Leave the messenger unhandled as on a build without WebKitGTK.
+          await expectLater(
+            view.load(get),
+            throwsA(isA<SourceWebViewUnavailable>()),
+          );
+          expect(
+            await space.setting('linuxWebViewProfile.v1.sequence'),
+            isNull,
+          );
+          expect(await space.setting(profileKey), profileBefore);
+        },
+      );
+    }
+
     test(
       'rejects unsupported or non-HTTP(S) requests before creation',
       () async {
@@ -1108,6 +1234,39 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
           await expectLater(adapter().load(request), throwsArgumentError);
         }
         expect(calls, isEmpty);
+      },
+    );
+
+    test(
+      'cancel while checking availability does not reserve a profile',
+      () async {
+        final space = await openTrackedSpace();
+        await space.putSourceJson(_source());
+        final saved = (await ShelfService(space).sources()).single;
+        final calls = <String>[];
+        final availability = Completer<void>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'checkAvailability') await availability.future;
+          return null;
+        });
+        final view = LinuxBookSourceWebViewAdapter(
+          BookSourceWebViewAdapterFactory(
+            sourceRef: saved.id,
+            linuxWebViewLease: saved.linuxWebViewLease!,
+          ),
+        );
+        final cancelled = expectLater(
+          view.load(get),
+          throwsA(isA<SourceWebViewCancelled>()),
+        );
+        expect(calls, ['checkAvailability']);
+        view.destroy();
+        await cancelled;
+        availability.complete();
+        await messenger.platformMessagesFinished;
+        expect(await space.setting('linuxWebViewProfile.v1.sequence'), isNull);
+        expect(calls, ['checkAvailability']);
       },
     );
 

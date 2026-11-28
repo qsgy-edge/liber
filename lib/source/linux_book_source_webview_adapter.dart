@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../store/space_store.dart' show LinuxWebViewProfileRef;
 import 'book_source_webview_adapter.dart';
 
 void installLinuxBookSourceWebViewAdapter() {
@@ -10,14 +11,30 @@ void installLinuxBookSourceWebViewAdapter() {
       LinuxBookSourceWebViewAdapter.new;
 }
 
-/// One GTK-thread operation in the Linux runner. Each native view owns an
-/// ephemeral profile; neither cookies nor TLS exceptions cross operations.
+/// One GTK-thread operation. Stored sources use their own native WebKit
+/// context; a detached view opens an independent ephemeral context.
 class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
   LinuxBookSourceWebViewAdapter(this._scope);
 
   static const _channel = MethodChannel('liber/linux_book_source_webview');
   static const _maxSnifferPatternBytes = 4 * 1024;
   static int _nextId = 0;
+
+  static Map<String, String> _partitionArgs(LinuxWebViewProfileRef profile) => {
+    'spaceId': profile.spaceId,
+    'profileId': profile.profileId,
+  };
+
+  static Future<void> retireProfile(LinuxWebViewProfileRef profile) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'retireProfile',
+        _partitionArgs(profile),
+      );
+    } on MissingPluginException {
+      // A build without WebKitGTK has no native contexts to retire.
+    }
+  }
 
   final BookSourceWebViewAdapterFactory _scope;
   final int _id = ++_nextId;
@@ -130,6 +147,16 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
   Future<void> _load(SourceWebViewRequest request) async {
     try {
       final args = _arguments(request);
+      final lease = _scope.linuxWebViewLease;
+      if (lease != null) {
+        // Builds without WebKitGTK have no handler. Detect that before writing
+        // profile metadata or consulting a lease that may have been retired.
+        await _channel.invokeMethod<void>('checkAvailability');
+        if (_disposed) return;
+        final profile = await lease.reserveProfile();
+        if (_disposed) return;
+        args['partition'] = _partitionArgs(profile);
+      }
       _createSent = true;
       await _channel.invokeMethod<void>('create', args);
       if (_disposed) return;
