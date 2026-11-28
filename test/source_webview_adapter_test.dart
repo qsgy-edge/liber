@@ -829,6 +829,62 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
     );
 
     test(
+      'stored adapter sends only its space and committed profile id',
+      () async {
+        final root = await Directory.systemTemp.createTemp(
+          'liber-native-partition-',
+        );
+        addTearDown(() => deleteTempDirectory(root));
+        final workspace = await Workspace.open(
+          root: root,
+          linuxWebViewProfiles: true,
+          retireLinuxWebViewProfile:
+              LinuxBookSourceWebViewAdapter.retireProfile,
+        );
+        addTearDown(workspace.close);
+        final space = await workspace.openSpace();
+        final shelf = ShelfService(space);
+        await space.putSourceJson(_source());
+        final saved = (await shelf.sources()).single;
+        final calls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'load' ? page(target, 'rendered') : null;
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: 'https://different-raw-key.invalid',
+          linuxWebViewLease: saved.linuxWebViewLease,
+        );
+        const request = SourceWebViewRequest(url: start);
+        for (var i = 0; i < 2; i++) {
+          expect((await factory.create().load(request)).body, 'rendered');
+        }
+        final creates = calls.where((call) => call.method == 'create').toList();
+        final old = (creates.first.arguments as Map)['partition'];
+        expect(old, {
+          'spaceId': space.spaceId,
+          'profileId': matches(RegExp(r'^[0-9a-f]{32}$')),
+        });
+        expect((creates.last.arguments as Map)['partition'], old);
+        await shelf.deleteSource(saved.id);
+        expect(calls.last.method, 'retireProfile');
+        expect(calls.last.arguments, old);
+        await space.putSourceJson(saved.data);
+        final count = calls.length;
+        await expectLater(factory.create().load(request), throwsStateError);
+        expect(calls.length, count);
+        final reimported = (await shelf.sources()).single;
+        final freshFactory = BookSourceWebViewAdapterFactory(
+          sourceRef: saved.id,
+          linuxWebViewLease: reimported.linuxWebViewLease,
+        );
+        await freshFactory.create().load(request);
+        expect((calls[count].arguments as Map)['partition'], isNot(old));
+      },
+    );
+
+    test(
       'POST-bootstrap HTML uses the response URL and configured script',
       () async {
         Map? request;

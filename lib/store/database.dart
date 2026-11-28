@@ -18,8 +18,27 @@ class SpaceTransactionScope {
 
   final SpaceTransactionScope? _parent;
   bool _committed = false;
+  List<Future<void> Function()>? _afterCommit;
 
   bool get committed => _committed && (_parent?.committed ?? true);
+
+  /// Schedule revocation only if every enclosing savepoint commits.
+  void afterCommit(Future<void> Function() action) {
+    (_afterCommit ??= []).add(action);
+  }
+
+  Future<void> _notifyCommit() async {
+    _committed = true;
+    final actions = _afterCommit;
+    if (actions == null) return;
+    _afterCommit = null;
+    final parent = _parent;
+    if (parent != null) {
+      (parent._afterCommit ??= []).addAll(actions);
+    } else {
+      await Future.wait([for (final action in actions) Future.sync(action)]);
+    }
+  }
 }
 
 /// The space database: one SQLite file per space
@@ -552,7 +571,7 @@ class SpaceDatabase extends _$SpaceDatabase {
       () => runZoned(action, zoneValues: {_transactionZone: scope}),
       requireNew: requireNew,
     );
-    scope._committed = true;
+    await scope._notifyCommit();
     return result;
   }
 

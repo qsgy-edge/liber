@@ -232,6 +232,9 @@ class _LiberHomePageState extends State<LiberHomePage> {
       final workspace = await Workspace.open(
         root: installation,
         linuxWebViewProfiles: ownsLinuxInstallation,
+        retireLinuxWebViewProfile: ownsLinuxInstallation
+            ? LinuxBookSourceWebViewAdapter.retireProfile
+            : null,
       );
       final store = await workspace.openSpace(Workspace.defaultSpaceId);
       final shelf = ShelfService(store, androidId: await workspace.androidId());

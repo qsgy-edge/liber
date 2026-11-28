@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -106,16 +107,64 @@ void main() {
     return bookId;
   }
 
-  Future<SpaceStore> openTracked() async {
+  Future<SpaceStore> openTracked({
+    Future<void> Function(LinuxWebViewProfileRef)? onRetired,
+  }) async {
     final root = await Directory.systemTemp.createTemp('liber-webview-store-');
     addTearDown(() => deleteTempDirectory(root));
     final workspace = await Workspace.open(
       root: root,
       linuxWebViewProfiles: true,
+      retireLinuxWebViewProfile: onRetired,
     );
     addTearDown(workspace.close);
     return workspace.openSpace();
   }
+
+  test('撤销已打开的 profile 只在最外层提交，并等待原生确认', () async {
+    final entered = Completer<LinuxWebViewProfileRef>();
+    final nativeAcknowledged = Completer<void>();
+    final tracked = await openTracked(
+      onRetired: (profile) {
+        entered.complete(profile);
+        return nativeAcknowledged.future;
+      },
+    );
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    final lease = (await shelf.sources()).single.linuxWebViewLease!;
+    final profile = await lease.reserveProfile();
+
+    await tracked.transaction(() async {
+      await expectLater(
+        tracked.db.transaction(() async {
+          await shelf.repointSource(sourceUrl, movedUrl);
+          expect(entered.isCompleted, isFalse);
+          throw StateError('rollback raw savepoint');
+        }),
+        throwsStateError,
+      );
+    });
+    expect(entered.isCompleted, isFalse);
+    expect(await lease.reserveProfile(), profile);
+
+    var returned = false;
+    final deletion = tracked.db
+        .transaction(() async {
+          await shelf.deleteSource(sourceUrl);
+          expect(entered.isCompleted, isFalse);
+        })
+        .then((_) => returned = true);
+    try {
+      expect(await entered.future, profile);
+      expect(returned, isFalse);
+      expect(await tracked.sourceByUrl(sourceUrl), isNull);
+    } finally {
+      nativeAcknowledged.complete();
+    }
+    await deletion;
+    expect(returned, isTrue);
+  });
 
   test('外层事务捕获 profile 错误后仍不能提交半次删源', () async {
     final tracked = await openTracked();
