@@ -125,9 +125,19 @@ class WorkspaceAdmission {
   }
 
 #ifdef LIBER_HAS_WEBKITGTK
-  void DropCalls(FlMethodChannel* channel) {
-    pending_holds_.remove_if(
-        [channel](const PendingHold& hold) { return hold.channel == channel; });
+  void RejectClosingHolds(FlMethodChannel* channel) {
+    std::list<PendingHold> closing;
+    for (auto it = pending_holds_.begin(); it != pending_holds_.end();) {
+      auto hold = it++;
+      if (hold->channel == channel) {
+        closing.splice(closing.end(), pending_holds_, hold);
+      }
+    }
+    for (const auto& hold : closing) {
+      fl_method_call_respond_error(hold.call.get(), "installationUnavailable",
+                                   "The workspace window closed", nullptr,
+                                   nullptr);
+    }
   }
 #endif
 
@@ -206,15 +216,19 @@ class WorkspaceAdmission {
 struct WorkspaceAdmissionChannel {
   GtkApplication* app;
   WorkspaceAdmission* admission;
+  // Kept alive by channel.
+  FlBinaryMessenger* messenger;
   FlMethodChannel* channel;
 };
 
 void DisconnectChannel(GtkWidget*, gpointer data) {
   auto* registration = static_cast<WorkspaceAdmissionChannel*>(data);
-  fl_method_channel_set_method_call_handler(registration->channel, nullptr,
-                                            nullptr, nullptr);
+  // A null method handler leaves the binary callback installed. Removing the
+  // binary handler lets Flutter answer later messages as unhandled.
+  fl_binary_messenger_set_message_handler_on_channel(
+      registration->messenger, kChannel, nullptr, nullptr, nullptr);
 #ifdef LIBER_HAS_WEBKITGTK
-  registration->admission->DropCalls(registration->channel);
+  registration->admission->RejectClosingHolds(registration->channel);
 #endif
 }
 
@@ -252,7 +266,8 @@ void RegisterWorkspaceAdmission(GtkApplication* app, GtkWindow* window,
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   auto* channel =
       fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec));
-  auto* registration = new WorkspaceAdmissionChannel{app, admission, channel};
+  auto* registration =
+      new WorkspaceAdmissionChannel{app, admission, messenger, channel};
   fl_method_channel_set_method_call_handler(channel, HandleCall, registration,
                                             nullptr);
   g_signal_connect_data(
