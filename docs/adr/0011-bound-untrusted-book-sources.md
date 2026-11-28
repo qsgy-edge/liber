@@ -123,10 +123,9 @@ run yet, and the capability matrix records them as deferred gaps rather than as 
 
 ## 3. Host-surface state persists inside the space's store, and cookies are scoped to a source's own site
 
-`cookie.*`, `cache.*`, rule state and the source variables exist in the space's database (`data.db`, ADR 0007
-D5) — the same file the shelf and the sources live in, so a private space's later encryption covers them as a
-unit and no state file sits beside the store. Nothing about the shape changes for that: an encrypted space is
-an encrypted file, not a second store for runtime state. Implementation is #21.
+`cookie.*`, `cache.*`, rule state and the source variables live in the space's `data.db` (ADR 0007, #21),
+with the shelf and the sources. This is the application-managed state; Linux WebKit website data has its own
+storage boundary in §4.
 
 **Cookie keys become the registrable domain** (eTLD+1 through a public-suffix list; an IP literal stays itself),
 which is the baseline's own key — `CookieStore.kt:27` stores under `NetworkUtils.getSubDomain(url)`, and
@@ -157,8 +156,36 @@ and the baseline's global key space is not reproduced. What is *not* decided her
 ## 4. WebView and verification: headless where a page is the answer, user-confirmed where a person is
 
 The `webView` request option (with `webJs` and `webViewDelayTime`) is allowed: it is how a source reaches a
-page whose content only exists after scripts run, and it is executed headlessly through the platform adapter
-#2 owns, sharing the session cookie jar with the HTTP path, with a fixed timeout and http(s) only.
+page whose content only exists after scripts run. It is executed headlessly through the platform adapter #2
+owns, with a fixed timeout and HTTP(S) only. The HTTP session remains in the application jar (§3).
+
+**Linux website data (#139).** A stored source has a WebKit-owned partition identified by its owning
+installation, space and exact stored source identity. Profiles are opened on demand and must not be shared
+across those boundaries. Each operation still has its own view. The partition keeps native cookies and
+`localStorage` across views; a new view does not inherit `sessionStorage`. Unsaved trials have no durable
+partition.
+
+On Linux, Liber claims exclusive ownership of the installation directory before opening its store,
+independently of systemd. This keeps deletion and WebView revocation in the same app process. The
+app lock does not establish that WebKit workers have exited. A partition survives a restart only
+when Liber can establish a systemd user scope for the installation. The runner must verify its
+admission to that scope before starting any WebKit workers that can write website data or opening
+an on-disk partition. Another launch cannot open the same partition while an
+older owner scope still contains a writer, even if the prior app process has exited. A busy scope is not
+an unavailable manager. When there is no usable scope, Liber still opens normally and gives each stored
+source a process-memory partition instead; it does not open, modify or reclaim any durable WebKit
+profile. Managed restarts retain WebKit's persistent cookies and `localStorage`, not session cookies.
+No system service, administrator access, or system configuration change is required.
+
+Deleting or re-pointing a source immediately revokes its old partition, including when only memory
+profiles are available. Re-importing that source starts empty and never reuses the retired path. Reclaim
+retired files only after verifying that WebKit can no longer write to them. Durable profiles live under
+the owning space directory and are covered by space cleanup and any future private-space encryption.
+Native website data is not a Liber database, a backup field or a schema change.
+
+Native browser state is separate from the HTTP jar. Cookie handoff is an explicit, independently verified
+boundary when the reading flow needs it (#141); partition reuse does not grant HTTP cookie access or
+change the confirmation and TLS policy.
 
 `java.startBrowser`, `startBrowserAwait`, `getVerificationCode` and `openUrl` require the user's confirmation,
 naming the source and the URL, and the source waits with a timeout and a cancel path. The interaction has an

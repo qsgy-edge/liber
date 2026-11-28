@@ -36,6 +36,7 @@
   "stageTableOfContents": "Table of contents",
   "stageContent": "Content",
   "openingSpaceStore": "Opening the space store…",
+  "installationAlreadyOpen": "This Liber installation is already open.",
   "spaceStoreUnavailable": "The space store is unavailable: {error}",
   "legacyImportFailed": "Importing the old data failed: {error}",
   "migratedBooksTitle": "Migrated books",

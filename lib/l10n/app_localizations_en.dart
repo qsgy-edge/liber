@@ -91,6 +91,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get openingSpaceStore => 'Opening the space store…';
 
   @override
+  String get installationAlreadyOpen =>
+      'This Liber installation is already open.';
+
+  @override
   String spaceStoreUnavailable(String error) {
     return 'The space store is unavailable: $error';
   }
