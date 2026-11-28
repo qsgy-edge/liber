@@ -18,11 +18,12 @@ class WorkspaceScope {
   ~WorkspaceScope();
 
   // At most one start request, with no adoption, even after an ambiguous
-  // failure. Closing this object never stops a unit or moves any process.
+  // failure. Repeat calls return the cached status, not a freshness check.
+  // Closing this object never stops a unit or moves any process.
   WorkspaceScopeStatus Admit();
 
-  // Checks the original authority and kernel membership without reacquiring.
-  // Once lost, admission cannot be restored on this instance.
+  // Required before any durable use. Checks the original authority and kernel
+  // membership without reacquiring. Once lost, admission cannot be restored.
   bool Revalidate();
 
   const std::string& unit_name() const;

@@ -33,6 +33,7 @@ class Fd {
   Fd(const Fd&) = delete;
   Fd& operator=(const Fd&) = delete;
   int get() const { return value_; }
+  void Swap(Fd& other) { std::swap(value_, other.value_); }
   int Release() { return std::exchange(value_, -1); }
 
  private:
@@ -87,9 +88,9 @@ bool HasUnitBasename(const std::string& group, const std::string& name) {
          group.compare(slash + 1, std::string::npos, name) == 0;
 }
 
-bool HasUnifiedRootMount() {
+std::string UnifiedRootMountId() {
   std::istringstream mounts(ReadProc("/proc/self/mountinfo", 64 * 1024));
-  bool found = false;
+  std::string mount_id;
   for (std::string line; std::getline(mounts, line);) {
     std::istringstream fields(line);
     std::string id, parent, device, root, target;
@@ -97,12 +98,13 @@ bool HasUnifiedRootMount() {
         target != kCgroupMount) {
       continue;
     }
-    if (found || root != "/" || line.find(" - cgroup2 ") == std::string::npos) {
-      return false;
+    if (!mount_id.empty() || root != "/" ||
+        line.find(" - cgroup2 ") == std::string::npos) {
+      return {};
     }
-    found = true;
+    mount_id = id;
   }
-  return found;
+  return mount_id;
 }
 
 std::string MountId(int fd) {
@@ -114,23 +116,32 @@ std::string MountId(int fd) {
 }
 
 // An open cgroup fd pins the inode identity, not the scope's population.
-int OpenKernelScope(const std::string& group) {
-  if (!HasUnifiedRootMount() || UnifiedGroup("/proc/self") != group) return -1;
-  Fd root(open(kCgroupMount, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+int OpenKernelScope(const std::string& group, gint64 deadline) {
+  const auto mount_id = UnifiedRootMountId();
+  if (mount_id.empty() || UnifiedGroup("/proc/self") != group) return -1;
+  constexpr int flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+  Fd directory(open(kCgroupMount, flags));
   struct statfs root_fs;
-  if (root.get() < 0 || fstatfs(root.get(), &root_fs) != 0 ||
+  if (directory.get() < 0 || MountId(directory.get()) != mount_id ||
+      fstatfs(directory.get(), &root_fs) != 0 ||
       root_fs.f_type != CGROUP2_SUPER_MAGIC) {
     return -1;
   }
-  Fd scope(openat(root.get(), group.c_str() + 1,
-                  O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-  // Reject a shadow mount, even a bind of a cgroup on the same filesystem.
-  const auto mount_id = MountId(root.get());
-  if (scope.get() < 0 || mount_id.empty() || mount_id != MountId(scope.get()) ||
-      UnifiedGroup("/proc/self") != group) {
-    return -1;
+  // Resolve a single component at a time so O_NOFOLLOW covers every step.
+  // Do not descend through a mount, even a bind on the same filesystem.
+  for (size_t start = 1;;) {
+    if (g_get_monotonic_time() >= deadline) return -1;
+    const auto end = group.find('/', start);
+    const auto component = group.substr(start, end - start);
+    if (component.empty() || component == "." || component == "..") return -1;
+    Fd child(openat(directory.get(), component.c_str(), flags));
+    if (child.get() < 0 || MountId(child.get()) != mount_id) return -1;
+    directory.Swap(child);
+    if (end == std::string::npos) break;
+    start = end + 1;
   }
-  return scope.Release();
+  if (UnifiedGroup("/proc/self") != group) return -1;
+  return directory.Release();
 }
 
 bool SameInode(int lhs, int rhs) {
@@ -426,14 +437,10 @@ struct WorkspaceScope::State {
     }
     const std::string group = control_group;
     if (group.compare(0, manager_group.size() + 1, manager_group + "/") != 0 ||
-        !HasUnitBasename(group, unit_name) ||
-        group.find("//") != std::string::npos ||
-        group.find("/./") != std::string::npos ||
-        group.find("/../") != std::string::npos ||
-        CurrentOwner(deadline) != owner) {
+        !HasUnitBasename(group, unit_name) || CurrentOwner(deadline) != owner) {
       return false;
     }
-    Fd verified(OpenKernelScope(group));
+    Fd verified(OpenKernelScope(group, deadline));
     if (verified.get() < 0 || g_get_monotonic_time() >= deadline) return false;
     if (kernel_scope >= 0) {
       return group == kernel_group && SameInode(kernel_scope, verified.get());
@@ -477,7 +484,7 @@ struct WorkspaceScope::State {
     diagnostic =
         "Unsupported unified cgroup view or inherited installation scope";
     if (before.empty() || HasUnitBasename(before, unit_name) ||
-        !HasUnifiedRootMount()) {
+        UnifiedRootMountId().empty()) {
       return WorkspaceScopeStatus::kUnavailable;
     }
 
