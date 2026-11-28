@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory, File;
 
 import 'package:drift/drift.dart';
 
@@ -45,6 +46,31 @@ class _PendingCatalogs {
       revisions[bookId] ?? parent?.revisionOf(bookId);
 }
 
+/// The exact stored source lifetime observed by a caller in an owned space.
+/// It cannot be transferred to another store or refreshed after deletion.
+class LinuxWebViewSourceLease {
+  const LinuxWebViewSourceLease._(
+    this._owner,
+    this._observation,
+    this.sourceRef,
+    this.revision,
+  );
+
+  final SpaceStore _owner;
+  final SpaceTransactionScope _observation;
+  final String sourceRef;
+  final int revision;
+}
+
+const _linuxWebViewProfileKeyPrefix = 'linuxWebViewProfile.v1:';
+const _linuxWebViewProfileSequenceKey = 'linuxWebViewProfile.v1.sequence';
+final _nativeProfileId = RegExp(r'^[a-f0-9]{32}$');
+typedef _LinuxWebViewProfile = ({
+  int revision,
+  String? live,
+  List<String> retired,
+});
+
 /// Intent-level access to one space's store.
 ///
 /// The drift tables are the schema; this class is where the contract's rules
@@ -53,10 +79,18 @@ class _PendingCatalogs {
 /// widget nor the importer has to re-implement them. Writes take drift's
 /// companions, reads return the rows.
 class SpaceStore {
-  SpaceStore(this.db, {this.spaceId = ''});
+  SpaceStore(this.db, {this.spaceId = ''}) : linuxWebViewDirectory = null;
+
+  SpaceStore.file(
+    File file, {
+    required this.spaceId,
+    bool linuxWebViewProfiles = false,
+  }) : db = SpaceDatabase.file(file),
+       linuxWebViewDirectory = linuxWebViewProfiles ? file.parent : null;
 
   final SpaceDatabase db;
   final String spaceId;
+  final Directory? linuxWebViewDirectory;
   int _activeTransactions = 0;
   Completer<void>? _transactionsIdle;
   bool _openedExclusiveScope = false;
@@ -251,10 +285,226 @@ class SpaceStore {
   /// `originName` keeps the shelf readable), so a caller composes the row's
   /// removal with those in one [transaction].
   Future<void> deleteSource(String bookSourceUrl) async {
-    await (db.delete(
-      db.sources,
-    )..where((s) => s.bookSourceUrl.equals(bookSourceUrl))).go();
+    Future<void> remove() async {
+      final removed = await (db.delete(
+        db.sources,
+      )..where((s) => s.bookSourceUrl.equals(bookSourceUrl))).go();
+      if (removed == 0 || linuxWebViewDirectory == null) return;
+      final profile = await _linuxWebViewProfile(bookSourceUrl);
+      await _putLinuxWebViewProfile(bookSourceUrl, (
+        revision: profile.revision + 1,
+        live: null,
+        retired: [...profile.retired, ?profile.live],
+      ));
+    }
+
+    if (linuxWebViewDirectory != null) {
+      await transaction(remove);
+    } else {
+      await remove();
+    }
   }
+
+  /// Captures the current stored source lifetime. The calling read can share
+  /// its transaction so raw rule data and the lease describe the same source.
+  Future<LinuxWebViewSourceLease?> linuxWebViewLease(String sourceRef) async {
+    if (linuxWebViewDirectory == null) return null;
+    Future<LinuxWebViewSourceLease?> read() async {
+      if (await sourceByUrl(sourceRef) == null) return null;
+      final profile = await _linuxWebViewProfile(sourceRef);
+      return LinuxWebViewSourceLease._(
+        this,
+        db.currentTransaction!,
+        sourceRef,
+        profile.revision,
+      );
+    }
+
+    return db.currentTransaction == null ? transaction(read) : read();
+  }
+
+  /// Reads rules and their stored lifetimes together. Detached row objects
+  /// cannot acquire a newer lease after their source was deleted and reimported.
+  Future<List<({BookSource row, LinuxWebViewSourceLease? webViewLease})>>
+  sourceSnapshots() async {
+    if (linuxWebViewDirectory == null) {
+      return [
+        for (final row in await allSources()) (row: row, webViewLease: null),
+      ];
+    }
+    return transaction(() async {
+      final sources = await allSources();
+      if (sources.isEmpty) return const [];
+      final observation = db.currentTransaction!;
+      final profiles = await _linuxWebViewProfiles(
+        only: sources.map((row) => row.bookSourceUrl).toSet(),
+      );
+      return [
+        for (final row in sources)
+          (
+            row: row,
+            webViewLease: LinuxWebViewSourceLease._(
+              this,
+              observation,
+              row.bookSourceUrl,
+              profiles[row.bookSourceUrl]?.revision ?? 0,
+            ),
+          ),
+      ];
+    });
+  }
+
+  /// Reserves the opaque directory ID in SQLite. The caller must separately
+  /// verify native scope authority before using it; this code does no file I/O.
+  Future<String> reserveLinuxWebViewProfile(
+    LinuxWebViewSourceLease lease,
+  ) async {
+    if (db.currentTransaction != null) {
+      throw StateError('A profile reservation must commit before use');
+    }
+    return transaction(() async {
+      if (!identical(lease._owner, this) ||
+          !lease._observation.committed ||
+          _closing != null) {
+        throw StateError(
+          'WebView source has no committed observation in this space',
+        );
+      }
+      final profiles = await _linuxWebViewProfiles();
+      final sequence = await _validateLinuxWebViewIds(profiles.values);
+      final profile = profiles[lease.sourceRef] ?? _emptyLinuxWebViewProfile;
+      if (profile.revision != lease.revision ||
+          await sourceByUrl(lease.sourceRef) == null) {
+        throw StateError('The stored WebView source has been retired');
+      }
+      final live = profile.live;
+      if (live != null) return live;
+
+      final next = sequence + 1;
+      if (next <= sequence) {
+        throw StateError('Linux WebView profile IDs exhausted');
+      }
+      final id = next.toRadixString(16).padLeft(32, '0');
+      await putSetting(_linuxWebViewProfileSequenceKey, '$next');
+      await _putLinuxWebViewProfile(lease.sourceRef, (
+        revision: profile.revision,
+        live: id,
+        retired: profile.retired,
+      ));
+      return id;
+    });
+  }
+
+  /// Directory identities left behind by committed retirements. These are not
+  /// safe to delete until the native writer handoff has been verified.
+  Future<List<String>> retiredLinuxWebViewProfiles() async {
+    if (linuxWebViewDirectory == null) return const [];
+    if (db.currentTransaction != null) {
+      throw StateError('Profile retirement must commit before reclamation');
+    }
+    return transaction(() async {
+      final profiles = (await _linuxWebViewProfiles()).values;
+      await _validateLinuxWebViewIds(profiles);
+      return [for (final profile in profiles) ...profile.retired];
+    });
+  }
+
+  // The high-water mark stays after physical reclamation, so a new profile
+  // cannot take an already reclaimed directory name.
+  Future<int> _validateLinuxWebViewIds(
+    Iterable<_LinuxWebViewProfile> profiles,
+  ) async {
+    final rawSequence = await setting(_linuxWebViewProfileSequenceKey);
+    final sequence = rawSequence == null ? 0 : int.tryParse(rawSequence);
+    if (sequence == null || sequence < 0) {
+      throw const FormatException('Invalid Linux WebView profile sequence');
+    }
+    final used = <int>{};
+    for (final profile in profiles) {
+      for (final id in [?profile.live, ...profile.retired]) {
+        final number = int.tryParse(id, radix: 16);
+        if (number == null ||
+            number <= 0 ||
+            number > sequence ||
+            !used.add(number)) {
+          throw const FormatException(
+            'Invalid or duplicate Linux WebView profile ID',
+          );
+        }
+      }
+    }
+    return sequence;
+  }
+
+  Future<Map<String, _LinuxWebViewProfile>> _linuxWebViewProfiles({
+    Set<String>? only,
+  }) async {
+    final rows =
+        await (db.select(db.settings)..where(
+              (row) =>
+                  row.bookId.equals('') &
+                  row.key.like('$_linuxWebViewProfileKeyPrefix%'),
+            ))
+            .get();
+    final profiles = <String, _LinuxWebViewProfile>{};
+    for (final row in rows) {
+      if (!row.key.startsWith(_linuxWebViewProfileKeyPrefix)) continue;
+      final sourceRef = row.key.substring(_linuxWebViewProfileKeyPrefix.length);
+      if (only == null || only.contains(sourceRef)) {
+        profiles[sourceRef] = _decodeLinuxWebViewProfile(row.value);
+      }
+    }
+    return profiles;
+  }
+
+  Future<_LinuxWebViewProfile> _linuxWebViewProfile(String sourceRef) async {
+    final value = await setting('$_linuxWebViewProfileKeyPrefix$sourceRef');
+    return value == null
+        ? _emptyLinuxWebViewProfile
+        : _decodeLinuxWebViewProfile(value);
+  }
+
+  static const _emptyLinuxWebViewProfile = (
+    revision: 0,
+    live: null,
+    retired: <String>[],
+  );
+
+  static _LinuxWebViewProfile _decodeLinuxWebViewProfile(String value) {
+    if (jsonDecode(value)
+        case {
+          'revision': final int revision,
+          'live': final Object? live,
+          'retired': final List<Object?> retired,
+        }
+        when revision >= 0 &&
+            (live == null ||
+                live is String && _nativeProfileId.hasMatch(live)) &&
+            retired.every(
+              (id) => id is String && _nativeProfileId.hasMatch(id),
+            ) &&
+            !retired.contains(live) &&
+            retired.toSet().length == retired.length) {
+      return (
+        revision: revision,
+        live: live as String?,
+        retired: retired.cast<String>(),
+      );
+    }
+    throw const FormatException('Invalid Linux WebView profile record');
+  }
+
+  Future<void> _putLinuxWebViewProfile(
+    String sourceRef,
+    _LinuxWebViewProfile profile,
+  ) => putSetting(
+    '$_linuxWebViewProfileKeyPrefix$sourceRef',
+    jsonEncode({
+      'revision': profile.revision,
+      'live': profile.live,
+      'retired': profile.retired,
+    }),
+  );
 
   // --- Shelf books (D2) ----------------------------------------------------
 

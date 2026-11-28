@@ -1,3 +1,4 @@
+import 'dart:async' show Zone, runZoned;
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -9,6 +10,17 @@ import 'migrations.dart';
 import 'schema_versions.dart';
 
 part 'database.g.dart';
+
+/// Tracks whether a read inside a transaction survived every enclosing
+/// savepoint and the outer commit, including transactions called directly.
+class SpaceTransactionScope {
+  SpaceTransactionScope._(this._parent);
+
+  final SpaceTransactionScope? _parent;
+  bool _committed = false;
+
+  bool get committed => _committed && (_parent?.committed ?? true);
+}
 
 /// The space database: one SQLite file per space
 /// (`%APPDATA%\Liber\spaces\<spaceId>\data.db`).
@@ -525,6 +537,24 @@ class SpaceDatabase extends _$SpaceDatabase {
       super(NativeDatabase.createInBackground(file, setup: _waitOutLocks));
 
   final bool usesBackgroundIsolate;
+  final _transactionZone = Object();
+
+  SpaceTransactionScope? get currentTransaction =>
+      Zone.current[_transactionZone] as SpaceTransactionScope?;
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) async {
+    final scope = SpaceTransactionScope._(currentTransaction);
+    final result = await super.transaction(
+      () => runZoned(action, zoneValues: {_transactionZone: scope}),
+      requireNew: requireNew,
+    );
+    scope._committed = true;
+    return result;
+  }
 
   @override
   int get schemaVersion => latestVersion;

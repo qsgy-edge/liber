@@ -1,11 +1,16 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/json_source_pipeline.dart' show SourceChapter;
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'space_test_support.dart';
+import 'temp_directory.dart';
 
 /// The source-management surface over the store (#53): deleting a Book Source
 /// and re-pointing its `bookSourceUrl`. A source's row identity *is* its URL, so
@@ -100,6 +105,295 @@ void main() {
     );
     return bookId;
   }
+
+  Future<SpaceStore> openTracked() async {
+    final root = await Directory.systemTemp.createTemp('liber-webview-store-');
+    addTearDown(() => deleteTempDirectory(root));
+    final workspace = await Workspace.open(
+      root: root,
+      linuxWebViewProfiles: true,
+    );
+    addTearDown(workspace.close);
+    return workspace.openSpace();
+  }
+
+  test('外层事务捕获 profile 错误后仍不能提交半次删源', () async {
+    final tracked = await openTracked();
+    await tracked.putSourceJson(source);
+    await tracked.putSetting('linuxWebViewProfile.v1:$sourceUrl', 'damaged');
+    await tracked.transaction(() async {
+      await expectLater(tracked.deleteSource(sourceUrl), throwsFormatException);
+      await tracked.putSetting('other-setting', 'committed');
+    });
+    expect(await tracked.sourceByUrl(sourceUrl), isNotNull);
+    expect(await tracked.setting('other-setting'), 'committed');
+  });
+
+  test('回滚时已取出的书源 lease 不会在下次重导生效', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    late LinuxWebViewSourceLease escaped;
+    await expectLater(
+      tracked.transaction(() async {
+        await shelf.deleteSource(sourceUrl);
+        await tracked.putSourceJson(source);
+        escaped = (await shelf.sources()).single.linuxWebViewLease!;
+        throw StateError('rollback');
+      }),
+      throwsStateError,
+    );
+    await shelf.deleteSource(sourceUrl);
+    await tracked.putSourceJson(source);
+    final fresh = (await shelf.sources()).single.linuxWebViewLease!;
+    expect(fresh.revision, escaped.revision);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(escaped),
+      throwsStateError,
+    );
+    await tracked.transaction(() async {
+      await expectLater(
+        tracked.reserveLinuxWebViewProfile(fresh),
+        throwsStateError,
+      );
+      await expectLater(
+        tracked.retiredLinuxWebViewProfiles(),
+        throwsStateError,
+      );
+    });
+    expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
+  });
+
+  test('直接 Drift 事务不能公开尚可回滚的 profile', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    late LinuxWebViewSourceLease escaped;
+    await expectLater(
+      tracked.db.transaction(() async {
+        await shelf.deleteSource(sourceUrl);
+        await tracked.putSourceJson(source);
+        escaped = (await shelf.sources()).single.linuxWebViewLease!;
+        throw StateError('rollback');
+      }),
+      throwsStateError,
+    );
+    await shelf.deleteSource(sourceUrl);
+    await tracked.putSourceJson(source);
+    final fresh = (await shelf.sources()).single.linuxWebViewLease!;
+    expect(fresh.revision, escaped.revision);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(escaped),
+      throwsStateError,
+    );
+    await tracked.db.transaction(() async {
+      await expectLater(
+        tracked.reserveLinuxWebViewProfile(fresh),
+        throwsStateError,
+      );
+      await expectLater(
+        tracked.retiredLinuxWebViewProfiles(),
+        throwsStateError,
+      );
+    });
+    expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
+  });
+
+  test('混合嵌套事务必须等待每一层提交才可使用 lease', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    late LinuxWebViewSourceLease escaped;
+    await tracked.transaction(() async {
+      await expectLater(
+        tracked.db.transaction(() async {
+          await shelf.deleteSource(sourceUrl);
+          await tracked.putSourceJson(source);
+          escaped = (await shelf.sources()).single.linuxWebViewLease!;
+          throw StateError('rollback middle scope');
+        }),
+        throwsStateError,
+      );
+    });
+    await shelf.deleteSource(sourceUrl);
+    await tracked.putSourceJson(source);
+    final fresh = (await shelf.sources()).single.linuxWebViewLease!;
+    expect(fresh.revision, escaped.revision);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(escaped),
+      throwsStateError,
+    );
+    expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
+  });
+
+  test('已删书源的损坏记录不妨碍列出健康书源', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    await tracked.putSourceJson({...source, 'bookSourceUrl': movedUrl});
+    await shelf.deleteSource(movedUrl);
+    await tracked.putSetting('linuxWebViewProfile.v1:$movedUrl', 'damaged');
+    final listed = (await shelf.sources()).single;
+    expect(listed.id, sourceUrl);
+    expect(listed.linuxWebViewLease!.sourceRef, sourceUrl);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(listed.linuxWebViewLease!),
+      throwsFormatException,
+    );
+    await expectLater(
+      tracked.retiredLinuxWebViewProfiles(),
+      throwsFormatException,
+    );
+  });
+
+  test('拒绝两个书源占用同一 native profile', () async {
+    final tracked = await openTracked();
+    await tracked.putSourceJson(source);
+    await tracked.putSourceJson({...source, 'bookSourceUrl': movedUrl});
+    final lease = (await tracked.linuxWebViewLease(sourceUrl))!;
+    final id = await tracked.reserveLinuxWebViewProfile(lease);
+    final otherLease = (await tracked.linuxWebViewLease(movedUrl))!;
+    await tracked.putSetting(
+      'linuxWebViewProfile.v1:$movedUrl',
+      jsonEncode({
+        'revision': 0,
+        'live': null,
+        'retired': [id],
+      }),
+    );
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(lease),
+      throwsFormatException,
+    );
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(otherLease),
+      throwsFormatException,
+    );
+    await expectLater(
+      tracked.retiredLinuxWebViewProfiles(),
+      throwsFormatException,
+    );
+  });
+
+  test('并发换源到相同目标时只允许第一个写入', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    final contender = '$sourceUrl/second';
+    await tracked.putSourceJson(source);
+    await tracked.putSourceJson({
+      ...source,
+      'bookSourceUrl': contender,
+      'bookSourceName': 'Second source',
+    });
+    Future<String> repoint(String from) async {
+      try {
+        await shelf.repointSource(from, movedUrl);
+        return from;
+      } on StateError {
+        return '';
+      }
+    }
+
+    final results = await Future.wait([repoint(sourceUrl), repoint(contender)]);
+    final winner = results.where((result) => result.isNotEmpty).single;
+    final target = await tracked.sourceByUrl(movedUrl);
+    expect(target!.name, winner == sourceUrl ? 'Example' : 'Second source');
+    expect(await tracked.sourceByUrl(winner), isNull);
+    expect(
+      await tracked.sourceByUrl(winner == sourceUrl ? contender : sourceUrl),
+      isNotNull,
+    );
+  });
+
+  test('无浏览器的进程删除书源，重开后不会重用旧 profile', () async {
+    final root = await Directory.systemTemp.createTemp('liber-webview-store-');
+    addTearDown(() => deleteTempDirectory(root));
+    final first = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(first.close);
+    final original = await first.openSpace();
+    final rawWithoutKey = {...source}..remove('bookSourceUrl');
+    await original.putSourceJson(rawWithoutKey, fallbackId: sourceUrl);
+    final initial = (await ShelfService(original).sources()).single;
+    expect(initial.id, sourceUrl);
+    expect(initial.data.containsKey('bookSourceUrl'), isFalse);
+    final oldLease = initial.linuxWebViewLease!;
+    expect(oldLease.sourceRef, sourceUrl);
+    final oldId = await original.reserveLinuxWebViewProfile(oldLease);
+    await original.close();
+
+    final second = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(second.close);
+    final withoutBrowser = await second.openSpace();
+    await ShelfService(withoutBrowser).deleteSource(sourceUrl);
+    await withoutBrowser.putSourceJson(source);
+    await withoutBrowser.close();
+
+    final third = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(third.close);
+    final reopened = await third.openSpace();
+    final currentLease = (await reopened.linuxWebViewLease(sourceUrl))!;
+    final currentId = await reopened.reserveLinuxWebViewProfile(currentLease);
+    expect(currentId, isNot(oldId));
+    expect(await reopened.retiredLinuxWebViewProfiles(), [oldId]);
+    await expectLater(
+      reopened.reserveLinuxWebViewProfile(oldLease),
+      throwsStateError,
+    );
+    expect(
+      await Directory(
+        '${root.path}/spaces/default/webkit-profiles-v1',
+      ).exists(),
+      isFalse,
+    );
+  });
+
+  test('换源只在事务提交后撤销旧 profile，不能恢复旧的 lease', () async {
+    final root = await Directory.systemTemp.createTemp('liber-webview-store-');
+    addTearDown(() => deleteTempDirectory(root));
+    final workspace = await Workspace.open(
+      root: root,
+      linuxWebViewProfiles: true,
+    );
+    addTearDown(workspace.close);
+    final tracked = await workspace.openSpace();
+    final trackedShelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    final bookUrl = '$sourceUrl/book/1';
+    await trackedShelf.add(
+      source,
+      HtmlBook(url: Uri.parse(bookUrl), title: '保留的书'),
+      [SourceChapter('第一章', Uri.parse('$bookUrl/1'))],
+    );
+    final entry = (await trackedShelf.find(sourceUrl, bookUrl))!;
+    final lease = entry.linuxWebViewLease!;
+    final id = await tracked.reserveLinuxWebViewProfile(lease);
+    await trackedShelf.setSourceEnabled(sourceUrl, true);
+    expect(await tracked.reserveLinuxWebViewProfile(lease), id);
+
+    await expectLater(
+      tracked.transaction(() async {
+        await trackedShelf.repointSource(sourceUrl, movedUrl);
+        throw StateError('discard this change');
+      }),
+      throwsStateError,
+    );
+    expect(await tracked.sourceByUrl(movedUrl), isNull);
+    expect(await tracked.reserveLinuxWebViewProfile(lease), id);
+    expect(await tracked.retiredLinuxWebViewProfiles(), isEmpty);
+
+    await trackedShelf.repointSource(sourceUrl, movedUrl);
+    await tracked.putSourceJson(source);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(lease),
+      throwsStateError,
+    );
+    final moved = (await tracked.linuxWebViewLease(movedUrl))!;
+    final replacement = (await tracked.linuxWebViewLease(sourceUrl))!;
+    final movedId = await tracked.reserveLinuxWebViewProfile(moved);
+    final replacementId = await tracked.reserveLinuxWebViewProfile(replacement);
+    expect({id, movedId, replacementId}, hasLength(3));
+    expect(await tracked.retiredLinuxWebViewProfiles(), [id]);
+  });
 
   test('删除书源：书源行、宿主面与已确认的证书例外一起清理', () async {
     final bookId = await seedShelf();
