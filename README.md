@@ -153,8 +153,16 @@ the bundle ID, and private application storage on Android and iOS.
 `--dart-define=LIBER_WORKSPACE_ROOT=<path>` overrides this on every platform;
 standalone Dart fixture tools must pass their own scratch directory on
 non-Windows platforms. This installation data is separate from the folders
-selected for local books. At the first local-book import, choose a library folder
-on **Local library**. Imports copy and verify TXT/Markdown files into it and keep
+selected for local books.
+
+On Linux, quit Liber and wait for its WebKit background processes to exit before
+manually moving, renaming, or replacing the installation data directory or any
+of its parent directories. The app's single-instance lock does not prevent these
+filesystem operations. In **Migration**, you can select a Legado backup ZIP from
+another folder and import it into the current space without restarting Liber.
+
+At the first local-book import, choose a library folder on **Local library**.
+Imports copy and verify TXT/Markdown files into it and keep
 the external originals; files already in the library can be added directly.
 Same-name different content offers update, keep both or cancel. **Change library
 folder** automatically copies and verifies the managed books before switching;
