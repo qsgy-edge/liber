@@ -10,6 +10,16 @@
 #include <cstring>
 #include <string>
 
+#ifdef LIBER_HAS_WEBKITGTK
+#include <gio/gio.h>
+
+#include <list>
+#include <memory>
+#include <utility>
+
+#include "workspace_scope.h"
+#endif
+
 namespace {
 
 constexpr char kChannel[] = "liber/linux_workspace";
@@ -30,7 +40,8 @@ class WorkspaceAdmission {
     if (root_fd_ != -1) close(root_fd_);
   }
 
-  void Hold(FlMethodCall* call, const char* address) {
+  void Hold(GtkApplication* app, FlMethodChannel* channel, FlMethodCall* call,
+            const char* address) {
     g_autofree char* canonical = realpath(address, nullptr);
     if (!canonical) {
       ReplyFilesystemError(call, errno);
@@ -48,7 +59,7 @@ class WorkspaceAdmission {
       ReplyFilesystemError(call, error);
       return;
     }
-    if (root_fd_ != -1) {
+    if (!path_.empty()) {
       close(fd);
       if (!SameDirectory(opened, identity_) || path_ != canonical) {
         fl_method_call_respond_error(call, "installationChanged",
@@ -56,7 +67,13 @@ class WorkspaceAdmission {
                                      nullptr, nullptr);
         return;
       }
-      ReplyPath(call);
+#ifdef LIBER_HAS_WEBKITGTK
+      if (scope_pending_) {
+        pending_holds_.emplace_back(channel, call);
+        return;
+      }
+#endif
+      ReplyHold(call);
       return;
     }
     // Lock the directory inode, not a pathname or replaceable lock file. No
@@ -76,8 +93,7 @@ class WorkspaceAdmission {
       }
       return;
     }
-    struct stat resolved;
-    if (stat(canonical, &resolved) == -1 || !SameDirectory(opened, resolved)) {
+    if (!PathResolvesTo(canonical, opened)) {
       close(fd);
       fl_method_call_respond_error(call, "installationChanged",
                                    "The installation changed while opening",
@@ -87,21 +103,122 @@ class WorkspaceAdmission {
     root_fd_ = fd;
     identity_ = opened;
     path_ = canonical;
-    ReplyPath(call);
+#ifdef LIBER_HAS_WEBKITGTK
+    pending_holds_.emplace_back(channel, call);
+    scope_pending_ = true;
+    // The task owns the application (and therefore the directory lock) and
+    // transfers the proof back only after Admit finishes on the worker.
+    g_autoptr(GTask) task = g_task_new(app, nullptr, OnScopeFinished, this);
+    g_task_set_task_data(
+        task,
+        new ScopeProof(
+            std::make_unique<WorkspaceScope>(opened.st_dev, opened.st_ino)),
+        [](gpointer data) { delete static_cast<ScopeProof*>(data); });
+    g_task_run_in_thread(
+        task, +[](GTask* task, gpointer, gpointer data, GCancellable*) {
+          auto& proof = *static_cast<ScopeProof*>(data);
+          g_task_return_int(task, static_cast<gssize>(proof->Admit()));
+        });
+#else
+    ReplyHold(call);
+#endif
   }
 
+#ifdef LIBER_HAS_WEBKITGTK
+  void DropCalls(FlMethodChannel* channel) {
+    pending_holds_.remove_if(
+        [channel](const PendingHold& hold) { return hold.channel == channel; });
+  }
+#endif
+
  private:
-  void ReplyPath(FlMethodCall* call) const {
+  static bool PathResolvesTo(const char* path, const struct stat& identity) {
+    struct stat resolved;
+    return stat(path, &resolved) == 0 && SameDirectory(identity, resolved);
+  }
+
+  void ReplyHold(FlMethodCall* call) const {
+#ifdef LIBER_HAS_WEBKITGTK
+    if (scope_busy_) {
+      fl_method_call_respond_error(call, "installationAlreadyOpen", nullptr,
+                                   nullptr, nullptr);
+      return;
+    }
+    // Admission can outlast a rename or replacement of the original path.
+    g_autofree char* canonical = realpath(path_.c_str(), nullptr);
+    if (!canonical || path_ != canonical ||
+        !PathResolvesTo(canonical, identity_)) {
+      fl_method_call_respond_error(call, "installationChanged",
+                                   "The installation changed while opening",
+                                   nullptr, nullptr);
+      return;
+    }
+#endif
     g_autoptr(FlValue) value = fl_value_new_string(path_.c_str());
     fl_method_call_respond_success(call, value, nullptr);
   }
 
+#ifdef LIBER_HAS_WEBKITGTK
+  using ScopeProof = std::unique_ptr<WorkspaceScope>;
+
+  struct PendingHold {
+    PendingHold(FlMethodChannel* channel, FlMethodCall* call)
+        : channel(channel),
+          call(FL_METHOD_CALL(g_object_ref(call)), g_object_unref) {}
+
+    FlMethodChannel* channel;
+    std::unique_ptr<FlMethodCall, decltype(&g_object_unref)> call;
+  };
+
+  static void OnScopeFinished(GObject*, GAsyncResult* result, gpointer data) {
+    auto* admission = static_cast<WorkspaceAdmission*>(data);
+    auto* task = G_TASK(result);
+    auto status =
+        static_cast<WorkspaceScopeStatus>(g_task_propagate_int(task, nullptr));
+    if (status == WorkspaceScopeStatus::kAdmitted) {
+      // Keep the original receipt; this does not authorize a profile or a
+      // writer. Durable use will need Revalidate and runtime qualification.
+      admission->scope_ =
+          std::move(*static_cast<ScopeProof*>(g_task_get_task_data(task)));
+    } else if (status == WorkspaceScopeStatus::kBusy) {
+      admission->scope_busy_ = true;
+      close(admission->root_fd_);
+      admission->root_fd_ = -1;
+    }
+    admission->scope_pending_ = false;
+    while (!admission->pending_holds_.empty()) {
+      auto call = std::move(admission->pending_holds_.front().call);
+      admission->pending_holds_.pop_front();
+      admission->ReplyHold(call.get());
+    }
+  }
+
+  bool scope_pending_ = false;
+  bool scope_busy_ = false;
+  ScopeProof scope_;
+  std::list<PendingHold> pending_holds_;
+#endif
   int root_fd_ = -1;
   struct stat identity_ = {};
   std::string path_;
 };
 
-void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+struct WorkspaceAdmissionChannel {
+  GtkApplication* app;
+  WorkspaceAdmission* admission;
+  FlMethodChannel* channel;
+};
+
+void DisconnectChannel(GtkWidget*, gpointer data) {
+  auto* registration = static_cast<WorkspaceAdmissionChannel*>(data);
+  fl_method_channel_set_method_call_handler(registration->channel, nullptr,
+                                            nullptr, nullptr);
+#ifdef LIBER_HAS_WEBKITGTK
+  registration->admission->DropCalls(registration->channel);
+#endif
+}
+
+void HandleCall(FlMethodChannel* channel, FlMethodCall* call, gpointer data) {
   if (strcmp(fl_method_call_get_name(call), "hold") != 0) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
@@ -114,7 +231,9 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                  nullptr, nullptr);
     return;
   }
-  static_cast<WorkspaceAdmission*>(data)->Hold(call, fl_value_get_string(args));
+  auto* registration = static_cast<WorkspaceAdmissionChannel*>(data);
+  registration->admission->Hold(registration->app, channel, call,
+                                fl_value_get_string(args));
 }
 
 }  // namespace
@@ -126,22 +245,22 @@ void RegisterWorkspaceAdmission(GtkApplication* app, GtkWindow* window,
       g_object_get_data(object, kWorkspaceAdmission));
   if (!admission) {
     admission = new WorkspaceAdmission();
-    g_object_set_data_full(object, kWorkspaceAdmission, admission,
-                           [](gpointer data) {
-                             delete static_cast<WorkspaceAdmission*>(data);
-                           });
+    g_object_set_data_full(
+        object, kWorkspaceAdmission, admission,
+        [](gpointer data) { delete static_cast<WorkspaceAdmission*>(data); });
   }
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   auto* channel =
       fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(channel, HandleCall, admission,
+  auto* registration = new WorkspaceAdmissionChannel{app, admission, channel};
+  fl_method_channel_set_method_call_handler(channel, HandleCall, registration,
                                             nullptr);
   g_signal_connect_data(
-      window, "destroy",
-      G_CALLBACK(+[](GtkWidget*, gpointer data) {
-        fl_method_channel_set_method_call_handler(FL_METHOD_CHANNEL(data),
-                                                 nullptr, nullptr, nullptr);
-      }),
-      channel, [](gpointer data, GClosure*) { g_object_unref(data); },
+      window, "destroy", G_CALLBACK(DisconnectChannel), registration,
+      [](gpointer data, GClosure*) {
+        auto* registration = static_cast<WorkspaceAdmissionChannel*>(data);
+        g_object_unref(registration->channel);
+        delete registration;
+      },
       static_cast<GConnectFlags>(0));
 }
