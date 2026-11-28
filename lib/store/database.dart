@@ -11,6 +11,17 @@ import 'schema_versions.dart';
 
 part 'database.g.dart';
 
+/// Tracks whether a read inside a transaction survived every enclosing
+/// savepoint and the outer commit, including transactions called directly.
+class SpaceTransactionScope {
+  SpaceTransactionScope._(this._parent);
+
+  final SpaceTransactionScope? _parent;
+  bool _committed = false;
+
+  bool get committed => _committed && (_parent?.committed ?? true);
+}
+
 /// The space database: one SQLite file per space
 /// (`%APPDATA%\Liber\spaces\<spaceId>\data.db`).
 ///
@@ -528,17 +539,22 @@ class SpaceDatabase extends _$SpaceDatabase {
   final bool usesBackgroundIsolate;
   final _transactionZone = Object();
 
-  /// Covers callers of the database transaction API as well as SpaceStore.
-  bool get isInTransaction => Zone.current[_transactionZone] == true;
+  SpaceTransactionScope? get currentTransaction =>
+      Zone.current[_transactionZone] as SpaceTransactionScope?;
 
   @override
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,
-  }) => super.transaction(
-    () => runZoned(action, zoneValues: {_transactionZone: true}),
-    requireNew: requireNew,
-  );
+  }) async {
+    final scope = SpaceTransactionScope._(currentTransaction);
+    final result = await super.transaction(
+      () => runZoned(action, zoneValues: {_transactionZone: scope}),
+      requireNew: requireNew,
+    );
+    scope._committed = true;
+    return result;
+  }
 
   @override
   int get schemaVersion => latestVersion;

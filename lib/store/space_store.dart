@@ -36,16 +36,11 @@ bool matchesBookIdentity(String? stored, String identity) =>
 typedef TextIndexAnchor = ({int byteOffset, int codeUnitOffset, int lineIndex});
 
 class _PendingCatalogs {
-  _PendingCatalogs(this.parent, {required this.ownsOuterCommit});
+  _PendingCatalogs(this.parent);
 
   final _PendingCatalogs? parent;
-  final bool ownsOuterCommit;
   final revisions = <String, int>{};
   int latest = 0;
-  bool committed = false;
-
-  bool get committedThroughRoot =>
-      committed && (parent?.committedThroughRoot ?? ownsOuterCommit);
 
   int? revisionOf(String bookId) =>
       revisions[bookId] ?? parent?.revisionOf(bookId);
@@ -62,7 +57,7 @@ class LinuxWebViewSourceLease {
   );
 
   final SpaceStore _owner;
-  final _PendingCatalogs _observation;
+  final SpaceTransactionScope _observation;
   final String sourceRef;
   final int revision;
 }
@@ -131,18 +126,9 @@ class SpaceStore {
   /// them here instead of opening the database itself.
   Future<T> transaction<T>(Future<T> Function() action) {
     final parent = _pendingCatalogs;
-    final pending = _PendingCatalogs(
-      parent,
-      ownsOuterCommit: !db.isInTransaction,
-    );
-    Future<T> run() async {
-      final result = await db.transaction(
-        () => runZoned(action, zoneValues: {this: pending}),
-      );
-      pending.committed = true;
-      return result;
-    }
-
+    final pending = _PendingCatalogs(parent);
+    Future<T> run() =>
+        db.transaction(() => runZoned(action, zoneValues: {this: pending}));
     if (parent != null) {
       return run().then((result) {
         if (pending.latest != 0) {
@@ -328,13 +314,13 @@ class SpaceStore {
       final profile = await _linuxWebViewProfile(sourceRef);
       return LinuxWebViewSourceLease._(
         this,
-        _pendingCatalogs!,
+        db.currentTransaction!,
         sourceRef,
         profile.revision,
       );
     }
 
-    return _pendingCatalogs == null ? transaction(read) : read();
+    return db.currentTransaction == null ? transaction(read) : read();
   }
 
   /// Reads rules and their stored lifetimes together. Detached row objects
@@ -349,7 +335,7 @@ class SpaceStore {
     return transaction(() async {
       final sources = await allSources();
       if (sources.isEmpty) return const [];
-      final observation = _pendingCatalogs!;
+      final observation = db.currentTransaction!;
       final profiles = await _linuxWebViewProfiles(
         only: sources.map((row) => row.bookSourceUrl).toSet(),
       );
@@ -373,12 +359,12 @@ class SpaceStore {
   Future<String> reserveLinuxWebViewProfile(
     LinuxWebViewSourceLease lease,
   ) async {
-    if (db.isInTransaction) {
+    if (db.currentTransaction != null) {
       throw StateError('A profile reservation must commit before use');
     }
     return transaction(() async {
       if (!identical(lease._owner, this) ||
-          !lease._observation.committedThroughRoot ||
+          !lease._observation.committed ||
           _closing != null) {
         throw StateError(
           'WebView source has no committed observation in this space',
@@ -413,7 +399,7 @@ class SpaceStore {
   /// safe to delete until the native writer handoff has been verified.
   Future<List<String>> retiredLinuxWebViewProfiles() async {
     if (linuxWebViewDirectory == null) return const [];
-    if (db.isInTransaction) {
+    if (db.currentTransaction != null) {
       throw StateError('Profile retirement must commit before reclamation');
     }
     return transaction(() async {

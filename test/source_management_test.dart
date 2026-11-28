@@ -199,6 +199,33 @@ void main() {
     expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
   });
 
+  test('混合嵌套事务必须等待每一层提交才可使用 lease', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    late LinuxWebViewSourceLease escaped;
+    await tracked.transaction(() async {
+      await expectLater(
+        tracked.db.transaction(() async {
+          await shelf.deleteSource(sourceUrl);
+          await tracked.putSourceJson(source);
+          escaped = (await shelf.sources()).single.linuxWebViewLease!;
+          throw StateError('rollback middle scope');
+        }),
+        throwsStateError,
+      );
+    });
+    await shelf.deleteSource(sourceUrl);
+    await tracked.putSourceJson(source);
+    final fresh = (await shelf.sources()).single.linuxWebViewLease!;
+    expect(fresh.revision, escaped.revision);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(escaped),
+      throwsStateError,
+    );
+    expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
+  });
+
   test('已删书源的损坏记录不妨碍列出健康书源', () async {
     final tracked = await openTracked();
     final shelf = ShelfService(tracked);
