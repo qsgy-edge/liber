@@ -1,4 +1,5 @@
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'http_source_transport.dart' show sourceDefaultUserAgent;
 import 'source_host_state.dart';
 import 'source_url_rules.dart';
@@ -90,7 +91,8 @@ class SourceWebViewResponse {
 
   static String _validUrlOrPlaceholder(String candidate) {
     final parsed = Uri.tryParse(candidate);
-    if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) {
+    if (parsed == null ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https')) {
       return 'http://localhost/';
     }
     return candidate;
@@ -233,10 +235,14 @@ class BookSourceWebViewAdapterFactory {
     this.userAgent = sourceDefaultUserAgent,
     this.hostState,
     this.onPageCookies,
+    this.linuxWebViewLease,
   });
 
   /// The source this factory speaks for: its `bookSourceUrl`.
   final String sourceRef;
+
+  /// Present only on a snapshot of a stored source in an owned Linux space.
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// The user agent a request without its own `User-Agent` header uses, the
   /// frozen `AppConfig.userAgent` slot.
@@ -264,7 +270,9 @@ class BookSourceWebViewAdapterFactory {
   /// model layer with a plain Dart VM. A process that never installs one reaches
   /// [SourceWebViewUnavailable] by name instead of failing as a null
   /// dereference.
-  static BookSourceWebViewAdapter Function(BookSourceWebViewAdapterFactory scope)?
+  static BookSourceWebViewAdapter Function(
+    BookSourceWebViewAdapterFactory scope,
+  )?
   engineBinding;
 
   /// One adapter, bound to this source's scope.
@@ -327,4 +335,3 @@ Future<({String body, Uri url})> loadSourceWebView({
     adapter.destroy();
   }
 }
-

@@ -1186,6 +1186,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     return BookSourceWebViewAdapterFactory(
       sourceRef: host.sourceRef,
       hostState: hostState,
+      linuxWebViewLease: host.linuxWebViewLease,
       onPageCookies: (pageUrl, cookies) => host.cookies.set(pageUrl, cookies),
     );
   }

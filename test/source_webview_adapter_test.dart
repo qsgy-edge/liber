@@ -1,21 +1,26 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
-import 'package:liber/source/book_source_pipeline.dart' show SourceChapter;
+import 'package:liber/source/book_source_pipeline.dart'
+    show SourceChapter, openBookSourcePipeline;
 import 'package:liber/source/book_source_service.dart';
 import 'package:liber/source/book_source_webview_adapter.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/js_source_runtime.dart';
 import 'package:liber/source/linux_book_source_webview_adapter.dart';
+import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:liber/store/shelf.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'native_library.dart';
 import 'space_test_support.dart';
+import 'temp_directory.dart';
 
 /// One recorded adapter operation, answering with [responseFor] or — when
 /// [blocking] is set — never completing until the test answers or destroys it.
@@ -77,6 +82,13 @@ class _Pages implements BookSourceTransport {
     requests.add(path);
     return pages?[Uri.parse(path).path] ??
         '<div class="item"><h3><a href="/book/">transport book</a></h3></div>';
+  }
+}
+
+class _NoHttp implements SourceHttpTransport {
+  @override
+  Future<SourceHttpResponse> send(SourceHttpRequest request) async {
+    throw StateError('Unexpected HTTP request to ${request.url}');
   }
 }
 
@@ -153,6 +165,102 @@ void main() {
       isFalse,
     );
   });
+
+  test(
+    'rendered HTML and JSON paths keep only the supplied stored lease',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'liber-webview-factory-',
+      );
+      addTearDown(() => deleteTempDirectory(root));
+      final workspace = await Workspace.open(
+        root: root,
+        linuxWebViewProfiles: true,
+      );
+      addTearDown(workspace.close);
+      final space = await workspace.openSpace();
+      final html = _source(searchUrl: '/search,{"webView":true}');
+      final json = {
+        ..._source(searchUrl: '/search-json,{"webView":true}'),
+        'bookSourceUrl': 'https://a.test/another-source',
+        'ruleSearch': {
+          'bookList': r'@JSON:$[*]',
+          'name': r'$.title',
+          'bookUrl': r'$.url',
+        },
+      };
+      await space.putSourceJson(html);
+      await space.putSourceJson(json);
+      final saved = await ShelfService(space).sources();
+      final factories = <BookSourceWebViewAdapterFactory>[];
+      BookSourceWebViewAdapterFactory.engineBinding = (scope) {
+        factories.add(scope);
+        return _FakeAdapter((request) async {
+          final body = request.url!.endsWith('/search-json')
+              ? '[{"title":"JSON book","url":"/book/"}]'
+              : _renderedBook;
+          return SourceWebViewResponse.page(request.url!, body);
+        });
+      };
+      for (final source in saved) {
+        final hits = await openBookSourcePipeline(
+          source.data,
+          _Pages(),
+          linuxWebViewLease: source.linuxWebViewLease,
+        ).search('keyword');
+        expect(hits, hasLength(1));
+        expect(
+          factories.last.linuxWebViewLease,
+          same(source.linuxWebViewLease),
+        );
+        expect(factories.last.sourceRef, source.id);
+      }
+      await openBookSourcePipeline(html, _Pages()).search('trial');
+      expect(factories.last.linuxWebViewLease, isNull);
+    },
+  );
+
+  test(
+    'direct Java WebView inherits the session lease, not the script key',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'liber-direct-webview-',
+      );
+      addTearDown(() => deleteTempDirectory(root));
+      final workspace = await Workspace.open(
+        root: root,
+        linuxWebViewProfiles: true,
+      );
+      addTearDown(workspace.close);
+      final space = await workspace.openSpace();
+      await space.putSourceJson(_source());
+      final saved = (await ShelfService(space).sources()).single;
+      final host = SourceHostDispatcher(
+        transport: _NoHttp(),
+        sourceRef: saved.id,
+        linuxWebViewLease: saved.linuxWebViewLease,
+      );
+      final runtime = InProcessSourceScriptRuntime(dispatcher: host);
+      final factories = <BookSourceWebViewAdapterFactory>[];
+      BookSourceWebViewAdapterFactory.engineBinding = (scope) {
+        factories.add(scope);
+        return _FakeAdapter(
+          (request) async =>
+              SourceWebViewResponse.page(request.url!, 'rendered'),
+        );
+      };
+      expect(
+        await runtime.evaluate(
+          source: 'java.webView(null, "https://a.test/page", null)',
+          input: {'sourceKey': 'https://a.test/forged'},
+          timeout: const Duration(seconds: 5),
+        ),
+        'rendered',
+      );
+      expect(factories.single.sourceRef, saved.id);
+      expect(factories.single.linuxWebViewLease, same(saved.linuxWebViewLease));
+    },
+  );
 
   test('the response keeps the frozen placeholder and synthetic redirect', () {
     expect(
@@ -328,9 +436,6 @@ void main() {
     },
   );
 
-
-
-
   test(
     'HTML refuses an unsupported chapter option at the actual fetch',
     () async {
@@ -467,27 +572,30 @@ void main() {
     expect(transport.requests, contains('https://a.test/toc'));
   });
 
-  test('unmatched search and chapter URL fields append their URL fallback', () async {
-    final source = _chapterSource('a.absent@href##\$##/chapter/1');
-    source['searchUrl'] = '/search?key={{key}}';
-    source['ruleSearch'] = {
-      'bookList': 'class.item',
-      'name': 'tag.h3@tag.a@text',
-      'bookUrl': 'a.absent@href##\$##/book/1',
-    };
-    final transport = _Pages({
-      '/search': '<div class="item"><h3><a>书</a></h3></div>',
-      '/book/1': _bookPage,
-      '/toc/1': _tocPage,
-      '/chapter/1': _httpChapter,
-    });
-    final pipeline = HtmlSourcePipeline(source, transport);
-    final hits = await pipeline.search('书');
-    expect(hits.single.url, Uri.parse('https://a.test/book/1'));
-    final (_, chapters) = await pipeline.details(hits.single);
-    expect(chapters.single.url, Uri.parse('https://a.test/chapter/1'));
-    expect((await pipeline.chapter(chapters.single)).text, '纯正文');
-  });
+  test(
+    'unmatched search and chapter URL fields append their URL fallback',
+    () async {
+      final source = _chapterSource('a.absent@href##\$##/chapter/1');
+      source['searchUrl'] = '/search?key={{key}}';
+      source['ruleSearch'] = {
+        'bookList': 'class.item',
+        'name': 'tag.h3@tag.a@text',
+        'bookUrl': 'a.absent@href##\$##/book/1',
+      };
+      final transport = _Pages({
+        '/search': '<div class="item"><h3><a>书</a></h3></div>',
+        '/book/1': _bookPage,
+        '/toc/1': _tocPage,
+        '/chapter/1': _httpChapter,
+      });
+      final pipeline = HtmlSourcePipeline(source, transport);
+      final hits = await pipeline.search('书');
+      expect(hits.single.url, Uri.parse('https://a.test/book/1'));
+      final (_, chapters) = await pipeline.details(hits.single);
+      expect(chapters.single.url, Uri.parse('https://a.test/chapter/1'));
+      expect((await pipeline.chapter(chapters.single)).text, '纯正文');
+    },
+  );
 
   test('an absent next page append rule stops after the first page', () async {
     final transport = _Pages({

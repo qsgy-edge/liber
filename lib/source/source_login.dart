@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart';
 
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'js_source_runtime.dart';
 import 'source_host_dispatcher.dart';
 import 'source_host_state.dart';
@@ -17,11 +18,7 @@ import 'source_host_state.dart';
 /// for any other value — including an explicit null — so a caller renders only
 /// these three.
 class SourceLoginRow {
-  const SourceLoginRow({
-    required this.name,
-    required this.type,
-    this.action,
-  });
+  const SourceLoginRow({required this.name, required this.type, this.action});
 
   /// The row's label and the key its value is collected under (`RowUi.name`).
   final String name;
@@ -295,7 +292,8 @@ Future<Map<String, String>?> getSourceLoginInfoMap(
   SourceHostState state,
   String sourceRef,
   String androidId,
-) async => sourceLoginMap(await getSourceLoginInfo(state, sourceRef, androidId));
+) async =>
+    sourceLoginMap(await getSourceLoginInfo(state, sourceRef, androidId));
 
 /// Frozen `BaseSource.putLoginInfo(info)` (`BaseSource.kt:179-192`): the sealed
 /// text is stored and the Boolean the frozen method returns says whether the
@@ -313,10 +311,8 @@ Future<bool> putSourceLoginInfo(
 }
 
 /// Frozen `BaseSource.removeLoginInfo()` (`BaseSource.kt:194-196`).
-Future<void> removeSourceLoginInfo(
-  SourceHostState state,
-  String sourceRef,
-) => state.deleteEntry(sourceRef, sourceLoginInfoKey(sourceRef));
+Future<void> removeSourceLoginInfo(SourceHostState state, String sourceRef) =>
+    state.deleteEntry(sourceRef, sourceLoginInfoKey(sourceRef));
 
 /// One source's login session: the frozen `BaseSource` login members over the
 /// source's own host state ([SourceHostState]) plus the script runtime its
@@ -335,6 +331,7 @@ class SourceLoginSession {
     SourceHttpTransport? transport,
     SourceScriptRuntime? runtime,
     void Function(SourceHostMessage message)? onMessage,
+    LinuxWebViewSourceLease? linuxWebViewLease,
   }) {
     final sourceRef = sourceRefOf(source);
     // The frozen `AnalyzeUrl` a `java.*` call of a login script builds: the
@@ -347,6 +344,7 @@ class SourceLoginSession {
             transport: transport,
             hostState: hostState,
             sourceRef: sourceRef,
+            linuxWebViewLease: linuxWebViewLease,
             concurrentRate: '${source['concurrentRate'] ?? ''}',
             enabledCookieJar: source['enabledCookieJar'] == true,
           );
@@ -504,4 +502,3 @@ class SourceLoginSession {
 /// `bookSourceUrl`, as the pipelines read it.
 String sourceRefOf(Map<String, dynamic> source) =>
     '${source['bookSourceUrl'] ?? ''}';
-
