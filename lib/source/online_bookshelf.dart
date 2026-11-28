@@ -133,7 +133,10 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
     onHostMessage: _showHostNotice,
   );
 
-  Future<void> open(ShelfEntry entry) async {
+  Future<void> open(
+    ShelfEntry entry, {
+    ImportedBookSource? observedSource,
+  }) async {
     // The frozen reader's trigger (`ReadBookViewModel.kt:139-142`): a book whose
     // source is gone is switched rather than refused. Nothing can open this row
     // as it stands — it has no source object to run — so the automatic switch is
@@ -142,19 +145,24 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
       await autoSwitch(entry);
       return;
     }
+    final source = observedSource?.data ?? entry.sourceJson;
+    final lease = observedSource == null
+        ? entry.linuxWebViewLease
+        : observedSource.linuxWebViewLease;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => HtmlSourceBrowser(
-          source: entry.sourceJson,
+          source: source,
           keyword: '',
           resume: entry,
+          linuxWebViewLease: lease,
           service: widget.service,
           pipeline: widget.transport == null
               ? null
               : _openPipeline(
-                  entry.sourceJson,
+                  source,
                   widget.transport!,
-                  linuxWebViewLease: entry.linuxWebViewLease,
+                  linuxWebViewLease: lease,
                 ),
         ),
       ),
@@ -221,7 +229,9 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
       final switched = result.switched;
       if (switched != null) {
         await reload();
-        if (mounted) await open(switched);
+        if (mounted) {
+          await open(switched, observedSource: result.sourceForReader);
+        }
       } else if (result.ran) {
         _showAutoSwitchFailure(l10n.noSuitableSource);
       }

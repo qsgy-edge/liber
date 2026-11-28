@@ -396,14 +396,15 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
   Future<void> _readSources(int generation, String? group) async {
     try {
       final store = widget.service.store;
-      final stored = await store.allSources();
+      final stored = await store.sourceSnapshots();
       // Keep #114's raw-vs-typed authority exactly as ShelfService.sources
       // does, and use the store's already normalized group membership.
       final loaded = [
-        for (final source in stored)
+        for (final snapshot in stored)
           ImportedBookSource(
-            id: source.bookSourceUrl,
-            data: bookSourceJson(source),
+            id: snapshot.row.bookSourceUrl,
+            data: bookSourceJson(snapshot.row),
+            linuxWebViewLease: snapshot.webViewLease,
           ),
       ];
       final enabled = [
@@ -411,9 +412,9 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
           if (source.data['enabled'] != false) source,
       ];
       final groupsBySource = {
-        for (final source in stored)
-          source.bookSourceUrl: (jsonDecode(source.groupNames) as List)
-              .cast<String>(),
+        for (final snapshot in stored)
+          snapshot.row.bookSourceUrl:
+              (jsonDecode(snapshot.row.groupNames) as List).cast<String>(),
       };
       final groups =
           enabled

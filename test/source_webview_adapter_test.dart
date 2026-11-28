@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_pipeline.dart'
@@ -12,12 +13,14 @@ import 'package:liber/source/book_source_webview_adapter.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/js_source_runtime.dart';
 import 'package:liber/source/linux_book_source_webview_adapter.dart';
+import 'package:liber/source/precise_search_page.dart';
 import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/workspace.dart';
 
+import 'l10n_support.dart';
 import 'native_library.dart';
 import 'space_test_support.dart';
 import 'temp_directory.dart';
@@ -218,6 +221,48 @@ void main() {
       await openBookSourcePipeline(html, _Pages()).search('trial');
       expect(factories.last.linuxWebViewLease, isNull);
     },
+  );
+
+  testWidgets(
+    'precise search opens the stored WebView partition',
+    (tester) => tester.runAsync(() async {
+      final root = await Directory.systemTemp.createTemp(
+        'liber-precise-lease-',
+      );
+      addTearDown(() => deleteTempDirectory(root));
+      final workspace = await Workspace.open(
+        root: root,
+        linuxWebViewProfiles: true,
+      );
+      addTearDown(workspace.close);
+      final store = await workspace.openSpace();
+      final source = _source(searchUrl: '/search,{"webView":true}');
+      await store.putSourceJson(source);
+      final called = Completer<BookSourceWebViewAdapterFactory>();
+      BookSourceWebViewAdapterFactory.engineBinding = (factory) {
+        called.complete(factory);
+        return _FakeAdapter(
+          (request) async =>
+              SourceWebViewResponse.page(request.url!, _renderedBook),
+        );
+      };
+      await tester.pumpWidget(
+        localizedApp(
+          home: PreciseSearchPage(
+            service: ShelfService(store),
+            initialName: 'rendered book',
+            transport: _Pages(),
+          ),
+        ),
+      );
+      final factory = await called.future.timeout(const Duration(seconds: 8));
+      final lease = factory.linuxWebViewLease;
+      expect(lease, isNotNull);
+      expect(lease!.sourceRef, source['bookSourceUrl']);
+      expect(await store.reserveLinuxWebViewProfile(lease), isNotEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    }),
   );
 
   test(

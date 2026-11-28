@@ -149,6 +149,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
                         source: saved.sourceJson,
                         keyword: '',
                         resume: saved,
+                        linuxWebViewLease: saved.linuxWebViewLease,
                         service: widget.service,
                       ),
                     ),
@@ -206,7 +207,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
                   DropdownMenuItem(
                     value: i,
                     child: Text(
-                      '${sources[i].data['bookSourceName'] ?? sources[i].id}',
+                      '${sources[i].data['bookSourceName'] ?? sources[i].data['bookSourceUrl']}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
