@@ -92,14 +92,16 @@ import 'precise_search.dart';
 /// the URL handed to the content stage is that same chapter's. It is passed on
 /// as it stands.
 ///
-/// The result is `(switched, ran)`: the switched entry when a candidate was
-/// accepted, and whether the switch ran to its own end. `ran` is false when
+/// The result includes the switched entry and whether the switch ran to its
+/// own end. The immediate Linux reader uses `sourceForReader`, the exact
+/// source snapshot that the candidate stages analyzed. `ran` is false when
 /// `source.auto_change` is off — the frozen `if (!AppConfig.autoChangeSource)
 /// return`, read before any source is asked — and when [isCancelled] stopped the
 /// run (its owner is gone, so the caller has nothing to report). A run that
 /// finished without accepting a source has no `switched` and `ran` true: the
 /// caller reports the frozen `没有合适书源`.
-Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
+Future<({ShelfEntry? switched, bool ran, ImportedBookSource? sourceForReader})>
+autoChangeSource({
   required ShelfService service,
 
   /// The book the reader would have opened: its name and author are what the
@@ -129,9 +131,8 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
   /// Null never cancels, which is what the tools do.
   bool Function()? isCancelled,
 }) async {
-  if (!await AutoChangeSourceSetting.resolve(service.store)) {
-    return (switched: null, ran: false);
-  }
+  const cancelled = (switched: null, ran: false, sourceForReader: null);
+  if (!await AutoChangeSourceSetting.resolve(service.store)) return cancelled;
   final search = PreciseSearch(
     name: book.title,
     author: book.book.author,
@@ -142,13 +143,13 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
     confirm: confirm,
   );
   for (final candidate in await service.sources()) {
-    if (isCancelled?.call() == true) return (switched: null, ran: false);
+    if (isCancelled?.call() == true) return cancelled;
     if (!_isAutomaticCandidate(candidate.data)) continue;
     final outcome = await search.searchSource(
       candidate,
       isCancelled: isCancelled,
     );
-    if (isCancelled?.call() == true) return (switched: null, ran: false);
+    if (isCancelled?.call() == true) return cancelled;
     // `preciseSearchAwait`'s filter: the formatted name **and** author equal the
     // book's. A near hit the manual dialog would admit is not a candidate here.
     final exact = outcome.hits.where((admitted) => admitted.exact);
@@ -168,7 +169,7 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
       confirm: confirm,
     );
     if (verified == null) continue;
-    if (isCancelled?.call() == true) return (switched: null, ran: false);
+    if (isCancelled?.call() == true) return cancelled;
     // The write is outside the per-source swallow: the frozen's `changeTo` runs
     // after `take(1)`, so a switch that cannot be written (the candidate's book
     // is already on the shelf as another row) fails the flow instead of
@@ -188,15 +189,16 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
           isCancelled: isCancelled,
         ),
         ran: true,
+        sourceForReader: candidate.linuxWebViewLease == null ? null : candidate,
       );
     } on SourceRequestCancelled {
       // Only the cancellation signal is caught: a collision or any other
       // storage failure stays visible (the frozen's `changeTo` runs outside
       // the per-source swallow too).
-      return (switched: null, ran: false);
+      return cancelled;
     }
   }
-  return (switched: null, ran: true);
+  return (switched: null, ran: true, sourceForReader: null);
 }
 
 /// The frozen `allTextEnabledPart`'s own two filters: the source is enabled and

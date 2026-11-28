@@ -97,8 +97,7 @@ class _HtmlSourceBrowserState extends State<HtmlSourceBrowser> {
       openBookSourcePipeline(
         widget.source,
         transport,
-        linuxWebViewLease:
-            widget.resume?.linuxWebViewLease ?? widget.linuxWebViewLease,
+        linuxWebViewLease: widget.linuxWebViewLease,
         hostState: widget.service.hostState,
         androidId: widget.service.androidId,
         onHostMessage: _showHostNotice,

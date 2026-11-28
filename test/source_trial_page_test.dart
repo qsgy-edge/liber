@@ -40,6 +40,7 @@ void main() {
       final service = ShelfService(store);
       return (service, (await service.sources()).single);
     }))!;
+    expect(saved.linuxWebViewLease, isNotNull);
     for (final source in [
       saved,
       ImportedBookSource(id: saved.id, data: saved.data),
