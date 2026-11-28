@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'book_source_pipeline.dart';
 import 'book_source_service.dart';
 import 'book_source_webview_adapter.dart';
@@ -345,6 +346,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     this.onHostMessage,
     this.deferEntityVariables = false,
     this.webViewFactory,
+    this.linuxWebViewLease,
   });
   @override
   final Map<String, dynamic> source;
@@ -383,6 +385,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
   /// Null builds the platform one for this source; a test substitutes its own,
   /// because the pipeline's choice of path is what it checks.
   final BookSourceWebViewAdapterFactory? webViewFactory;
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// The source this pipeline speaks for: its `bookSourceUrl`, the key its
   /// per-source state is owned by.
@@ -426,6 +429,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
       BookSourceWebViewAdapterFactory(
         sourceRef: _sourceRef,
         hostState: _hostSurface,
+        linuxWebViewLease: linuxWebViewLease,
         // The frozen `BackstageWebView.setCookie` writes what a finished page
         // left in the native store under the source's key; the source-scoped jar
         // is where this product keeps it (ADR 0011 §3).
@@ -437,6 +441,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
           transport: transport as SourceHttpTransport,
           hostState: _hostSurface,
           sourceRef: _sourceRef,
+          linuxWebViewLease: linuxWebViewLease,
           concurrentRate: '${source['concurrentRate'] ?? ''}',
           // Frozen `AnalyzeUrl.enabledCookieJar`: only an explicit `true`
           // enables the response cookie jar; the null default is false.

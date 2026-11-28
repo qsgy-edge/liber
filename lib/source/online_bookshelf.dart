@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../settings/auto_change_source.dart';
 import '../store/shelf.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'auto_change_source.dart';
 import 'book_source_pipeline.dart';
 import 'book_source_service.dart';
@@ -120,17 +121,22 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
   BookSourcePipeline _openPipeline(
     Map<String, dynamic> source,
     BookSourceTransport transport, {
+    LinuxWebViewSourceLease? linuxWebViewLease,
     bool deferEntityVariables = false,
   }) => openBookSourcePipeline(
     source,
     transport,
     hostState: widget.service.hostState,
     androidId: widget.service.androidId,
+    linuxWebViewLease: linuxWebViewLease,
     deferEntityVariables: deferEntityVariables,
     onHostMessage: _showHostNotice,
   );
 
-  Future<void> open(ShelfEntry entry) async {
+  Future<void> open(
+    ShelfEntry entry, {
+    ImportedBookSource? observedSource,
+  }) async {
     // The frozen reader's trigger (`ReadBookViewModel.kt:139-142`): a book whose
     // source is gone is switched rather than refused. Nothing can open this row
     // as it stands — it has no source object to run — so the automatic switch is
@@ -139,16 +145,25 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
       await autoSwitch(entry);
       return;
     }
+    final source = observedSource?.data ?? entry.sourceJson;
+    final lease = observedSource == null
+        ? entry.linuxWebViewLease
+        : observedSource.linuxWebViewLease;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => HtmlSourceBrowser(
-          source: entry.sourceJson,
+          source: source,
           keyword: '',
           resume: entry,
+          linuxWebViewLease: lease,
           service: widget.service,
           pipeline: widget.transport == null
               ? null
-              : _openPipeline(entry.sourceJson, widget.transport!),
+              : _openPipeline(
+                  source,
+                  widget.transport!,
+                  linuxWebViewLease: lease,
+                ),
         ),
       ),
     );
@@ -182,15 +197,17 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
         service: widget.service,
         book: entry,
         openPipeline: (source) => _openPipeline(
-          source,
+          source.data,
           widget.transport ?? HttpSourceTransport(store: widget.service.store),
+          linuxWebViewLease: source.linuxWebViewLease,
         ),
         // The candidate's details/TOC/content stages are deferred (#132): a
         // failed, cancelled or colliding candidate cannot mutate a stored
         // destination row before the switch publishes the final carriers.
         openDeferredPipeline: (source) => _openPipeline(
-          source,
+          source.data,
           widget.transport ?? HttpSourceTransport(store: widget.service.store),
+          linuxWebViewLease: source.linuxWebViewLease,
           deferEntityVariables: true,
         ),
         // ADR 0011 §5: one certificate confirmation per source, around that
@@ -212,7 +229,9 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
       final switched = result.switched;
       if (switched != null) {
         await reload();
-        if (mounted) await open(switched);
+        if (mounted) {
+          await open(switched, observedSource: result.sourceForReader);
+        }
       } else if (result.ran) {
         _showAutoSwitchFailure(l10n.noSuitableSource);
       }
@@ -325,11 +344,13 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
           ),
         );
       }
-      if (!mounted || chosen == null) return;
+      final snapshot = chosen;
+      if (!mounted || snapshot == null) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => HtmlSourceBrowser(
-            source: chosen!.data,
+            source: snapshot.data,
+            linuxWebViewLease: snapshot.linuxWebViewLease,
             keyword: '',
             // The pasted text is the address: the frozen keeps a book URL as the
             // string it was given and splits its options per request (#97).
@@ -387,6 +408,7 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
         final pipeline = _openPipeline(
           source,
           widget.transport ?? HttpSourceTransport(store: widget.service.store),
+          linuxWebViewLease: entry.linuxWebViewLease,
         );
         try {
           final (book, chapters) = await withTlsExceptionConfirmation(

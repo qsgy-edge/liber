@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../domain/contracts.dart';
 import '../domain/store_message.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'book_source_pipeline.dart';
 import 'book_source_service.dart';
 import 'book_source_webview_adapter.dart';
@@ -132,6 +133,7 @@ class JsonSourcePipeline implements BookSourcePipeline {
     this.onHostMessage,
     this.deferEntityVariables = false,
     this.webViewFactory,
+    this.linuxWebViewLease,
   });
 
   @override
@@ -165,6 +167,7 @@ class JsonSourcePipeline implements BookSourcePipeline {
   /// Null builds the platform one for this source; a test substitutes its own,
   /// because the pipeline's choice of path is what it checks.
   final BookSourceWebViewAdapterFactory? webViewFactory;
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// The installation's opaque `androidId` the source's `java.androidId` answers
   /// with (ADR 0011 §6); empty when the caller has no installation.
@@ -257,6 +260,7 @@ class JsonSourcePipeline implements BookSourcePipeline {
       BookSourceWebViewAdapterFactory(
         sourceRef: _sourceRef,
         hostState: _hostSurface,
+        linuxWebViewLease: linuxWebViewLease,
         // The frozen `BackstageWebView.setCookie` writes what a finished page
         // left in the native store under the source's key; the source-scoped jar
         // is where this product keeps it (ADR 0011 §3).
@@ -269,6 +273,7 @@ class JsonSourcePipeline implements BookSourcePipeline {
           transport: transport as SourceHttpTransport,
           hostState: _hostSurface,
           sourceRef: _sourceRef,
+          linuxWebViewLease: linuxWebViewLease,
           concurrentRate: '${source['concurrentRate'] ?? ''}',
           // Frozen `AnalyzeUrl.enabledCookieJar`: only an explicit `true`
           // enables the response cookie jar; the null default is false.

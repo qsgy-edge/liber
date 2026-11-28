@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,9 +13,11 @@ import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/store/database.dart';
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'l10n_support.dart';
 import 'space_test_support.dart';
+import 'temp_directory.dart';
 
 /// One source's scripted answers: what its search returns, the table of
 /// contents its details stage answers with, whether its content stage answers,
@@ -132,8 +136,8 @@ void main() {
   late FakeSource c;
   late Map<String, FakeSource> byRef;
 
-  BookSourcePipeline open(Map<String, dynamic> source) =>
-      ScriptedPipeline(byRef['${source['bookSourceUrl']}']!);
+  BookSourcePipeline open(ImportedBookSource source) =>
+      ScriptedPipeline(byRef[source.id]!);
 
   setUp(() async {
     // A widget test cannot await a background-isolate database
@@ -151,6 +155,71 @@ void main() {
   });
 
   tearDown(() => store.close());
+
+  test(
+    'automatic reader keeps the analyzed lease after same-key reimport',
+    () async {
+      final root = await Directory.systemTemp.createTemp('liber-switch-lease-');
+      addTearDown(() => deleteTempDirectory(root));
+      final workspace = await Workspace.open(
+        root: root,
+        linuxWebViewProfiles: true,
+      );
+      addTearDown(workspace.close);
+      final owned = await workspace.openSpace();
+      final service = ShelfService(owned);
+      await owned.putSourceJson(sourceB);
+      final original = hitFor(a.ref);
+      await service.add(sourceA, original, [
+        SourceChapter('第一章', Uri.parse('${a.ref}/chapter/0')),
+      ]);
+      await service.deleteSource(a.ref);
+      final oldBook = (await service.find(a.ref, '${original.url}'))!;
+      b.hits.add(hitFor(b.ref));
+      b.chapters.add('第一章');
+      ImportedBookSource? analyzed;
+      var replaced = false;
+      final result = await autoChangeSource(
+        service: service,
+        book: oldBook,
+        openPipeline: (source) {
+          analyzed ??= source;
+          expect(source, same(analyzed));
+          return open(source);
+        },
+        confirm: <T>(source, run) async {
+          final result = await run();
+          if (b.contentCalls > 0 && !replaced) {
+            replaced = true;
+            await service.deleteSource(b.ref);
+            await owned.putSourceJson({
+              ...sourceB,
+              'bookSourceName': 'Replacement',
+            });
+          }
+          return result;
+        },
+      );
+      final switched = result.switched!;
+      expect(replaced, isTrue);
+      expect(switched.sourceJson['bookSourceName'], 'Replacement');
+      expect(result.sourceForReader, same(analyzed));
+      expect(
+        result.sourceForReader!.data['bookSourceName'],
+        sourceB['bookSourceName'],
+      );
+      await expectLater(
+        owned.reserveLinuxWebViewProfile(
+          result.sourceForReader!.linuxWebViewLease!,
+        ),
+        throwsStateError,
+      );
+      expect(
+        await owned.reserveLinuxWebViewProfile(switched.linuxWebViewLease!),
+        isNotEmpty,
+      );
+    },
+  );
 
   /// The shelf book whose source is gone: five chapters from 甲源, read at the
   /// third one, 42 characters in. Its source row is deleted afterwards, which is
@@ -301,7 +370,7 @@ void main() {
       service: shelf,
       book: lost,
       openPipeline: (source) {
-        if ('${source['bookSourceUrl']}' == 'https://b.test') cancelled = true;
+        if (source.id == 'https://b.test') cancelled = true;
         return open(source);
       },
       isCancelled: () => cancelled,

@@ -224,10 +224,15 @@ class _LiberHomePageState extends State<LiberHomePage> {
                 ? Workspace.defaultRoot()
                 : getApplicationSupportDirectory(),
           );
-      final installation = widget.claimInstallation && Platform.isLinux
+      final ownsLinuxInstallation =
+          widget.claimInstallation && Platform.isLinux;
+      final installation = ownsLinuxInstallation
           ? await _holdLinuxInstallation(root)
           : root;
-      final workspace = await Workspace.open(root: installation);
+      final workspace = await Workspace.open(
+        root: installation,
+        linuxWebViewProfiles: ownsLinuxInstallation,
+      );
       final store = await workspace.openSpace(Workspace.defaultSpaceId);
       final shelf = ShelfService(store, androidId: await workspace.androidId());
       final library = LocalLibrary(store, access: _libraryAccess);
@@ -556,12 +561,8 @@ class _LiberHomePageState extends State<LiberHomePage> {
   Future<void> _loginSource(String sourceRef, String sourceName) async {
     final shelf = _shelf;
     if (shelf == null) return;
-    Map<String, dynamic>? source;
-    for (final item in _sources) {
-      if (item.id == sourceRef) source = item.data;
-    }
-    final data = source;
-    if (data == null) {
+    final source = _sources.where((item) => item.id == sourceRef).firstOrNull;
+    if (source == null) {
       setState(
         () => _migrationMessage = AppLocalizations.of(
           context,
@@ -573,7 +574,8 @@ class _LiberHomePageState extends State<LiberHomePage> {
       context: context,
       builder: (_) => SourceLoginDialog(
         session: SourceLoginSession(
-          source: data,
+          source: source.data,
+          linuxWebViewLease: source.linuxWebViewLease,
           hostState: shelf.hostState,
           androidId: shelf.androidId,
           transport: HttpSourceTransport(store: shelf.store),
