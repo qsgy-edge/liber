@@ -164,6 +164,61 @@ void main() {
     expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
   });
 
+  test('直接 Drift 事务不能公开尚可回滚的 profile', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    late LinuxWebViewSourceLease escaped;
+    await expectLater(
+      tracked.db.transaction(() async {
+        await shelf.deleteSource(sourceUrl);
+        await tracked.putSourceJson(source);
+        escaped = (await shelf.sources()).single.linuxWebViewLease!;
+        throw StateError('rollback');
+      }),
+      throwsStateError,
+    );
+    await shelf.deleteSource(sourceUrl);
+    await tracked.putSourceJson(source);
+    final fresh = (await shelf.sources()).single.linuxWebViewLease!;
+    expect(fresh.revision, escaped.revision);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(escaped),
+      throwsStateError,
+    );
+    await tracked.db.transaction(() async {
+      await expectLater(
+        tracked.reserveLinuxWebViewProfile(fresh),
+        throwsStateError,
+      );
+      await expectLater(
+        tracked.retiredLinuxWebViewProfiles(),
+        throwsStateError,
+      );
+    });
+    expect(await tracked.reserveLinuxWebViewProfile(fresh), isNotEmpty);
+  });
+
+  test('已删书源的损坏记录不妨碍列出健康书源', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    await tracked.putSourceJson({...source, 'bookSourceUrl': movedUrl});
+    await shelf.deleteSource(movedUrl);
+    await tracked.putSetting('linuxWebViewProfile.v1:$movedUrl', 'damaged');
+    final listed = (await shelf.sources()).single;
+    expect(listed.id, sourceUrl);
+    expect(listed.linuxWebViewLease!.sourceRef, sourceUrl);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(listed.linuxWebViewLease!),
+      throwsFormatException,
+    );
+    await expectLater(
+      tracked.retiredLinuxWebViewProfiles(),
+      throwsFormatException,
+    );
+  });
+
   test('拒绝两个书源占用同一 native profile', () async {
     final tracked = await openTracked();
     await tracked.putSourceJson(source);

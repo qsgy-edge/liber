@@ -156,24 +156,14 @@ class ShelfService {
   // --- Reading -------------------------------------------------------------
 
   /// Every source in the space, as the trial and migration pages list them.
-  Future<List<ImportedBookSource>> sources() {
-    Future<List<ImportedBookSource>> read() async {
-      final sources = await store.allSources();
-      final leases = await store.linuxWebViewLeasesFor(sources);
-      return [
-        for (final source in sources)
-          ImportedBookSource(
-            id: source.bookSourceUrl,
-            data: bookSourceJson(source),
-            linuxWebViewLease: leases[source.bookSourceUrl],
-          ),
-      ];
-    }
-
-    return store.linuxWebViewDirectory == null
-        ? read()
-        : store.transaction(read);
-  }
+  Future<List<ImportedBookSource>> sources() async => [
+    for (final snapshot in await store.sourceSnapshots())
+      ImportedBookSource(
+        id: snapshot.row.bookSourceUrl,
+        data: bookSourceJson(snapshot.row),
+        linuxWebViewLease: snapshot.webViewLease,
+      ),
+  ];
 
   /// The online shelf: the shelved network books in shelf order, each with
   /// whether a source still resolves it. A book whose source row was deleted

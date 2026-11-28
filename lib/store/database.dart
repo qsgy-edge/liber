@@ -1,3 +1,4 @@
+import 'dart:async' show Zone, runZoned;
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -525,6 +526,19 @@ class SpaceDatabase extends _$SpaceDatabase {
       super(NativeDatabase.createInBackground(file, setup: _waitOutLocks));
 
   final bool usesBackgroundIsolate;
+  final _transactionZone = Object();
+
+  /// Covers callers of the database transaction API as well as SpaceStore.
+  bool get isInTransaction => Zone.current[_transactionZone] == true;
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) => super.transaction(
+    () => runZoned(action, zoneValues: {_transactionZone: true}),
+    requireNew: requireNew,
+  );
 
   @override
   int get schemaVersion => latestVersion;

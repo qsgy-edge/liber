@@ -36,15 +36,16 @@ bool matchesBookIdentity(String? stored, String identity) =>
 typedef TextIndexAnchor = ({int byteOffset, int codeUnitOffset, int lineIndex});
 
 class _PendingCatalogs {
-  _PendingCatalogs(this.parent);
+  _PendingCatalogs(this.parent, {required this.ownsOuterCommit});
 
   final _PendingCatalogs? parent;
+  final bool ownsOuterCommit;
   final revisions = <String, int>{};
   int latest = 0;
   bool committed = false;
 
   bool get committedThroughRoot =>
-      committed && (parent?.committedThroughRoot ?? true);
+      committed && (parent?.committedThroughRoot ?? ownsOuterCommit);
 
   int? revisionOf(String bookId) =>
       revisions[bookId] ?? parent?.revisionOf(bookId);
@@ -130,7 +131,10 @@ class SpaceStore {
   /// them here instead of opening the database itself.
   Future<T> transaction<T>(Future<T> Function() action) {
     final parent = _pendingCatalogs;
-    final pending = _PendingCatalogs(parent);
+    final pending = _PendingCatalogs(
+      parent,
+      ownsOuterCommit: !db.isInTransaction,
+    );
     Future<T> run() async {
       final result = await db.transaction(
         () => runZoned(action, zoneValues: {this: pending}),
@@ -333,28 +337,35 @@ class SpaceStore {
     return _pendingCatalogs == null ? transaction(read) : read();
   }
 
-  /// Captures lifetimes for a list of stored source rows without querying
-  /// Settings once for every source in a large imported library.
-  Future<Map<String, LinuxWebViewSourceLease>> linuxWebViewLeasesFor(
-    List<BookSource> sources,
-  ) async {
-    if (linuxWebViewDirectory == null || sources.isEmpty) return const {};
-    final observation = _pendingCatalogs;
-    if (observation == null) {
-      throw StateError(
-        'Read WebView leases in the transaction that read the sources',
-      );
+  /// Reads rules and their stored lifetimes together. Detached row objects
+  /// cannot acquire a newer lease after their source was deleted and reimported.
+  Future<List<({BookSource row, LinuxWebViewSourceLease? webViewLease})>>
+  sourceSnapshots() async {
+    if (linuxWebViewDirectory == null) {
+      return [
+        for (final row in await allSources()) (row: row, webViewLease: null),
+      ];
     }
-    final profiles = await _linuxWebViewProfiles();
-    return {
-      for (final source in sources)
-        source.bookSourceUrl: LinuxWebViewSourceLease._(
-          this,
-          observation,
-          source.bookSourceUrl,
-          profiles[source.bookSourceUrl]?.revision ?? 0,
-        ),
-    };
+    return transaction(() async {
+      final sources = await allSources();
+      if (sources.isEmpty) return const [];
+      final observation = _pendingCatalogs!;
+      final profiles = await _linuxWebViewProfiles(
+        only: sources.map((row) => row.bookSourceUrl).toSet(),
+      );
+      return [
+        for (final row in sources)
+          (
+            row: row,
+            webViewLease: LinuxWebViewSourceLease._(
+              this,
+              observation,
+              row.bookSourceUrl,
+              profiles[row.bookSourceUrl]?.revision ?? 0,
+            ),
+          ),
+      ];
+    });
   }
 
   /// Reserves the opaque directory ID in SQLite. The caller must separately
@@ -362,7 +373,7 @@ class SpaceStore {
   Future<String> reserveLinuxWebViewProfile(
     LinuxWebViewSourceLease lease,
   ) async {
-    if (_pendingCatalogs != null) {
+    if (db.isInTransaction) {
       throw StateError('A profile reservation must commit before use');
     }
     return transaction(() async {
@@ -402,7 +413,7 @@ class SpaceStore {
   /// safe to delete until the native writer handoff has been verified.
   Future<List<String>> retiredLinuxWebViewProfiles() async {
     if (linuxWebViewDirectory == null) return const [];
-    if (_pendingCatalogs != null) {
+    if (db.isInTransaction) {
       throw StateError('Profile retirement must commit before reclamation');
     }
     return transaction(() async {
@@ -439,7 +450,9 @@ class SpaceStore {
     return sequence;
   }
 
-  Future<Map<String, _LinuxWebViewProfile>> _linuxWebViewProfiles() async {
+  Future<Map<String, _LinuxWebViewProfile>> _linuxWebViewProfiles({
+    Set<String>? only,
+  }) async {
     final rows =
         await (db.select(db.settings)..where(
               (row) =>
@@ -447,12 +460,15 @@ class SpaceStore {
                   row.key.like('$_linuxWebViewProfileKeyPrefix%'),
             ))
             .get();
-    return {
-      for (final row in rows)
-        if (row.key.startsWith(_linuxWebViewProfileKeyPrefix))
-          row.key.substring(_linuxWebViewProfileKeyPrefix.length):
-              _decodeLinuxWebViewProfile(row.value),
-    };
+    final profiles = <String, _LinuxWebViewProfile>{};
+    for (final row in rows) {
+      if (!row.key.startsWith(_linuxWebViewProfileKeyPrefix)) continue;
+      final sourceRef = row.key.substring(_linuxWebViewProfileKeyPrefix.length);
+      if (only == null || only.contains(sourceRef)) {
+        profiles[sourceRef] = _decodeLinuxWebViewProfile(row.value);
+      }
+    }
+    return profiles;
   }
 
   Future<_LinuxWebViewProfile> _linuxWebViewProfile(String sourceRef) async {
