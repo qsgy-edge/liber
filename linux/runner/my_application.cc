@@ -67,7 +67,8 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view));
   RegisterWorkspaceAdmission(GTK_APPLICATION(application), window, messenger);
 #ifdef LIBER_HAS_WEBKITGTK
-  RegisterBookSourceWebViewChannel(window, messenger);
+  RegisterBookSourceWebViewChannel(GTK_APPLICATION(application), window,
+                                   messenger);
 #endif
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000

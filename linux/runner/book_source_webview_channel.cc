@@ -13,12 +13,14 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
 namespace {
 
 constexpr char kChannel[] = "liber/linux_book_source_webview";
+constexpr char kWebViewProfiles[] = "liber-webview-profiles";
 constexpr guint kTimeoutMs = 60000;
 constexpr guint kEvalIntervalMs = 1000;
 constexpr int kEvalRetries = 31;
@@ -161,7 +163,79 @@ const char* Text(FlValue* value) {
              : nullptr;
 }
 
+struct PartitionMessageCodec {
+  FlStandardMessageCodec parent_instance;
+};
+using PartitionMessageCodecClass = FlStandardMessageCodecClass;
+G_DEFINE_TYPE(PartitionMessageCodec, partition_message_codec,
+              fl_standard_message_codec_get_type())
+
+FlValue* ReadPartitionMessageValue(FlStandardMessageCodec* codec, GBytes* bytes,
+                                   size_t* offset, int type, GError** error) {
+  constexpr int kStandardString = 7;
+  if (type == kStandardString) {
+    size_t start = *offset;
+    uint32_t length;
+    if (!fl_standard_message_codec_read_size(codec, bytes, &start, &length,
+                                             error)) {
+      return nullptr;
+    }
+    size_t size;
+    const auto* data = static_cast<const char*>(g_bytes_get_data(bytes, &size));
+    // The stock codec truncates strings at NUL. Keep these inputs non-string
+    // so a malformed partition key or ID cannot alias a valid one.
+    if (length && start <= size && length <= size - start &&
+        memchr(data + start, '\0', length)) {
+      *offset = start + length;
+      return fl_value_new_null();
+    }
+  }
+  return static_cast<FlStandardMessageCodecClass*>(
+             partition_message_codec_parent_class)
+      ->read_value_of_type(codec, bytes, offset, type, error);
+}
+
+void partition_message_codec_class_init(PartitionMessageCodecClass* klass) {
+  klass->read_value_of_type = ReadPartitionMessageValue;
+}
+
+void partition_message_codec_init(PartitionMessageCodec*) {}
+
+using Partition = std::pair<std::string, std::string>;
+
+bool ReadPartition(FlValue* value, Partition* partition) {
+  if (!value || fl_value_get_type(value) != FL_VALUE_TYPE_MAP ||
+      fl_value_get_length(value) != 2) {
+    return false;
+  }
+  const char* space_id = Text(fl_value_lookup_string(value, "spaceId"));
+  const char* profile_id = Text(fl_value_lookup_string(value, "profileId"));
+  if (!space_id || !*space_id || !g_utf8_validate(space_id, -1, nullptr) ||
+      !profile_id || strlen(profile_id) != 32 ||
+      strspn(profile_id, "0123456789abcdef") != 32 ||
+      strcmp(profile_id, "00000000000000000000000000000000") == 0) {
+    return false;
+  }
+  *partition = {space_id, profile_id};
+  return true;
+}
+
+WebKitWebContext* NewEphemeralContext() {
+  auto* context = webkit_web_context_new_ephemeral();
+  webkit_website_data_manager_set_tls_errors_policy(
+      webkit_web_context_get_website_data_manager(context),
+      WEBKIT_TLS_ERRORS_POLICY_FAIL);
+  g_signal_connect(
+      context, "download-started",
+      G_CALLBACK(+[](WebKitWebContext*, WebKitDownload* download, gpointer) {
+        webkit_download_cancel(download);
+      }),
+      nullptr);
+  return context;
+}
+
 struct Request {
+  Partition partition;
   std::string url;
   bool is_inline = false;
   std::string html;
@@ -296,16 +370,12 @@ class Operation : public std::enable_shared_from_this<Operation> {
 #endif
   }
 
-  void Create() {
+  const Partition& partition() const { return request_.partition; }
+
+  void Create(WebKitWebContext* context) {
     // A mapped offscreen container lets WebKit execute page timers without
     // showing a window or parenting the browser into Flutter's widget tree.
     window_ = GTK_WIDGET(g_object_ref_sink(gtk_offscreen_window_new()));
-    g_autoptr(WebKitWebContext) context = webkit_web_context_new_ephemeral();
-    webkit_website_data_manager_set_tls_errors_policy(
-        webkit_web_context_get_website_data_manager(context),
-        WEBKIT_TLS_ERRORS_POLICY_FAIL);
-    g_signal_connect(context, "download-started", G_CALLBACK(CancelDownload),
-                     nullptr);
     view_ = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(context));
     auto* settings = webkit_web_view_get_settings(view_);
     webkit_settings_set_user_agent(settings, request_.user_agent.c_str());
@@ -601,11 +671,6 @@ class Operation : public std::enable_shared_from_this<Operation> {
                                         "Linux WebView renderer terminated");
   }
 
-  static void CancelDownload(WebKitWebContext*, WebKitDownload* download,
-                             gpointer) {
-    webkit_download_cancel(download);
-  }
-
   static gboolean DenyPermission(WebKitWebView*,
                                  WebKitPermissionRequest* request, gpointer) {
     webkit_permission_request_deny(request);
@@ -726,17 +791,123 @@ class Operation : public std::enable_shared_from_this<Operation> {
   std::string error_message_ = "Linux WebView cancelled";
 };
 
+class WebViewProfiles {
+ public:
+  void AddChannel(Operations* operations) { channels_.insert(operations); }
+  void RemoveChannel(Operations* operations) { channels_.erase(operations); }
+
+  bool IsRetired(const Partition& partition) const {
+    auto it = contexts_.find(partition);
+    return it != contexts_.end() && !it->second;
+  }
+
+  WebKitWebContext* ContextFor(const Partition& partition) {
+    auto it = contexts_.find(partition);
+    if (it == contexts_.end()) {
+      it = contexts_
+               .emplace(partition,
+                        Context(NewEphemeralContext(), g_object_unref))
+               .first;
+    }
+    return it->second.get();
+  }
+
+  void Retire(const Partition& partition) {
+    auto it = contexts_.find(partition);
+    if (it == contexts_.end()) {
+      contexts_.emplace(partition, Context(nullptr, g_object_unref));
+      return;
+    }
+    // Leave a fence before cancelling anything. Empty entries stay retired
+    // until process exit, even when no window currently uses the channel.
+    auto context = std::move(it->second);
+    if (!context) return;
+    for (auto* operations : channels_) {
+      for (auto op = operations->begin(); op != operations->end();) {
+        if (op->second->partition() == partition) {
+          op->second->Cancel();
+          op = operations->erase(op);
+        } else {
+          ++op;
+        }
+      }
+    }
+  }
+
+ private:
+  using Context = std::unique_ptr<WebKitWebContext, decltype(&g_object_unref)>;
+  std::map<Partition, Context> contexts_;
+  std::set<Operations*> channels_;
+};
+
+WebViewProfiles& ApplicationProfiles(GObject* app) {
+  auto* profiles =
+      static_cast<WebViewProfiles*>(g_object_get_data(app, kWebViewProfiles));
+  if (!profiles) {
+    profiles = new WebViewProfiles();
+    g_object_set_data_full(app, kWebViewProfiles, profiles, [](gpointer data) {
+      delete static_cast<WebViewProfiles*>(data);
+    });
+  }
+  return *profiles;
+}
+
 struct Channel {
+  Channel(GtkApplication* application, FlBinaryMessenger* messenger,
+          FlMethodChannel* channel)
+      : messenger(messenger), channel(channel) {
+    g_weak_ref_init(&app, G_OBJECT(application));
+    ApplicationProfiles(G_OBJECT(application)).AddChannel(&operations);
+  }
+
+  ~Channel() {
+    Close();
+    g_weak_ref_clear(&app);
+    g_object_unref(channel);
+  }
+
+  void Close() {
+    if (!messenger) return;
+    // A null method handler leaves later binary messages unanswered.
+    fl_binary_messenger_set_message_handler_on_channel(
+        std::exchange(messenger, nullptr), kChannel, nullptr, nullptr, nullptr);
+    g_autoptr(GObject) application = G_OBJECT(g_weak_ref_get(&app));
+    if (application)
+      ApplicationProfiles(application).RemoveChannel(&operations);
+    for (const auto& operation : operations) operation.second->Cancel();
+    operations.clear();
+  }
+
+  GWeakRef app;
+  FlBinaryMessenger* messenger;  // Kept alive by channel.
   FlMethodChannel* channel;
   Operations operations;
-
-  ~Channel() { g_object_unref(channel); }
 };
 
 void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
-  auto& operations = static_cast<Channel*>(data)->operations;
+  auto* owner = static_cast<Channel*>(data);
+  auto& operations = owner->operations;
   const char* method = fl_method_call_get_name(call);
   FlValue* args = fl_method_call_get_args(call);
+  g_autoptr(GObject) app = G_OBJECT(g_weak_ref_get(&owner->app));
+  if (!app) {
+    fl_method_call_respond_error(call, "cancelled", "Linux WebView app closed",
+                                 nullptr, nullptr);
+    return;
+  }
+  auto& profiles = ApplicationProfiles(app);
+  if (strcmp(method, "retireProfile") == 0) {
+    Partition partition;
+    if (!ReadPartition(args, &partition)) {
+      fl_method_call_respond_error(call, "invalidRequest",
+                                   "Invalid Linux WebView partition", nullptr,
+                                   nullptr);
+      return;
+    }
+    profiles.Retire(partition);
+    fl_method_call_respond_success(call, nullptr, nullptr);
+    return;
+  }
   const bool create = strcmp(method, "create") == 0;
   const bool load = strcmp(method, "load") == 0;
   if (!create && !load && strcmp(method, "cancel") != 0) {
@@ -760,6 +931,19 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto found = operations.find(id);
   if (create) {
     Request request;
+    FlValue* partition = fl_value_lookup_string(args, "partition");
+    if (partition && !ReadPartition(partition, &request.partition)) {
+      fl_method_call_respond_error(call, "invalidRequest",
+                                   "Invalid Linux WebView partition", nullptr,
+                                   nullptr);
+      return;
+    }
+    if (partition && profiles.IsRetired(request.partition)) {
+      fl_method_call_respond_error(call, "cancelled",
+                                   "Linux WebView partition retired", nullptr,
+                                   nullptr);
+      return;
+    }
     const char* error = found != operations.end()
                             ? "Duplicate Linux WebView operation ID"
                             : ReadRequest(args, &request);
@@ -776,8 +960,11 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                    sniffer_error.message, nullptr, nullptr);
       return;
     }
+    g_autoptr(WebKitWebContext) detached =
+        partition ? nullptr : NewEphemeralContext();
     operations.emplace(id, operation);
-    operation->Create();
+    operation->Create(partition ? profiles.ContextFor(operation->partition())
+                                : detached);
     fl_method_call_respond_success(call, nullptr, nullptr);
   } else if (load) {
     if (found == operations.end() || !found->second->Load(call)) {
@@ -796,19 +983,20 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
 }
 
 void CloseChannel(GtkWidget*, gpointer data) {
-  auto* owner = static_cast<Channel*>(data);
-  fl_method_channel_set_method_call_handler(owner->channel, nullptr, nullptr,
-                                            nullptr);
-  owner->operations.clear();
+  static_cast<Channel*>(data)->Close();
 }
 
 }  // namespace
 
-void RegisterBookSourceWebViewChannel(GtkWindow* window,
+void RegisterBookSourceWebViewChannel(GtkApplication* app, GtkWindow* window,
                                       FlBinaryMessenger* messenger) {
-  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  auto* owner = new Channel{
-      fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec)), {}};
+  g_autoptr(FlStandardMessageCodec) messages = FL_STANDARD_MESSAGE_CODEC(
+      g_object_new(partition_message_codec_get_type(), nullptr));
+  g_autoptr(FlStandardMethodCodec) codec =
+      fl_standard_method_codec_new_with_message_codec(messages);
+  auto* owner = new Channel(
+      app, messenger,
+      fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec)));
   fl_method_channel_set_method_call_handler(owner->channel, HandleCall, owner,
                                             nullptr);
   g_signal_connect_data(
