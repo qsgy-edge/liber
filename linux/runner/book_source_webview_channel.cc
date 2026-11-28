@@ -895,6 +895,10 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                  nullptr, nullptr);
     return;
   }
+  if (strcmp(method, "checkAvailability") == 0) {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+    return;
+  }
   auto& profiles = ApplicationProfiles(app);
   if (strcmp(method, "retireProfile") == 0) {
     Partition partition;

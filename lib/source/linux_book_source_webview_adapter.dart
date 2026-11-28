@@ -149,6 +149,10 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
       final args = _arguments(request);
       final lease = _scope.linuxWebViewLease;
       if (lease != null) {
+        // Builds without WebKitGTK have no handler. Detect that before writing
+        // profile metadata or consulting a lease that may have been retired.
+        await _channel.invokeMethod<void>('checkAvailability');
+        if (_disposed) return;
         final profile = await lease.reserveProfile();
         if (_disposed) return;
         args['partition'] = _partitionArgs(profile);
