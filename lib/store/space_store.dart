@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory;
+import 'dart:math' show Random;
 
 import 'package:drift/drift.dart';
 
@@ -45,6 +47,24 @@ class _PendingCatalogs {
       revisions[bookId] ?? parent?.revisionOf(bookId);
 }
 
+/// The exact stored source lifetime observed by a caller in an owned space.
+/// It cannot be transferred to another store or refreshed after deletion.
+class LinuxWebViewSourceLease {
+  const LinuxWebViewSourceLease._(this._owner, this.sourceRef, this.revision);
+
+  final SpaceStore _owner;
+  final String sourceRef;
+  final int revision;
+}
+
+const _linuxWebViewProfileKeyPrefix = 'linuxWebViewProfile.v1:';
+final _nativeProfileId = RegExp(r'^[a-f0-9]{32}$');
+typedef _LinuxWebViewProfile = ({
+  int revision,
+  String? live,
+  List<String> retired,
+});
+
 /// Intent-level access to one space's store.
 ///
 /// The drift tables are the schema; this class is where the contract's rules
@@ -53,10 +73,11 @@ class _PendingCatalogs {
 /// widget nor the importer has to re-implement them. Writes take drift's
 /// companions, reads return the rows.
 class SpaceStore {
-  SpaceStore(this.db, {this.spaceId = ''});
+  SpaceStore(this.db, {this.spaceId = '', this.linuxWebViewDirectory});
 
   final SpaceDatabase db;
   final String spaceId;
+  final Directory? linuxWebViewDirectory;
   int _activeTransactions = 0;
   Completer<void>? _transactionsIdle;
   bool _openedExclusiveScope = false;
@@ -251,10 +272,125 @@ class SpaceStore {
   /// `originName` keeps the shelf readable), so a caller composes the row's
   /// removal with those in one [transaction].
   Future<void> deleteSource(String bookSourceUrl) async {
-    await (db.delete(
-      db.sources,
-    )..where((s) => s.bookSourceUrl.equals(bookSourceUrl))).go();
+    Future<void> remove() async {
+      final removed = await (db.delete(
+        db.sources,
+      )..where((s) => s.bookSourceUrl.equals(bookSourceUrl))).go();
+      if (removed == 0 || linuxWebViewDirectory == null) return;
+      final profile = await _linuxWebViewProfile(bookSourceUrl);
+      await _putLinuxWebViewProfile(bookSourceUrl, (
+        revision: profile.revision + 1,
+        live: null,
+        retired: [...profile.retired, ?profile.live],
+      ));
+    }
+
+    if (linuxWebViewDirectory != null && _pendingCatalogs == null) {
+      await transaction(remove);
+    } else {
+      await remove();
+    }
   }
+
+  /// Captures the current stored source lifetime. The calling read can share
+  /// its transaction so raw rule data and the lease describe the same source.
+  Future<LinuxWebViewSourceLease?> linuxWebViewLease(String sourceRef) async {
+    if (linuxWebViewDirectory == null) return null;
+    return transaction(() async {
+      if (await sourceByUrl(sourceRef) == null) return null;
+      final profile = await _linuxWebViewProfile(sourceRef);
+      return LinuxWebViewSourceLease._(this, sourceRef, profile.revision);
+    });
+  }
+
+  /// Reserves the opaque directory ID in SQLite. The caller must separately
+  /// verify native scope authority before using it; this code does no file I/O.
+  Future<String> reserveLinuxWebViewProfile(LinuxWebViewSourceLease lease) {
+    return transaction(() async {
+      if (!identical(lease._owner, this) || _closing != null) {
+        throw StateError('WebView source does not belong to this open space');
+      }
+      final profile = await _linuxWebViewProfile(lease.sourceRef);
+      if (profile.revision != lease.revision ||
+          await sourceByUrl(lease.sourceRef) == null) {
+        throw StateError('The stored WebView source has been retired');
+      }
+      final live = profile.live;
+      if (live != null) return live;
+
+      final random = Random.secure();
+      final id = List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      await _putLinuxWebViewProfile(lease.sourceRef, (
+        revision: profile.revision,
+        live: id,
+        retired: profile.retired,
+      ));
+      return id;
+    });
+  }
+
+  /// Directory identities left behind by committed retirements. These are not
+  /// safe to delete until the native writer handoff has been verified.
+  Future<List<String>> retiredLinuxWebViewProfiles() async {
+    if (linuxWebViewDirectory == null) return const [];
+    final rows =
+        await (db.select(db.settings)..where(
+              (row) =>
+                  row.bookId.equals('') &
+                  row.key.like('$_linuxWebViewProfileKeyPrefix%'),
+            ))
+            .get();
+    return [
+      for (final row in rows) ..._decodeLinuxWebViewProfile(row.value).retired,
+    ];
+  }
+
+  Future<_LinuxWebViewProfile> _linuxWebViewProfile(String sourceRef) async {
+    final value = await setting('$_linuxWebViewProfileKeyPrefix$sourceRef');
+    if (value == null) {
+      return (revision: 0, live: null, retired: const <String>[]);
+    }
+    return _decodeLinuxWebViewProfile(value);
+  }
+
+  static _LinuxWebViewProfile _decodeLinuxWebViewProfile(String value) {
+    if (jsonDecode(value)
+        case {
+          'revision': final int revision,
+          'live': final Object? live,
+          'retired': final List<Object?> retired,
+        }
+        when revision >= 0 &&
+            (live == null ||
+                live is String && _nativeProfileId.hasMatch(live)) &&
+            retired.every(
+              (id) => id is String && _nativeProfileId.hasMatch(id),
+            ) &&
+            !retired.contains(live) &&
+            retired.toSet().length == retired.length) {
+      return (
+        revision: revision,
+        live: live as String?,
+        retired: retired.cast<String>(),
+      );
+    }
+    throw const FormatException('Invalid Linux WebView profile record');
+  }
+
+  Future<void> _putLinuxWebViewProfile(
+    String sourceRef,
+    _LinuxWebViewProfile profile,
+  ) => putSetting(
+    '$_linuxWebViewProfileKeyPrefix$sourceRef',
+    jsonEncode({
+      'revision': profile.revision,
+      'live': profile.live,
+      'retired': profile.retired,
+    }),
+  );
 
   // --- Shelf books (D2) ----------------------------------------------------
 

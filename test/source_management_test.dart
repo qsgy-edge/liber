@@ -1,11 +1,15 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/json_source_pipeline.dart' show SourceChapter;
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'space_test_support.dart';
+import 'temp_directory.dart';
 
 /// The source-management surface over the store (#53): deleting a Book Source
 /// and re-pointing its `bookSourceUrl`. A source's row identity *is* its URL, so
@@ -100,6 +104,84 @@ void main() {
     );
     return bookId;
   }
+
+  test('无浏览器的进程删除书源，重开后不会重用旧 profile', () async {
+    final root = await Directory.systemTemp.createTemp('liber-webview-store-');
+    addTearDown(() => deleteTempDirectory(root));
+    final first = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(first.close);
+    final original = await first.openSpace();
+    await original.putSourceJson(source);
+    final oldLease = (await original.linuxWebViewLease(sourceUrl))!;
+    final oldId = await original.reserveLinuxWebViewProfile(oldLease);
+    await original.close();
+
+    final second = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(second.close);
+    final withoutBrowser = await second.openSpace();
+    await ShelfService(withoutBrowser).deleteSource(sourceUrl);
+    await withoutBrowser.putSourceJson(source);
+    await withoutBrowser.close();
+
+    final third = await Workspace.open(root: root, linuxWebViewProfiles: true);
+    addTearDown(third.close);
+    final reopened = await third.openSpace();
+    final currentLease = (await reopened.linuxWebViewLease(sourceUrl))!;
+    final currentId = await reopened.reserveLinuxWebViewProfile(currentLease);
+    expect(currentId, isNot(oldId));
+    expect(await reopened.retiredLinuxWebViewProfiles(), [oldId]);
+    await expectLater(
+      reopened.reserveLinuxWebViewProfile(oldLease),
+      throwsStateError,
+    );
+    expect(
+      await Directory(
+        '${root.path}/spaces/default/webkit-profiles-v1',
+      ).exists(),
+      isFalse,
+    );
+  });
+
+  test('换源只在事务提交后撤销旧 profile，不能恢复旧的 lease', () async {
+    final root = await Directory.systemTemp.createTemp('liber-webview-store-');
+    addTearDown(() => deleteTempDirectory(root));
+    final workspace = await Workspace.open(
+      root: root,
+      linuxWebViewProfiles: true,
+    );
+    addTearDown(workspace.close);
+    final tracked = await workspace.openSpace();
+    final trackedShelf = ShelfService(tracked);
+    await tracked.putSourceJson(source);
+    final lease = (await tracked.linuxWebViewLease(sourceUrl))!;
+    final id = await tracked.reserveLinuxWebViewProfile(lease);
+    await trackedShelf.setSourceEnabled(sourceUrl, true);
+    expect(await tracked.reserveLinuxWebViewProfile(lease), id);
+
+    await expectLater(
+      tracked.transaction(() async {
+        await trackedShelf.repointSource(sourceUrl, movedUrl);
+        throw StateError('discard this change');
+      }),
+      throwsStateError,
+    );
+    expect(await tracked.sourceByUrl(movedUrl), isNull);
+    expect(await tracked.reserveLinuxWebViewProfile(lease), id);
+    expect(await tracked.retiredLinuxWebViewProfiles(), isEmpty);
+
+    await trackedShelf.repointSource(sourceUrl, movedUrl);
+    await tracked.putSourceJson(source);
+    await expectLater(
+      tracked.reserveLinuxWebViewProfile(lease),
+      throwsStateError,
+    );
+    final moved = (await tracked.linuxWebViewLease(movedUrl))!;
+    final replacement = (await tracked.linuxWebViewLease(sourceUrl))!;
+    final movedId = await tracked.reserveLinuxWebViewProfile(moved);
+    final replacementId = await tracked.reserveLinuxWebViewProfile(replacement);
+    expect({id, movedId, replacementId}, hasLength(3));
+    expect(await tracked.retiredLinuxWebViewProfiles(), [id]);
+  });
 
   test('删除书源：书源行、宿主面与已确认的证书例外一起清理', () async {
     final bookId = await seedShelf();
