@@ -115,13 +115,14 @@ String _trimSpacesBelow(String value) {
 /// candidate.
 class PreciseSearchHit {
   PreciseSearchHit({
-    required this.source,
+    required this.sourceSnapshot,
     required this.book,
     required this.exact,
   });
 
-  /// The source object the hit came from, as the pipeline was handed it.
-  final Map<String, dynamic> source;
+  /// The same stored rules and lifetime used to create the search pipeline.
+  final ImportedBookSource sourceSnapshot;
+  Map<String, dynamic> get source => sourceSnapshot.data;
 
   /// The book the source's search rule produced.
   final HtmlBook book;
@@ -243,7 +244,7 @@ class PreciseSearch {
   /// The searched author, as the shelf holds it.
   final String author;
 
-  final BookSourcePipeline Function(Map<String, dynamic> source) openPipeline;
+  final BookSourcePipeline Function(ImportedBookSource source) openPipeline;
 
   /// The frozen `AppConfig.changeSourceCheckAuthor`: when true a candidate must
   /// also carry [author] inside its author field; false admits any hit whose
@@ -332,9 +333,10 @@ class PreciseSearch {
 
     /// Starts one source's search; its slot is freed when its future settles.
     void launch() {
-      final source = sources[next++].data;
+      final snapshot = sources[next++];
+      final source = snapshot.data;
       late final Future<void> running;
-      running = searchSource(source, isCancelled: shouldStop)
+      running = searchSource(snapshot, isCancelled: shouldStop)
           .timeout(
             sourceTimeout,
             // The frozen's `withTimeout` cancels the coroutine and its
@@ -394,7 +396,8 @@ class PreciseSearch {
     void Function(PreciseSearchProgress progress)? onProgress,
   }) async {
     for (var index = 0; index < sources.length; index++) {
-      final source = sources[index].data;
+      final snapshot = sources[index];
+      final source = snapshot.data;
       onProgress?.call(
         PreciseSearchProgress(
           sourceName: '${source['bookSourceName'] ?? sources[index].id}',
@@ -402,7 +405,7 @@ class PreciseSearch {
           total: sources.length,
         ),
       );
-      final outcome = await searchSource(source);
+      final outcome = await searchSource(snapshot);
       for (final hit in outcome.hits) {
         if (hit.exact) return hit;
       }
@@ -417,16 +420,17 @@ class PreciseSearch {
   /// reported as [PreciseSearchOutcome.failure] and does not stop the other
   /// sources.
   Future<PreciseSearchOutcome> searchSource(
-    Map<String, dynamic> source, {
+    ImportedBookSource snapshot, {
     bool Function()? isCancelled,
   }) async {
+    final source = snapshot.data;
     try {
       final confirm = this.confirm;
       return await (confirm == null
-          ? _readSource(source, isCancelled: isCancelled)
+          ? _readSource(snapshot, isCancelled: isCancelled)
           : confirm(
               source,
-              () => _readSource(source, isCancelled: isCancelled),
+              () => _readSource(snapshot, isCancelled: isCancelled),
             ));
     } on Object catch (error) {
       return PreciseSearchOutcome(
@@ -438,10 +442,11 @@ class PreciseSearch {
   }
 
   Future<PreciseSearchOutcome> _readSource(
-    Map<String, dynamic> source, {
+    ImportedBookSource snapshot, {
     bool Function()? isCancelled,
   }) async {
-    final pipeline = openPipeline(source);
+    final source = snapshot.data;
+    final pipeline = openPipeline(snapshot);
     _openPipelines[source] = pipeline;
     try {
       final books = await pipeline.search(name);
@@ -455,7 +460,9 @@ class PreciseSearch {
         if (!exact && checkAuthor && !formattedAuthor.contains(author)) {
           continue;
         }
-        hits.add(PreciseSearchHit(source: source, book: book, exact: exact));
+        hits.add(
+          PreciseSearchHit(sourceSnapshot: snapshot, book: book, exact: exact),
+        );
         // The frozen `shouldBreak = { it > 0 }`: the page's item loop ends as
         // soon as one hit passed the precise filter.
         if (exact) break;

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,10 +9,58 @@ import 'package:liber/source/source_trial_page.dart';
 import 'package:liber/store/database.dart';
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'l10n_support.dart';
+import 'temp_directory.dart';
 
 void main() {
+  testWidgets('stored trial uses the snapshot; an unowned trial does not', (
+    tester,
+  ) async {
+    final (service, saved) = (await tester.runAsync(() async {
+      final root = await Directory.systemTemp.createTemp('liber-trial-lease-');
+      addTearDown(() => deleteTempDirectory(root));
+      final workspace = await Workspace.open(
+        root: root,
+        linuxWebViewProfiles: true,
+      );
+      addTearDown(workspace.close);
+      final store = await workspace.openSpace();
+      await store.putSourceJson({
+        'bookSourceName': 'Stored source',
+        'bookSourceUrl': 'https://example.invalid',
+        'searchUrl': '/search?key={{key}}',
+        'ruleSearch': {
+          'bookList': r'$.items',
+          'checkKeyWord': 'source query',
+          'unsupportedRule': r'$.x',
+        },
+      });
+      final service = ShelfService(store);
+      return (service, (await service.sources()).single);
+    }))!;
+    for (final source in [
+      saved,
+      ImportedBookSource(id: saved.id, data: saved.data),
+    ]) {
+      await tester.pumpWidget(
+        localizedApp(
+          home: SourceTrialPage(service: service, sources: [source]),
+        ),
+      );
+      await tester.tap(find.text('搜索'));
+      await tester.pumpAndSettle();
+      final browser = tester.widget<HtmlSourceBrowser>(
+        find.byType(HtmlSourceBrowser),
+      );
+      expect(browser.linuxWebViewLease, same(source.linuxWebViewLease));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
   for (final entered in ['', 'user query']) {
     testWidgets('source check keyword is a fallback only ($entered)', (
       tester,
@@ -180,7 +230,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(HtmlSourceBrowser), findsOneWidget);
       expect(
-        tester.widget<HtmlSourceBrowser>(find.byType(HtmlSourceBrowser)).keyword,
+        tester
+            .widget<HtmlSourceBrowser>(find.byType(HtmlSourceBrowser))
+            .keyword,
         'test',
       );
       expect(find.textContaining('loginCheckJs'), findsNothing);

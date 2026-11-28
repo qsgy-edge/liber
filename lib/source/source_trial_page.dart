@@ -25,7 +25,7 @@ class SourceTrialPage extends StatefulWidget {
 
 class _SourceTrialPageState extends State<SourceTrialPage> {
   final keyword = TextEditingController();
-  late List<Map<String, dynamic>> sources;
+  late List<ImportedBookSource> sources;
   int? selected;
 
   /// What the page last did, or null before it has done anything: the initial
@@ -36,7 +36,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
   @override
   void initState() {
     super.initState();
-    sources = widget.sources.map((item) => item.data).toList();
+    sources = widget.sources;
     if (sources.isNotEmpty) selected = 0;
   }
 
@@ -66,7 +66,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
       }
       if (!mounted) return;
       setState(() {
-        sources = items.cast<Map<String, dynamic>>();
+        sources = _trialSources(items);
         selected = 0;
         status = l10n.sourcesLoaded(sources.length);
       });
@@ -75,17 +75,25 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
     }
   }
 
+  List<ImportedBookSource> _trialSources(List<dynamic> rows) => [
+    for (final row in rows.cast<Map<String, dynamic>>())
+      ImportedBookSource(id: '${row['bookSourceUrl'] ?? ''}', data: row),
+  ];
+
   /// Opens the browser on the selected source.
   ///
   /// The browser holds the pipeline and decides which adapter the source's
   /// rules need, so a JSON source is searched, shelved and read exactly like an
   /// HTML one instead of stopping at a text preview (ticket #29).
   Future<void> run() async {
+    final index = selected;
+    if (index == null) return;
+    final source = sources[index];
     final l10n = AppLocalizations.of(context);
     var keywordText = keyword.text.trim();
     if (keywordText.isEmpty) {
       try {
-        keywordText = sourceCheckKeyword(sources[selected!], '');
+        keywordText = sourceCheckKeyword(source.data, '');
       } on FormatException catch (error) {
         setState(() => status = l10n.readSourceFailed(error.message));
         return;
@@ -98,7 +106,8 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => HtmlSourceBrowser(
-          source: sources[selected!],
+          source: source.data,
+          linuxWebViewLease: source.linuxWebViewLease,
           keyword: keywordText,
           service: widget.service,
         ),
@@ -166,7 +175,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
                           as List;
                   if (!mounted) return;
                   setState(() {
-                    sources = data.cast<Map<String, dynamic>>();
+                    sources = _trialSources(data);
                     selected = 0;
                     keyword.text = '凡人修仙传';
                     status = l10n.shuduguLoaded;
@@ -197,7 +206,7 @@ class _SourceTrialPageState extends State<SourceTrialPage> {
                   DropdownMenuItem(
                     value: i,
                     child: Text(
-                      '${sources[i]['bookSourceName'] ?? sources[i]['bookSourceUrl']}',
+                      '${sources[i].data['bookSourceName'] ?? sources[i].id}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../domain/contracts.dart' show SourceRequestCancelled;
 import '../l10n/app_localizations.dart';
 import '../store/shelf.dart';
-import '../store/space_store.dart' show matchesBookIdentity;
+import '../store/space_store.dart'
+    show LinuxWebViewSourceLease, matchesBookIdentity;
 import 'book_source_pipeline.dart';
 import 'book_source_service.dart';
 import 'chapter_list_tile.dart';
@@ -22,6 +23,7 @@ class HtmlSourceBrowser extends StatefulWidget {
     required this.keyword,
     required this.service,
     this.resume,
+    this.linuxWebViewLease,
     this.directBook,
     this.pipeline,
     this.transport,
@@ -34,6 +36,7 @@ class HtmlSourceBrowser extends StatefulWidget {
 
   /// The shelf book this browser was opened from, when it was.
   final ShelfEntry? resume;
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// A pasted book URL opens the detail/TOC stage without a search request.
   final HtmlBook? directBook;
@@ -94,6 +97,8 @@ class _HtmlSourceBrowserState extends State<HtmlSourceBrowser> {
       openBookSourcePipeline(
         widget.source,
         transport,
+        linuxWebViewLease:
+            widget.resume?.linuxWebViewLease ?? widget.linuxWebViewLease,
         hostState: widget.service.hostState,
         androidId: widget.service.androidId,
         onHostMessage: _showHostNotice,

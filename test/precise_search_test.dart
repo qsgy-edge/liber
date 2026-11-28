@@ -2317,7 +2317,7 @@ void main() {
     final search = PreciseSearch(
       name: name,
       author: author,
-      openPipeline: open,
+      openPipeline: (source) => open(source.data),
     );
     final hit = await search.firstExact([
       for (final fake in byRef.values)
@@ -2339,7 +2339,7 @@ void main() {
     final search = PreciseSearch(
       name: name,
       author: author,
-      openPipeline: open,
+      openPipeline: (source) => open(source.data),
     );
     final hit = await search.firstExact([
       ImportedBookSource(
@@ -2363,15 +2363,14 @@ void main() {
       }, delay: delays[i]),
   ];
 
-  BookSourcePipeline Function(Map<String, dynamic>) timedOpen(
+  BookSourcePipeline Function(ImportedBookSource) timedOpen(
     List<FakeSource> fakes,
     WalkWatch watch,
   ) {
     final byUrl = {
       for (final fake in fakes) '${fake.source['bookSourceUrl']}': fake,
     };
-    return (source) =>
-        TimedPipeline(byUrl['${source['bookSourceUrl']}']!, watch);
+    return (source) => TimedPipeline(byUrl[source.id]!, watch);
   }
 
   test('并发上界：9 个书源、最慢的排在最前，耗时由并发而不是 N×最慢决定', () async {
@@ -2427,10 +2426,7 @@ void main() {
       name: name,
       author: author,
       openPipeline: (source) {
-        final pipeline = TimedPipeline(
-          byUrl['${source['bookSourceUrl']}']!,
-          watch,
-        );
+        final pipeline = TimedPipeline(byUrl[source.id]!, watch);
         created.add(pipeline);
         return pipeline;
       },
@@ -2486,11 +2482,8 @@ void main() {
       name: name,
       author: author,
       openPipeline: (source) {
-        final pipeline = TimedPipeline(
-          byUrl['${source['bookSourceUrl']}']!,
-          watch,
-        );
-        if ('${source['bookSourceUrl']}' == 'https://hang.test') {
+        final pipeline = TimedPipeline(byUrl[source.id]!, watch);
+        if (source.id == 'https://hang.test') {
           hangingPipeline = pipeline;
         }
         return pipeline;

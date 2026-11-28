@@ -209,9 +209,11 @@ void main() {
       final search = PreciseSearch(
         name: name,
         author: author,
-        openPipeline: (source) => JsonSourcePipeline(source, searchSite),
+        openPipeline: (source) => JsonSourcePipeline(source.data, searchSite),
       );
-      final outcome = await search.searchSource(sourceJson(origin));
+      final outcome = await search.searchSource(
+        ImportedBookSource(id: origin, data: sourceJson(origin)),
+      );
       expect(outcome.failure, isNull);
       final hit = outcome.hits.single;
       expect(hit.exact, isTrue);
@@ -711,9 +713,9 @@ void main() {
       final result = await autoChangeSource(
         service: shelf,
         book: book,
-        openPipeline: (source) => JsonSourcePipeline(source, site),
+        openPipeline: (source) => JsonSourcePipeline(source.data, site),
         openDeferredPipeline: (source) =>
-            JsonSourcePipeline(source, site, deferEntityVariables: true),
+            JsonSourcePipeline(source.data, site, deferEntityVariables: true),
       );
 
       expect(result.ran, isTrue);
@@ -808,11 +810,15 @@ void main() {
         book: book,
         openPipeline: (source) {
           ordinaryOpens++;
-          return JsonSourcePipeline(source, site);
+          return JsonSourcePipeline(source.data, site);
         },
         openDeferredPipeline: (source) {
           deferredOpens++;
-          return JsonSourcePipeline(source, site, deferEntityVariables: true);
+          return JsonSourcePipeline(
+            source.data,
+            site,
+            deferEntityVariables: true,
+          );
         },
       );
 

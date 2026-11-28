@@ -105,8 +105,7 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
   /// The book the reader would have opened: its name and author are what the
   /// sources are searched for, and its row is what a switch rewrites.
   required ShelfEntry book,
-  required BookSourcePipeline Function(Map<String, dynamic> source)
-  openPipeline,
+  required BookSourcePipeline Function(ImportedBookSource source) openPipeline,
 
   /// How the candidate's own details/TOC/content stages are opened. Null falls
   /// back to [openPipeline]. The real caller passes a builder with
@@ -114,8 +113,7 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
   /// content probe fails, is cancelled, or turns out to collide must leave the
   /// stored destination row untouched, so its variable writes stay private
   /// until [ShelfService.switchSource] publishes the final carriers.
-  BookSourcePipeline Function(Map<String, dynamic> source)?
-  openDeferredPipeline,
+  BookSourcePipeline Function(ImportedBookSource source)? openDeferredPipeline,
 
   /// Wraps one source's stage, so the page that owns the switch can put its
   /// per-source TLS-exception confirmation around that source's own requests
@@ -147,7 +145,7 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
     if (isCancelled?.call() == true) return (switched: null, ran: false);
     if (!_isAutomaticCandidate(candidate.data)) continue;
     final outcome = await search.searchSource(
-      candidate.data,
+      candidate,
       isCancelled: isCancelled,
     );
     if (isCancelled?.call() == true) return (switched: null, ran: false);
@@ -164,7 +162,7 @@ Future<({ShelfEntry? switched, bool ran})> autoChangeSource({
       exact.first.book,
     );
     final verified = await _verifiedCandidate(
-      source: candidate.data,
+      source: candidate,
       book: prepared,
       openPipeline: openDeferredPipeline ?? openPipeline,
       confirm: confirm,
@@ -214,16 +212,15 @@ bool _isAutomaticCandidate(Map<String, dynamic> source) =>
 /// (`getChapterListAwait` throws `TocEmptyException`) or a content request that
 /// does not answer all leave the source out and the next one is asked.
 Future<(HtmlBook, List<SourceChapter>)?> _verifiedCandidate({
-  required Map<String, dynamic> source,
+  required ImportedBookSource source,
   required HtmlBook book,
-  required BookSourcePipeline Function(Map<String, dynamic> source)
-  openPipeline,
+  required BookSourcePipeline Function(ImportedBookSource source) openPipeline,
   Future<T> Function<T>(Map<String, dynamic> source, Future<T> Function() run)?
   confirm,
 }) async {
   final pipeline = openPipeline(source);
   Future<T> run<T>(Future<T> Function() analysis) =>
-      confirm == null ? analysis() : confirm<T>(source, analysis);
+      confirm == null ? analysis() : confirm<T>(source.data, analysis);
   try {
     final (details, chapters) = await run(() => pipeline.details(book));
     if (chapters.isEmpty) return null;

@@ -533,9 +533,10 @@ Future<void> _check(String? libraryPath) async {
         name: seedBookTitle,
         author: seedBookAuthor,
         openPipeline: (source) => openBookSourcePipeline(
-          source,
+          source.data,
           HttpSourceTransport(),
           hostState: shelf.hostState,
+          linuxWebViewLease: source.linuxWebViewLease,
         ),
       );
       final imported = [
@@ -739,9 +740,10 @@ Future<Map<String, Object?>> _checkAutoSwitch(FixtureSite site) async {
         service: shelf,
         book: book,
         openPipeline: (source) => openBookSourcePipeline(
-          source,
+          source.data,
           HttpSourceTransport(),
           hostState: shelf.hostState,
+          linuxWebViewLease: source.linuxWebViewLease,
         ),
       );
       final switched = result.switched;

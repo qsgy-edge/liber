@@ -132,8 +132,8 @@ void main() {
   late FakeSource c;
   late Map<String, FakeSource> byRef;
 
-  BookSourcePipeline open(Map<String, dynamic> source) =>
-      ScriptedPipeline(byRef['${source['bookSourceUrl']}']!);
+  BookSourcePipeline open(ImportedBookSource source) =>
+      ScriptedPipeline(byRef[source.id]!);
 
   setUp(() async {
     // A widget test cannot await a background-isolate database
@@ -301,7 +301,7 @@ void main() {
       service: shelf,
       book: lost,
       openPipeline: (source) {
-        if ('${source['bookSourceUrl']}' == 'https://b.test') cancelled = true;
+        if (source.id == 'https://b.test') cancelled = true;
         return open(source);
       },
       isCancelled: () => cancelled,
