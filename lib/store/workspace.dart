@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'database.dart';
 import 'manifest.dart';
 import 'space_store.dart';
 
@@ -106,10 +105,10 @@ class Workspace {
     }
     final directory = spaceDirectory(spaceId);
     await directory.create(recursive: true);
-    final store = SpaceStore(
-      SpaceDatabase.file(databaseFile(spaceId)),
+    final store = SpaceStore.file(
+      databaseFile(spaceId),
       spaceId: spaceId,
-      linuxWebViewDirectory: _linuxWebViewProfiles ? directory : null,
+      linuxWebViewProfiles: _linuxWebViewProfiles,
     );
     _openStores.add(store);
     return store;

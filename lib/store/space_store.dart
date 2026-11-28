@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory;
-import 'dart:math' show Random;
+import 'dart:io' show Directory, File;
 
 import 'package:drift/drift.dart';
 
@@ -42,6 +41,10 @@ class _PendingCatalogs {
   final _PendingCatalogs? parent;
   final revisions = <String, int>{};
   int latest = 0;
+  bool committed = false;
+
+  bool get committedThroughRoot =>
+      committed && (parent?.committedThroughRoot ?? true);
 
   int? revisionOf(String bookId) =>
       revisions[bookId] ?? parent?.revisionOf(bookId);
@@ -50,14 +53,21 @@ class _PendingCatalogs {
 /// The exact stored source lifetime observed by a caller in an owned space.
 /// It cannot be transferred to another store or refreshed after deletion.
 class LinuxWebViewSourceLease {
-  const LinuxWebViewSourceLease._(this._owner, this.sourceRef, this.revision);
+  const LinuxWebViewSourceLease._(
+    this._owner,
+    this._observation,
+    this.sourceRef,
+    this.revision,
+  );
 
   final SpaceStore _owner;
+  final _PendingCatalogs _observation;
   final String sourceRef;
   final int revision;
 }
 
 const _linuxWebViewProfileKeyPrefix = 'linuxWebViewProfile.v1:';
+const _linuxWebViewProfileSequenceKey = 'linuxWebViewProfile.v1.sequence';
 final _nativeProfileId = RegExp(r'^[a-f0-9]{32}$');
 typedef _LinuxWebViewProfile = ({
   int revision,
@@ -73,7 +83,14 @@ typedef _LinuxWebViewProfile = ({
 /// widget nor the importer has to re-implement them. Writes take drift's
 /// companions, reads return the rows.
 class SpaceStore {
-  SpaceStore(this.db, {this.spaceId = '', this.linuxWebViewDirectory});
+  SpaceStore(this.db, {this.spaceId = ''}) : linuxWebViewDirectory = null;
+
+  SpaceStore.file(
+    File file, {
+    required this.spaceId,
+    bool linuxWebViewProfiles = false,
+  }) : db = SpaceDatabase.file(file),
+       linuxWebViewDirectory = linuxWebViewProfiles ? file.parent : null;
 
   final SpaceDatabase db;
   final String spaceId;
@@ -114,8 +131,14 @@ class SpaceStore {
   Future<T> transaction<T>(Future<T> Function() action) {
     final parent = _pendingCatalogs;
     final pending = _PendingCatalogs(parent);
-    Future<T> run() =>
-        db.transaction(() => runZoned(action, zoneValues: {this: pending}));
+    Future<T> run() async {
+      final result = await db.transaction(
+        () => runZoned(action, zoneValues: {this: pending}),
+      );
+      pending.committed = true;
+      return result;
+    }
+
     if (parent != null) {
       return run().then((result) {
         if (pending.latest != 0) {
@@ -285,7 +308,7 @@ class SpaceStore {
       ));
     }
 
-    if (linuxWebViewDirectory != null && _pendingCatalogs == null) {
+    if (linuxWebViewDirectory != null) {
       await transaction(remove);
     } else {
       await remove();
@@ -296,21 +319,63 @@ class SpaceStore {
   /// its transaction so raw rule data and the lease describe the same source.
   Future<LinuxWebViewSourceLease?> linuxWebViewLease(String sourceRef) async {
     if (linuxWebViewDirectory == null) return null;
-    return transaction(() async {
+    Future<LinuxWebViewSourceLease?> read() async {
       if (await sourceByUrl(sourceRef) == null) return null;
       final profile = await _linuxWebViewProfile(sourceRef);
-      return LinuxWebViewSourceLease._(this, sourceRef, profile.revision);
-    });
+      return LinuxWebViewSourceLease._(
+        this,
+        _pendingCatalogs!,
+        sourceRef,
+        profile.revision,
+      );
+    }
+
+    return _pendingCatalogs == null ? transaction(read) : read();
+  }
+
+  /// Captures lifetimes for a list of stored source rows without querying
+  /// Settings once for every source in a large imported library.
+  Future<Map<String, LinuxWebViewSourceLease>> linuxWebViewLeasesFor(
+    List<BookSource> sources,
+  ) async {
+    if (linuxWebViewDirectory == null || sources.isEmpty) return const {};
+    final observation = _pendingCatalogs;
+    if (observation == null) {
+      throw StateError(
+        'Read WebView leases in the transaction that read the sources',
+      );
+    }
+    final profiles = await _linuxWebViewProfiles();
+    return {
+      for (final source in sources)
+        source.bookSourceUrl: LinuxWebViewSourceLease._(
+          this,
+          observation,
+          source.bookSourceUrl,
+          profiles[source.bookSourceUrl]?.revision ?? 0,
+        ),
+    };
   }
 
   /// Reserves the opaque directory ID in SQLite. The caller must separately
   /// verify native scope authority before using it; this code does no file I/O.
-  Future<String> reserveLinuxWebViewProfile(LinuxWebViewSourceLease lease) {
+  Future<String> reserveLinuxWebViewProfile(
+    LinuxWebViewSourceLease lease,
+  ) async {
+    if (_pendingCatalogs != null) {
+      throw StateError('A profile reservation must commit before use');
+    }
     return transaction(() async {
-      if (!identical(lease._owner, this) || _closing != null) {
-        throw StateError('WebView source does not belong to this open space');
+      if (!identical(lease._owner, this) ||
+          !lease._observation.committedThroughRoot ||
+          _closing != null) {
+        throw StateError(
+          'WebView source has no committed observation in this space',
+        );
       }
-      final profile = await _linuxWebViewProfile(lease.sourceRef);
+      final profiles = await _linuxWebViewProfiles();
+      final sequence = await _validateLinuxWebViewIds(profiles.values);
+      final profile = profiles[lease.sourceRef] ?? _emptyLinuxWebViewProfile;
       if (profile.revision != lease.revision ||
           await sourceByUrl(lease.sourceRef) == null) {
         throw StateError('The stored WebView source has been retired');
@@ -318,11 +383,12 @@ class SpaceStore {
       final live = profile.live;
       if (live != null) return live;
 
-      final random = Random.secure();
-      final id = List.generate(
-        16,
-        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-      ).join();
+      final next = sequence + 1;
+      if (next <= sequence) {
+        throw StateError('Linux WebView profile IDs exhausted');
+      }
+      final id = next.toRadixString(16).padLeft(32, '0');
+      await putSetting(_linuxWebViewProfileSequenceKey, '$next');
       await _putLinuxWebViewProfile(lease.sourceRef, (
         revision: profile.revision,
         live: id,
@@ -336,6 +402,44 @@ class SpaceStore {
   /// safe to delete until the native writer handoff has been verified.
   Future<List<String>> retiredLinuxWebViewProfiles() async {
     if (linuxWebViewDirectory == null) return const [];
+    if (_pendingCatalogs != null) {
+      throw StateError('Profile retirement must commit before reclamation');
+    }
+    return transaction(() async {
+      final profiles = (await _linuxWebViewProfiles()).values;
+      await _validateLinuxWebViewIds(profiles);
+      return [for (final profile in profiles) ...profile.retired];
+    });
+  }
+
+  // The high-water mark stays after physical reclamation, so a new profile
+  // cannot take an already reclaimed directory name.
+  Future<int> _validateLinuxWebViewIds(
+    Iterable<_LinuxWebViewProfile> profiles,
+  ) async {
+    final rawSequence = await setting(_linuxWebViewProfileSequenceKey);
+    final sequence = rawSequence == null ? 0 : int.tryParse(rawSequence);
+    if (sequence == null || sequence < 0) {
+      throw const FormatException('Invalid Linux WebView profile sequence');
+    }
+    final used = <int>{};
+    for (final profile in profiles) {
+      for (final id in [?profile.live, ...profile.retired]) {
+        final number = int.tryParse(id, radix: 16);
+        if (number == null ||
+            number <= 0 ||
+            number > sequence ||
+            !used.add(number)) {
+          throw const FormatException(
+            'Invalid or duplicate Linux WebView profile ID',
+          );
+        }
+      }
+    }
+    return sequence;
+  }
+
+  Future<Map<String, _LinuxWebViewProfile>> _linuxWebViewProfiles() async {
     final rows =
         await (db.select(db.settings)..where(
               (row) =>
@@ -343,18 +447,26 @@ class SpaceStore {
                   row.key.like('$_linuxWebViewProfileKeyPrefix%'),
             ))
             .get();
-    return [
-      for (final row in rows) ..._decodeLinuxWebViewProfile(row.value).retired,
-    ];
+    return {
+      for (final row in rows)
+        if (row.key.startsWith(_linuxWebViewProfileKeyPrefix))
+          row.key.substring(_linuxWebViewProfileKeyPrefix.length):
+              _decodeLinuxWebViewProfile(row.value),
+    };
   }
 
   Future<_LinuxWebViewProfile> _linuxWebViewProfile(String sourceRef) async {
     final value = await setting('$_linuxWebViewProfileKeyPrefix$sourceRef');
-    if (value == null) {
-      return (revision: 0, live: null, retired: const <String>[]);
-    }
-    return _decodeLinuxWebViewProfile(value);
+    return value == null
+        ? _emptyLinuxWebViewProfile
+        : _decodeLinuxWebViewProfile(value);
   }
+
+  static const _emptyLinuxWebViewProfile = (
+    revision: 0,
+    live: null,
+    retired: <String>[],
+  );
 
   static _LinuxWebViewProfile _decodeLinuxWebViewProfile(String value) {
     if (jsonDecode(value)
