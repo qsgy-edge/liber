@@ -32,6 +32,7 @@ pkg_check_modules(WEBKITGTK QUIET IMPORTED_TARGET webkit2gtk-4.1>=2.40)
 if(WEBKITGTK_FOUND)
   target_sources(${BINARY_NAME} PRIVATE
     "book_source_webview_channel.cc"
+    "webkit_profile_storage.cc"
     "workspace_scope.cc"
   )
   target_compile_definitions(${BINARY_NAME} PRIVATE LIBER_HAS_WEBKITGTK)

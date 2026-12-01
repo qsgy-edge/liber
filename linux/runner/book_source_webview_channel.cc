@@ -1,5 +1,8 @@
 #include "book_source_webview_channel.h"
 
+#include "webkit_profile_storage.h"
+#include "workspace_admission.h"
+
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
 
@@ -16,6 +19,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -220,8 +224,7 @@ bool ReadPartition(FlValue* value, Partition* partition) {
   return true;
 }
 
-WebKitWebContext* NewEphemeralContext() {
-  auto* context = webkit_web_context_new_ephemeral();
+WebKitWebContext* ConfigureContext(WebKitWebContext* context) {
   webkit_website_data_manager_set_tls_errors_policy(
       webkit_web_context_get_website_data_manager(context),
       WEBKIT_TLS_ERRORS_POLICY_FAIL);
@@ -232,6 +235,24 @@ WebKitWebContext* NewEphemeralContext() {
       }),
       nullptr);
   return context;
+}
+
+WebKitWebContext* NewEphemeralContext() {
+  return ConfigureContext(webkit_web_context_new_ephemeral());
+}
+
+WebKitWebContext* NewPersistentContext(const std::string& profile) {
+  const auto data = profile + "/data";
+  const auto cache = profile + "/cache";
+  const auto cookies = data + "/cookies.sqlite";
+  g_autoptr(WebKitWebsiteDataManager) manager = webkit_website_data_manager_new(
+      "base-data-directory", data.c_str(), "base-cache-directory", cache.c_str(),
+      nullptr);
+  webkit_cookie_manager_set_persistent_storage(
+      webkit_website_data_manager_get_cookie_manager(manager), cookies.c_str(),
+      WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+  return ConfigureContext(
+      webkit_web_context_new_with_website_data_manager(manager));
 }
 
 struct Request {
@@ -348,6 +369,12 @@ class Operation : public std::enable_shared_from_this<Operation> {
       gtk_widget_destroy(window_);
       g_object_unref(window_);
     }
+    for (auto* pending : {create_call_, pending_load_}) {
+      if (!pending) continue;
+      fl_method_call_respond_error(pending, error_code_, error_message_.c_str(),
+                                   nullptr, nullptr);
+      g_object_unref(pending);
+    }
     // The load reply is the terminal acknowledgement, after releasing the view.
     if (call_) {
       if (result_) {
@@ -371,6 +398,27 @@ class Operation : public std::enable_shared_from_this<Operation> {
   }
 
   const Partition& partition() const { return request_.partition; }
+
+  bool durable() const { return durable_; }
+
+  void AwaitCreation(FlMethodCall* call) {
+    create_call_ = FL_METHOD_CALL(g_object_ref(call));
+  }
+
+  void CompleteCreation(WebKitWebContext* context) {
+    durable_ = context && !webkit_web_context_is_ephemeral(context);
+    auto* call = std::exchange(create_call_, nullptr);
+    if (context) {
+      Create(context);
+      fl_method_call_respond_success(call, nullptr, nullptr);
+    } else {
+      fl_method_call_respond_error(call, "profileUnavailable",
+                                   "Linux WebView profile is unavailable",
+                                   nullptr, nullptr);
+      operations_.erase(id_);
+    }
+    g_object_unref(call);
+  }
 
   void Create(WebKitWebContext* context) {
     // A mapped offscreen container lets WebKit execute page timers without
@@ -407,8 +455,23 @@ class Operation : public std::enable_shared_from_this<Operation> {
     deadline_ = g_timeout_add(kTimeoutMs, OnDeadline, this);
   }
 
+  bool AwaitLoad(FlMethodCall* call) {
+    if (!view_ || pending_load_ || call_ || finish_timer_) return false;
+    pending_load_ = FL_METHOD_CALL(g_object_ref(call));
+    return true;
+  }
+
+  void BeginLoad() {
+    auto* call = std::exchange(pending_load_, nullptr);
+    if (!Load(call)) {
+      fl_method_call_respond_error(call, error_code_, error_message_.c_str(),
+                                   nullptr, nullptr);
+    }
+    g_object_unref(call);
+  }
+
   bool Load(FlMethodCall* call) {
-    if (call_ || finish_timer_) return false;
+    if (!view_ || pending_load_ || call_ || finish_timer_) return false;
     call_ = FL_METHOD_CALL(g_object_ref(call));
     if (request_.is_inline) {
       webkit_web_view_load_html(
@@ -774,7 +837,10 @@ class Operation : public std::enable_shared_from_this<Operation> {
 #endif
   GtkWidget* window_ = nullptr;
   WebKitWebView* view_ = nullptr;  // Owned by window_.
+  FlMethodCall* create_call_ = nullptr;
+  FlMethodCall* pending_load_ = nullptr;
   FlMethodCall* call_ = nullptr;
+  bool durable_ = false;
   GCancellable* eval_cancellable_ = nullptr;
   guint deadline_ = 0;
   guint eval_timer_ = 0;
@@ -801,27 +867,63 @@ class WebViewProfiles {
     return it != contexts_.end() && !it->second;
   }
 
-  WebKitWebContext* ContextFor(const Partition& partition) {
+  WebKitWebContext* ContextFor(const Partition& partition,
+                               const std::string& installation) {
     auto it = contexts_.find(partition);
-    if (it == contexts_.end()) {
-      it = contexts_
-               .emplace(partition,
-                        Context(NewEphemeralContext(), g_object_unref))
-               .first;
+    if (it != contexts_.end()) return it->second.get();
+    if (installation.empty()) {
+      return contexts_
+          .emplace(partition, Context(NewEphemeralContext(), g_object_unref))
+          .first->second.get();
     }
-    return it->second.get();
+    const auto directory = OpenWebKitProfileDirectory(
+        installation, partition.first, partition.second);
+    if (directory.empty()) return nullptr;
+    durable_.insert(partition);
+    return contexts_
+        .emplace(partition, Context(NewPersistentContext(directory),
+                                    g_object_unref))
+        .first->second.get();
+  }
+
+  void RevokeDurability() {
+    for (auto* operations : channels_) {
+      for (auto op = operations->begin(); op != operations->end();) {
+        if (op->second->durable()) {
+          op->second->Cancel();
+          op = operations->erase(op);
+        } else {
+          ++op;
+        }
+      }
+    }
+    for (const auto& partition : durable_) {
+      const auto it = contexts_.find(partition);
+      if (it != contexts_.end() && it->second &&
+          !webkit_web_context_is_ephemeral(it->second.get())) {
+        contexts_.erase(it);
+      }
+    }
+    // Keep the set: releasing contexts does not prove writer exit.
+  }
+
+  bool FencePriorRetirement(const Partition& partition) {
+    // Reclamation must never target a partition reached by a writer from this
+    // launch. Current-run retirements already have a fence and wait for restart.
+    if (durable_.count(partition)) return false;
+    for (auto* operations : channels_) {
+      for (const auto& [id, operation] : *operations) {
+        if (operation->partition() == partition) return false;
+      }
+    }
+    return contexts_.emplace(partition, Context(nullptr, g_object_unref)).second;
   }
 
   void Retire(const Partition& partition) {
-    auto it = contexts_.find(partition);
-    if (it == contexts_.end()) {
-      contexts_.emplace(partition, Context(nullptr, g_object_unref));
-      return;
-    }
-    // Leave a fence before cancelling anything. Empty entries stay retired
-    // until process exit, even when no window currently uses the channel.
+    // Leave a fence before cancelling anything, including pending creates
+    // that have not obtained a storage decision or created a context yet.
+    auto it = contexts_.try_emplace(partition, nullptr, g_object_unref).first;
     auto context = std::move(it->second);
-    if (!context) return;
     for (auto* operations : channels_) {
       for (auto op = operations->begin(); op != operations->end();) {
         if (op->second->partition() == partition) {
@@ -837,6 +939,7 @@ class WebViewProfiles {
  private:
   using Context = std::unique_ptr<WebKitWebContext, decltype(&g_object_unref)>;
   std::map<Partition, Context> contexts_;
+  std::set<Partition> durable_;
   std::set<Operations*> channels_;
 };
 
@@ -851,6 +954,31 @@ WebViewProfiles& ApplicationProfiles(GObject* app) {
   }
   return *profiles;
 }
+
+struct Reclamation {
+  explicit Reclamation(FlMethodCall* call)
+      : call(FL_METHOD_CALL(g_object_ref(call))) {}
+
+  void Finish(bool cancelled = false) {
+    auto* reply = std::exchange(call, nullptr);
+    if (!reply) return;
+    if (cancelled) {
+      fl_method_call_respond_error(reply, "cancelled", "Linux WebView app closed",
+                                   nullptr, nullptr);
+    } else {
+      g_autoptr(FlValue) ids = fl_value_new_list();
+      for (const auto& id : removed) {
+        fl_value_append_take(ids, fl_value_new_string(id.c_str()));
+      }
+      fl_method_call_respond_success(reply, ids, nullptr);
+    }
+    g_object_unref(reply);
+  }
+
+  FlMethodCall* call;
+  std::vector<Partition> targets;
+  std::vector<std::string> removed;
+};
 
 struct Channel {
   Channel(GtkApplication* application, FlBinaryMessenger* messenger,
@@ -876,12 +1004,14 @@ struct Channel {
       ApplicationProfiles(application).RemoveChannel(&operations);
     for (const auto& operation : operations) operation.second->Cancel();
     operations.clear();
+    if (reclamation) reclamation->Finish(true);
   }
 
   GWeakRef app;
   FlBinaryMessenger* messenger;  // Kept alive by channel.
   FlMethodChannel* channel;
   Operations operations;
+  std::shared_ptr<Reclamation> reclamation;
 };
 
 void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
@@ -900,6 +1030,52 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     return;
   }
   auto& profiles = ApplicationProfiles(app);
+  if (strcmp(method, "reclaimProfiles") == 0) {
+    if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_LIST ||
+        (owner->reclamation && owner->reclamation->call)) {
+      fl_method_call_respond_error(call, "invalidRequest",
+                                   "Invalid Linux WebView profile reclamation",
+                                   nullptr, nullptr);
+      return;
+    }
+    std::vector<Partition> retired;
+    for (size_t i = 0; i < fl_value_get_length(args); ++i) {
+      Partition partition;
+      if (!ReadPartition(fl_value_get_list_value(args, i), &partition)) {
+        fl_method_call_respond_error(call, "invalidRequest",
+                                     "Invalid Linux WebView partition", nullptr,
+                                     nullptr);
+        return;
+      }
+      retired.push_back(std::move(partition));
+    }
+    auto cleanup = owner->reclamation = std::make_shared<Reclamation>(call);
+    for (auto& partition : retired) {
+      if (profiles.FencePriorRetirement(partition)) {
+        cleanup->targets.push_back(std::move(partition));
+      }
+    }
+    if (cleanup->targets.empty()) {
+      cleanup->Finish();
+    } else {
+      WithWorkspaceWebKitStorage(
+          GTK_APPLICATION(app),
+          [cleanup, application = app](const std::string& installation) {
+            if (installation.empty()) {
+              ApplicationProfiles(application).RevokeDurability();
+            }
+            cleanup->Finish();
+          },
+          [cleanup](const std::string& installation) {
+            for (const auto& [space, profile] : cleanup->targets) {
+              if (ReclaimWebKitProfileDirectory(installation, space, profile)) {
+                cleanup->removed.push_back(profile);
+              }
+            }
+          });
+    }
+    return;
+  }
   if (strcmp(method, "retireProfile") == 0) {
     Partition partition;
     if (!ReadPartition(args, &partition)) {
@@ -964,19 +1140,49 @@ void HandleCall(FlMethodChannel*, FlMethodCall* call, gpointer data) {
                                    sniffer_error.message, nullptr, nullptr);
       return;
     }
-    g_autoptr(WebKitWebContext) detached =
-        partition ? nullptr : NewEphemeralContext();
     operations.emplace(id, operation);
-    operation->Create(partition ? profiles.ContextFor(operation->partition())
-                                : detached);
-    fl_method_call_respond_success(call, nullptr, nullptr);
-  } else if (load) {
-    if (found == operations.end() || !found->second->Load(call)) {
-      fl_method_call_respond_error(
-          call, "cancelled",
-          "Linux WebView operation is not available for loading", nullptr,
-          nullptr);
+    if (!partition) {
+      g_autoptr(WebKitWebContext) detached = NewEphemeralContext();
+      operation->Create(detached);
+      fl_method_call_respond_success(call, nullptr, nullptr);
+      return;
     }
+    operation->AwaitCreation(call);
+    WithWorkspaceWebKitStorage(
+        GTK_APPLICATION(app),
+        [application = app, weak = std::weak_ptr<Operation>(operation)](
+            const std::string& installation) {
+          auto& profiles = ApplicationProfiles(application);
+          if (installation.empty()) profiles.RevokeDurability();
+          if (auto op = weak.lock()) {
+            auto* context = profiles.ContextFor(op->partition(), installation);
+            op->CompleteCreation(context);
+          }
+        });
+  } else if (load) {
+    if (found != operations.end()) {
+      auto& operation = found->second;
+      if (operation->durable()) {
+        if (operation->AwaitLoad(call)) {
+          WithWorkspaceWebKitStorage(
+              GTK_APPLICATION(app),
+              [application = app, weak = std::weak_ptr<Operation>(operation)](
+                  const std::string& installation) {
+                if (installation.empty()) {
+                  ApplicationProfiles(application).RevokeDurability();
+                } else if (auto op = weak.lock()) {
+                  op->BeginLoad();
+                }
+              });
+          return;
+        }
+      } else if (operation->Load(call)) {
+        return;
+      }
+    }
+    fl_method_call_respond_error(
+        call, "cancelled", "Linux WebView operation is not available for loading",
+        nullptr, nullptr);
   } else {
     if (found != operations.end()) {
       found->second->Cancel();

@@ -428,6 +428,27 @@ class SpaceStore {
     });
   }
 
+  /// Removes only the retirement records confirmed absent by the Linux runner.
+  Future<void> acknowledgeLinuxWebViewReclamation(Set<String> reclaimed) async {
+    if (linuxWebViewDirectory == null || reclaimed.isEmpty) return;
+    await transaction(() async {
+      final profiles = await _linuxWebViewProfiles();
+      await _validateLinuxWebViewIds(profiles.values);
+      for (final entry in profiles.entries) {
+        final profile = entry.value;
+        final remaining = profile.retired
+            .where((id) => !reclaimed.contains(id))
+            .toList();
+        if (remaining.length == profile.retired.length) continue;
+        await _putLinuxWebViewProfile(entry.key, (
+          revision: profile.revision,
+          live: profile.live,
+          retired: remaining,
+        ));
+      }
+    });
+  }
+
   // The high-water mark stays after physical reclamation, so a new profile
   // cannot take an already reclaimed directory name.
   Future<int> _validateLinuxWebViewIds(

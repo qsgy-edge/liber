@@ -111,9 +111,18 @@ finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
 `libwebkit2gtk-4.1-dev` on Ubuntu). A build with the adapter requires the system
 WebKitGTK runtime; it is not bundled. Without the development package, the app
 shell still builds and only rendered requests report `SourceWebViewUnavailable`.
-The adapter uses an ephemeral profile per request and rejects invalid TLS
-certificates without offering a saved exception. It does not share browser state
-or support non-UTF-8 inline HTML or a visible Linux verification page.
+Saved sources keep separate WebKit state within each space. On the qualified
+native Ubuntu 26.04 ARM64 runtime (WebKitGTK `2.52.6-0ubuntu0.26.04.2` and its
+verified launch helpers), Liber can reuse that state after restart if its
+systemd user scope is verified. An older active scope blocks opening the same
+installation. When using persistent WebKit state, quit Liber and wait for its
+WebKit background processes to exit before upgrading WebKitGTK, including through
+automatic updates. Unqualified runtimes use memory only and leave existing
+on-disk WebKit profiles untouched, including after an upgrade.
+
+Unsaved trials use a separate ephemeral context. The hidden adapter rejects
+invalid TLS certificates and does not support non-UTF-8 inline HTML or a visible
+Linux verification page.
 
 With system `libpcre2-8` 10.42 or newer at build time, Linux also supports one
 nonblank `sourceRegex` or `overrideUrlRegex` on a direct HTTP(S) GET without

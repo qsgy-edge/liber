@@ -396,6 +396,34 @@ void main() {
     );
   });
 
+  test('只确认已回收的退休 profile，保留有效分区及序号', () async {
+    final tracked = await openTracked();
+    final shelf = ShelfService(tracked);
+    Future<String> reserve() async {
+      await tracked.putSourceJson(source);
+      return tracked.reserveLinuxWebViewProfile(
+        (await tracked.linuxWebViewLease(sourceUrl))!,
+      );
+    }
+
+    final first = await reserve();
+    await shelf.deleteSource(sourceUrl);
+    final second = await reserve();
+    await shelf.deleteSource(sourceUrl);
+    final live = await reserve();
+    await tracked.acknowledgeLinuxWebViewReclamation({first, live});
+    expect(await tracked.retiredLinuxWebViewProfiles(), [second]);
+    expect(await reserve(), live);
+
+    await shelf.deleteSource(sourceUrl);
+    await tracked.acknowledgeLinuxWebViewReclamation({second, live});
+    expect(await tracked.retiredLinuxWebViewProfiles(), isEmpty);
+    expect(
+      BigInt.parse(await reserve(), radix: 16),
+      greaterThan(BigInt.parse(live, radix: 16)),
+    );
+  });
+
   test('换源只在事务提交后撤销旧 profile，不能恢复旧的 lease', () async {
     final root = await Directory.systemTemp.createTemp('liber-webview-store-');
     addTearDown(() => deleteTempDirectory(root));

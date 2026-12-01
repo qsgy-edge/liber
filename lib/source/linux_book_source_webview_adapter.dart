@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
-import '../store/space_store.dart' show LinuxWebViewProfileRef;
+import '../store/space_store.dart' show LinuxWebViewProfileRef, SpaceStore;
 import 'book_source_webview_adapter.dart';
 
 void installLinuxBookSourceWebViewAdapter() {
@@ -33,6 +33,27 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
       );
     } on MissingPluginException {
       // A build without WebKitGTK has no native contexts to retire.
+    }
+  }
+
+  /// Runs before this space is exposed to the reader. An unqualified launch
+  /// acknowledges nothing and never opens the on-disk profile directory.
+  static Future<void> reclaimRetiredProfiles(SpaceStore store) async {
+    final retired = await store.retiredLinuxWebViewProfiles();
+    if (retired.isEmpty) return;
+    try {
+      final removed = await _channel
+          .invokeListMethod<String>('reclaimProfiles', [
+            for (final id in retired)
+              _partitionArgs((spaceId: store.spaceId, profileId: id)),
+          ]);
+      if (removed != null) {
+        await store.acknowledgeLinuxWebViewReclamation(
+          retired.toSet().intersection(removed.toSet()),
+        );
+      }
+    } on MissingPluginException {
+      // Without WebKitGTK there is no native authority to reclaim anything.
     }
   }
 

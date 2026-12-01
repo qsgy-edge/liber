@@ -170,8 +170,16 @@ independently of systemd. This keeps deletion and WebView revocation in the same
 app lock does not establish that WebKit workers have exited. A partition survives a restart only
 when Liber can establish a systemd user scope for the installation. The runner must verify its
 admission to that scope before starting any WebKit workers that can write website data or opening
-an on-disk partition. Another launch cannot open the same partition while an
-older owner scope still contains a writer, even if the prior app process has exited. A busy scope is not
+an on-disk partition. Durable access also requires a qualified native engine and helper
+build: the Ubuntu 26.04 ARM64 WebKitGTK `2.52.6-0ubuntu0.26.04.2` combination.
+While using durable profiles, quit Liber and wait for its WebKit background processes to exit before
+upgrading WebKitGTK, including through automatic updates. A live view can launch a helper between
+runtime checks, so those checks do not make in-place upgrades safe. An unqualified runtime uses only
+process-memory profiles and does not open, modify or reclaim existing on-disk profiles, including
+after an upgrade.
+
+Another launch cannot open the same partition while an older owner scope still
+contains a writer, even if the prior app process has exited. A busy scope is not
 an unavailable manager. When there is no usable scope, Liber still opens normally and gives each stored
 source a process-memory partition instead; it does not open, modify or reclaim any durable WebKit
 profile. Managed restarts retain WebKit's persistent cookies and `localStorage`, not session cookies.

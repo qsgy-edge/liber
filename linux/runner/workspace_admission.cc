@@ -17,6 +17,7 @@
 #include <memory>
 #include <utility>
 
+#include "webkit_profile_storage.h"
 #include "workspace_scope.h"
 #endif
 
@@ -125,6 +126,39 @@ class WorkspaceAdmission {
   }
 
 #ifdef LIBER_HAS_WEBKITGTK
+  void WithStorage(GtkApplication* app, WorkspaceStorageAction complete,
+                   WorkspaceStorageAction work) {
+    if (!scope_ || storage_lost_) {
+      complete({});
+      return;
+    }
+    storage_queue_.push_back({std::move(complete), std::move(work)});
+    if (!storage_pending_) StartStorageCheck(app);
+  }
+
+  void StartStorageCheck(GtkApplication* app) {
+    // Do not start the next worker until the GTK thread has consumed this
+    // decision. A queued positive result cannot outlive a later failure.
+    storage_pending_ = true;
+    g_autoptr(GTask) task = g_task_new(app, nullptr, OnStorageChecked, this);
+    auto* storage = new StorageTask(std::move(storage_queue_.front()));
+    storage_queue_.pop_front();
+    g_task_set_task_data(task, storage,
+                        [](gpointer data) { delete static_cast<StorageTask*>(data); });
+    g_task_run_in_thread(task, +[](GTask* task, gpointer source, gpointer data,
+                                  GCancellable*) {
+      auto& storage = *static_cast<StorageTask*>(data);
+      auto& admission = *static_cast<WorkspaceAdmission*>(
+          g_object_get_data(G_OBJECT(source), kWorkspaceAdmission));
+      const bool usable = QualifiedWebKitProfileRuntime() &&
+                          admission.scope_->Revalidate() &&
+                          PathResolvesTo(admission.path_.c_str(),
+                                         admission.identity_);
+      if (usable && storage.work) storage.work(admission.path_);
+      g_task_return_boolean(task, usable);
+    });
+  }
+
   void RejectClosingHolds(FlMethodChannel* channel) {
     std::list<PendingHold> closing;
     for (auto it = pending_holds_.begin(); it != pending_holds_.end();) {
@@ -171,6 +205,32 @@ class WorkspaceAdmission {
 #ifdef LIBER_HAS_WEBKITGTK
   using ScopeProof = std::unique_ptr<WorkspaceScope>;
 
+  struct StorageTask {
+    WorkspaceStorageAction complete;
+    WorkspaceStorageAction work;
+  };
+
+  static void OnStorageChecked(GObject* source, GAsyncResult* result,
+                               gpointer data) {
+    auto& admission = *static_cast<WorkspaceAdmission*>(data);
+    auto* task = G_TASK(result);
+    auto* storage = static_cast<StorageTask*>(g_task_get_task_data(task));
+    admission.storage_lost_ =
+        !g_task_propagate_boolean(task, nullptr) ||
+        !PathResolvesTo(admission.path_.c_str(), admission.identity_);
+    if (admission.storage_lost_) {
+      storage->complete({});
+      auto cancelled = std::move(admission.storage_queue_);
+      for (auto& waiting : cancelled) waiting.complete({});
+    } else {
+      storage->complete(admission.path_);
+    }
+    admission.storage_pending_ = false;
+    if (!admission.storage_queue_.empty()) {
+      admission.StartStorageCheck(GTK_APPLICATION(source));
+    }
+  }
+
   struct PendingHold {
     PendingHold(FlMethodChannel* channel, FlMethodCall* call)
         : channel(channel),
@@ -186,8 +246,8 @@ class WorkspaceAdmission {
     auto status =
         static_cast<WorkspaceScopeStatus>(g_task_propagate_int(task, nullptr));
     if (status == WorkspaceScopeStatus::kAdmitted) {
-      // Keep the original receipt; this does not authorize a profile or a
-      // writer. Durable use will need Revalidate and runtime qualification.
+      // Retain just the scope receipt. WithStorage revalidates it and qualifies
+      // the native runtime before granting a profile path.
       admission->scope_ =
           std::move(*static_cast<ScopeProof*>(g_task_get_task_data(task)));
     } else if (status == WorkspaceScopeStatus::kBusy) {
@@ -207,6 +267,9 @@ class WorkspaceAdmission {
   bool scope_busy_ = false;
   ScopeProof scope_;
   std::list<PendingHold> pending_holds_;
+  bool storage_pending_ = false;
+  bool storage_lost_ = false;
+  std::list<StorageTask> storage_queue_;
 #endif
   int root_fd_ = -1;
   struct stat identity_ = {};
@@ -251,6 +314,20 @@ void HandleCall(FlMethodChannel* channel, FlMethodCall* call, gpointer data) {
 }
 
 }  // namespace
+
+#ifdef LIBER_HAS_WEBKITGTK
+void WithWorkspaceWebKitStorage(GtkApplication* app,
+                               WorkspaceStorageAction complete,
+                               WorkspaceStorageAction work) {
+  auto* admission = static_cast<WorkspaceAdmission*>(
+      g_object_get_data(G_OBJECT(app), kWorkspaceAdmission));
+  if (!admission) {
+    complete({});
+    return;
+  }
+  admission->WithStorage(app, std::move(complete), std::move(work));
+}
+#endif
 
 void RegisterWorkspaceAdmission(GtkApplication* app, GtkWindow* window,
                                 FlBinaryMessenger* messenger) {

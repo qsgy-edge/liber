@@ -237,6 +237,14 @@ class _LiberHomePageState extends State<LiberHomePage> {
             : null,
       );
       final store = await workspace.openSpace(Workspace.defaultSpaceId);
+      if (ownsLinuxInstallation) {
+        try {
+          await LinuxBookSourceWebViewAdapter.reclaimRetiredProfiles(store);
+        } on Object catch (error) {
+          // Reclamation is deferred to another launch; the space can open.
+          debugPrint('Linux WebView profile reclamation: $error');
+        }
+      }
       final shelf = ShelfService(store, androidId: await workspace.androidId());
       final library = LocalLibrary(store, access: _libraryAccess);
       // Importing is best effort: the space is open whether or not the retired
