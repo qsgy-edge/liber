@@ -7,6 +7,7 @@ import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
 import 'package:liber/local/reader_offset_map.dart';
 import 'package:liber/source/content_processing.dart';
+import 'package:liber/store/database.dart' show ReplaceRule;
 import 'package:liber/store/local_library.dart';
 import 'package:liber/store/space_store.dart';
 
@@ -90,6 +91,212 @@ void main() {
 
     expect(opened.reader.error, isNull);
     expect(opened.reader.text, online, reason: '本地路径把章节正文交给同一个入口，结果与在线路径一致');
+  });
+
+  test('仅标题的章节用标题规则和字形显示，可从相邻正文来回翻页', () async {
+    const heading = '第2章 原標題';
+    const ending = '第4章 終點';
+    const text = '第1章 起点\n甲行\n$heading\n第3章 正文\n乙行\n$ending';
+    const bookName = '本地书';
+    const bookOrigin = 'loc_book';
+    ReplaceRule rule(
+      String pattern,
+      String replacement, {
+      bool title = false,
+    }) => ReplaceRule(
+      id: pattern,
+      name: pattern,
+      groupName: '',
+      pattern: pattern,
+      replacement: replacement,
+      scope: null,
+      excludeScope: null,
+      scopeTitle: title,
+      scopeContent: !title,
+      isEnabled: true,
+      isRegex: false,
+      timeoutMillisecond: 0,
+      ruleOrder: 0,
+    );
+    final processing = ContentProcessing(
+      rules: ReplaceRuleSet.forBook(
+        [rule('原标题', '新标题', title: true), rule('原标题', '')],
+        bookName: bookName,
+        bookOrigin: bookOrigin,
+      ),
+      bookName: bookName,
+      convert: (text, _) => text.replaceAll('標題', '标题'),
+      useReplaceRule: true,
+      useReSegment: false,
+    );
+    final opened = await openBook(text: text, processing: processing);
+    addTearDown(opened.store.close);
+    final reader = opened.reader;
+
+    expect(reader.text, '　　甲行');
+    expect(await opened.library.progressRecordOf(opened.book.id), isNull);
+    await reader.next();
+    expect(reader.text, heading);
+    expect(reader.position!.textOffset, text.indexOf(heading));
+    await reader.applyScript(ConvertTarget.simplifiedMainland);
+    expect(reader.text, '第2章 新标题');
+    expect(reader.position!.anchor, heading);
+    await reader.previous();
+    expect(reader.text, '　　甲行');
+    await reader.next();
+    expect(reader.text, '第2章 新标题');
+    await reader.next();
+    expect(reader.text, '　　乙行');
+    await reader.previous();
+    expect(reader.text, '第2章 新标题');
+    expect(reader.position!.textOffset, text.indexOf(heading));
+    await reader.next();
+    await reader.next();
+    expect(reader.text, ending);
+    expect(reader.position!.textOffset, text.indexOf(ending));
+    expect(reader.hasNext, isFalse);
+    await reader.previous();
+    expect(reader.text, '　　乙行');
+  });
+
+  for (final (name, body, pattern) in const [
+    ('空正文', '', r'^$'),
+    ('分隔空白', '\n \t　\n', r'^\s+$'),
+  ]) {
+    test('正文规则为$name生成占位文字时，仍显示正文并保留通知', () async {
+      const bookName = '本地书';
+      final processing = ContentProcessing(
+        rules: ReplaceRuleSet.forBook(
+          [
+            ReplaceRule(
+              id: 'placeholder',
+              name: '空正文占位',
+              groupName: '',
+              pattern: pattern,
+              replacement: '占位正文',
+              scope: null,
+              excludeScope: null,
+              scopeTitle: false,
+              scopeContent: true,
+              isEnabled: true,
+              isRegex: true,
+              timeoutMillisecond: 0,
+              ruleOrder: 0,
+            ),
+          ],
+          bookName: bookName,
+          bookOrigin: 'loc_book',
+        ),
+        bookName: bookName,
+        useReplaceRule: true,
+        useReSegment: false,
+      );
+      final opened = await openBook(
+        text: '第1章 标题\n$body第2章 正文\n甲行\n',
+        processing: processing,
+      );
+      addTearDown(opened.store.close);
+
+      expect(opened.reader.error, isNull);
+      expect(opened.reader.text, '　　占位正文');
+      expect(opened.reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+    });
+  }
+
+  test('标题与下一章之间只有分隔空白时保留标题和位置', () async {
+    const heading = '第1章 甲';
+    final opened = await openBook(
+      text: '$heading\n\n \t　\n第2章 乙\n正文\n',
+      processing: literalProcessing([]),
+    );
+    addTearDown(opened.store.close);
+    final reader = opened.reader;
+
+    expect(reader.error, isNull);
+    expect((reader.position!.textOffset, reader.text), (0, heading));
+    await reader.next();
+    expect(reader.text, '　　正文');
+    await reader.previous();
+    expect((reader.position!.textOffset, reader.text), (0, heading));
+  });
+
+  test('长标题可按有界页翻完，再从下一章回到标题末页', () async {
+    const heading = '第1章 标题比一个页面长';
+    final opened = await openBook(
+      text: '$heading\n第2章 正文\n甲行\n',
+      processing: literalProcessing([]),
+      pageCodeUnits: 8,
+    );
+    addTearDown(opened.store.close);
+    final reader = opened.reader;
+
+    expect(reader.text, '第1章 标题比一');
+    await reader.next();
+    expect(reader.text, '个页面长');
+    expect(reader.position!.textOffset, 0);
+    expect(reader.position!.anchor, heading);
+    await reader.next();
+    expect(reader.text, '　　甲行');
+    await reader.previous();
+    expect(reader.text, '个页面长');
+    await reader.previous();
+    expect(reader.text, '第1章 标题比一');
+    expect(reader.hasPrevious, isFalse);
+  });
+
+  test('长章首单元只有标题、后面还有原始正文时不显示标题', () async {
+    final opened = await openBook(
+      text: '第1章 起点\n正文很长，后面还有很多字。\n',
+      processing: literalProcessing([]),
+      unitCodeUnits: 7,
+    );
+    addTearDown(opened.store.close);
+
+    expect(opened.reader.text, isEmpty);
+    expect(opened.reader.hasNext, isTrue);
+    await opened.reader.next();
+    expect(opened.reader.text, '　　正文很长，后面还有很多字。');
+  });
+
+  test('整章原始正文被规则删完仍不显示原文或标题', () async {
+    final opened = await openBook(
+      text: '第1章 起点\n待删的整段正文\n',
+      processing: literalProcessing([(pattern: '待删的整段正文', replacement: '')]),
+    );
+    addTearDown(opened.store.close);
+
+    expect(opened.reader.error, isNull);
+    expect(opened.reader.text, isEmpty);
+  });
+
+  test('仅标题章按行号降级恢复仍报告，并保存标题行的 raw UTF-16 位置', () async {
+    const oldText = '前言\n第1章📚舊標題\n第2章 下一章\n';
+    const text = '较长的前言\n第1章📚新標題\n第2章 下一章\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(oldText, 8, chapterKey: '3', chapterIndex: 0),
+    );
+    final reader = LocalReader(
+      engine: FakeEngine(text, chapters: chaptersOf(text)),
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+    );
+    await reader.open();
+
+    expect(reader.error, isNull);
+    expect(reader.notices, [LocalReaderNotice.readerRestoreLineIndex]);
+    expect(reader.text, '第1章📚新標題');
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+    expect(saved.textOffset, 11);
+    expect(saved.offsetInLine, 5);
+    expect(saved.lineIndex, 1);
+    expect(saved.chapterKey, '6');
+    expect(saved.chapterIndex, 0);
+    expect(saved.anchor, '第1章📚新標題');
   });
 
   test('规则启用下跨重启的进度往返落在同一可见行', () async {
