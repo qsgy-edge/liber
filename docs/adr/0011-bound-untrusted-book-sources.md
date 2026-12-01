@@ -294,8 +294,12 @@ Both candidates for a private space's database — SQLite3 Multiple Ciphers and 
 pubspec user-define on the `sqlite3` v3 hook, and neither can be validated before the private-shelf feature
 exists; ADR 0007 and `docs/user-data-contract.md` already record the trade-off (SQLCipher links OpenSSL on
 Windows, Linux and Android and carries its own license; sqlite3mc stays closer to the public-domain SQLite).
-What this boundary fixes is the constraint that keeps the choice cheap: **all host-surface state lives in the
-space's `data.db`**, so encryption stays a property of one file.
+What this boundary fixes is the constraint that keeps the choice cheap: **all
+Dart host-surface state lives in the space's `data.db`**, while qualified
+durable Linux WebKit profiles live in separate per-source directories under the
+same space (`spaces/<spaceId>/webview/source/<profileId>/`) and require the same
+at-rest protection when private-space encryption is added (see §3, §4, ADR 0007
+and `docs/user-data-contract.md`).
 
 ## Considered options
 
