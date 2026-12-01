@@ -1,6 +1,8 @@
 package com.liber.liber
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -116,9 +118,31 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
             intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "text/x-markdown"))
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
+        val systemPicker = if (directory) null else systemFilePicker(intent)
         picker = directory to result
-        try { activity.startActivityForResult(intent, PICK_REQUEST) }
-        catch (error: Exception) { picker = null; throw error }
+        try {
+            if (systemPicker != null) {
+                try {
+                    activity.startActivityForResult(Intent(intent).setComponent(systemPicker), PICK_REQUEST)
+                    return
+                } catch (_: ActivityNotFoundException) {
+                    // The resolved activity may have become unavailable before launch.
+                }
+            }
+            activity.startActivityForResult(intent, PICK_REQUEST)
+        } catch (error: Exception) { picker = null; throw error }
+    }
+
+    private fun systemFilePicker(intent: Intent): ComponentName? {
+        val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY or PackageManager.GET_RESOLVED_FILTER
+        val resolved = activity.packageManager.resolveActivity(intent, flags) ?: return null
+        // Cross-profile forwarders may carry a filter but are not actual intent matches.
+        if (resolved.match <= 0 || resolved.filter?.hasAction(Intent.ACTION_OPEN_DOCUMENT) != true) return null
+        val handler = resolved.activityInfo ?: return null
+        if (!handler.exported) return null
+        val permission = handler.permission
+        if (permission != null && activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return null
+        return ComponentName(handler.packageName, handler.name)
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
