@@ -120,6 +120,12 @@ keeping both. Cancellation, a provider/copy/verification/publication failure or
 that refusal leaves both books and the selected original file as they were, and
 removes only the copies the operation itself created.
 
+On Android, local book import and reconnect prefer the system document picker.
+If Android cannot resolve or launch a specific system handler, the app uses
+ordinary document picker resolution. Both routes use the same provider and
+ownership checks.
+Library directory selection and Legacy backup import use their own pickers.
+
 `sourceRef` is the space-local Book Source
 key (`bookSourceUrl`) — the frozen baseline's `Book.origin`, which overloads that field with
 `loc_book` for local books, hence an explicit `kind` instead. `originName` stays denormalized
