@@ -85,6 +85,72 @@ void main() {
     expect(saved.anchor, heading);
   });
 
+  test('真引擎：Windows C4 冷开保留标题匹配之前的原行前缀', () async {
+    const heading = 'C4 Alpha 第1章第2行，用于 Windows 书库迁移复验。';
+    const text =
+        '第1章 C4 Alpha\n'
+        'C4 Alpha 第1章第1行，用于 Windows 书库迁移复验。\n'
+        '$heading\n'
+        'C4 Alpha 第1章第3行，用于 Windows 书库迁移复验。\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, 48, chapterKey: '48', chapterIndex: 2),
+    );
+    final reader = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+    );
+    await reader.open();
+
+    expect(engine.indexPasses, 1);
+    expect(reader.error, isNull);
+    expect(reader.notices, isEmpty);
+    expect((reader.position!.textOffset, reader.text), (48, heading));
+  });
+
+  test('真引擎：跨 32 码元边界的 emoji 不破坏标题锚点和搬行恢复', () async {
+    final prefix = '第1章${'甲' * 28}';
+    final heading = '$prefix📚乙';
+    final text = '$heading\n第2章 终点\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    LocalReader reader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      readChunkCodeUnits: 32,
+    );
+    final first = reader();
+    await first.open();
+    expect(first.error, isNull);
+    expect(first.text, heading);
+    await first.save();
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+
+    await file.writeAsString('前言\n$text');
+    final reopened = reader();
+    await reopened.open();
+
+    expect(reopened.error, isNull);
+    expect(engine.indexPasses, 2);
+    expect(reopened.notices, [LocalReaderNotice.readerRestoreRelocated]);
+    expect((reopened.position!.textOffset, reopened.text), (3, heading));
+    expect(saved.anchor, prefix);
+    expect(
+      (await space.library.progressRecordOf(space.book.id))!.anchor,
+      prefix,
+    );
+  });
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);

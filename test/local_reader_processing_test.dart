@@ -159,43 +159,65 @@ void main() {
     expect(reader.text, '　　乙行');
   });
 
-  test('正文规则为空正文生成占位文字时，仍显示正文并保留通知', () async {
-    const bookName = '本地书';
-    final processing = ContentProcessing(
-      rules: ReplaceRuleSet.forBook(
-        const [
-          ReplaceRule(
-            id: 'placeholder',
-            name: '空正文占位',
-            groupName: '',
-            pattern: r'^$',
-            replacement: '占位正文',
-            scope: null,
-            excludeScope: null,
-            scopeTitle: false,
-            scopeContent: true,
-            isEnabled: true,
-            isRegex: true,
-            timeoutMillisecond: 0,
-            ruleOrder: 0,
-          ),
-        ],
+  for (final (name, body, pattern) in const [
+    ('空正文', '', r'^$'),
+    ('分隔空白', '\n \t　\n', r'^\s+$'),
+  ]) {
+    test('正文规则为$name生成占位文字时，仍显示正文并保留通知', () async {
+      const bookName = '本地书';
+      final processing = ContentProcessing(
+        rules: ReplaceRuleSet.forBook(
+          [
+            ReplaceRule(
+              id: 'placeholder',
+              name: '空正文占位',
+              groupName: '',
+              pattern: pattern,
+              replacement: '占位正文',
+              scope: null,
+              excludeScope: null,
+              scopeTitle: false,
+              scopeContent: true,
+              isEnabled: true,
+              isRegex: true,
+              timeoutMillisecond: 0,
+              ruleOrder: 0,
+            ),
+          ],
+          bookName: bookName,
+          bookOrigin: 'loc_book',
+        ),
         bookName: bookName,
-        bookOrigin: 'loc_book',
-      ),
-      bookName: bookName,
-      useReplaceRule: true,
-      useReSegment: false,
-    );
+        useReplaceRule: true,
+        useReSegment: false,
+      );
+      final opened = await openBook(
+        text: '第1章 标题\n$body第2章 正文\n甲行\n',
+        processing: processing,
+      );
+      addTearDown(opened.store.close);
+
+      expect(opened.reader.error, isNull);
+      expect(opened.reader.text, '　　占位正文');
+      expect(opened.reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+    });
+  }
+
+  test('标题与下一章之间只有分隔空白时保留标题和位置', () async {
+    const heading = '第1章 甲';
     final opened = await openBook(
-      text: '第1章 标题\n第2章 正文\n甲行\n',
-      processing: processing,
+      text: '$heading\n\n \t　\n第2章 乙\n正文\n',
+      processing: literalProcessing([]),
     );
     addTearDown(opened.store.close);
+    final reader = opened.reader;
 
-    expect(opened.reader.error, isNull);
-    expect(opened.reader.text, '　　占位正文');
-    expect(opened.reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+    expect(reader.error, isNull);
+    expect((reader.position!.textOffset, reader.text), (0, heading));
+    await reader.next();
+    expect(reader.text, '　　正文');
+    await reader.previous();
+    expect((reader.position!.textOffset, reader.text), (0, heading));
   });
 
   test('长标题可按有界页翻完，再从下一章回到标题末页', () async {

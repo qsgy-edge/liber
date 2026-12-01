@@ -523,15 +523,26 @@ class LocalReader {
       body,
       chapterTitle: region.title,
     );
-    // A capped unit can end after the heading even when the chapter has a
-    // body, and rules can generate a body from empty input. Neither is a
-    // reason to replace the existing processed page with a title.
-    if (startsAtHeading && bodyStart == region.end && processed.text.isEmpty) {
+    // The frozen TXT reader considers separator whitespace after a heading
+    // blank. Require the whole raw chapter and still let body rules produce
+    // text before falling back to the heading.
+    if (startsAtHeading &&
+        rawEnd == region.end &&
+        processed.text.isEmpty &&
+        body.trim().isEmpty) {
+      // A TOC title can be just a regex match within the line. Read the
+      // original heading here without changing the TOC or the body input.
+      final heading = await _readRange(
+        rawStart,
+        bodyStart,
+        preserveSurrogates: true,
+      );
       return _ReaderUnit(
         rawStart: rawStart,
         rawEnd: rawEnd,
-        processedText: await processing!.displayTitle(region.title),
+        processedText: await processing!.displayTitle(heading),
         bodyMap: null,
+        heading: (rawEnd: bodyStart, anchor: _headingAnchorOf(heading)),
       );
     }
     // The entry's own edit script is what the map is built from: it names the
@@ -545,19 +556,48 @@ class LocalReader {
     );
   }
 
+  /// A heading anchor comes from the complete raw line, not the display title
+  /// or a native prefix already cut inside a surrogate pair.
+  String? _headingAnchorOf(String heading) {
+    final prefix = anchorOf(heading);
+    if (prefix == null ||
+        !_isHighSurrogate(prefix.codeUnitAt(prefix.length - 1))) {
+      return prefix;
+    }
+    return prefix.substring(0, prefix.length - 1);
+  }
+
+  static bool _isHighSurrogate(int codeUnit) => (codeUnit & 0xfc00) == 0xd800;
+
   /// Reads the raw code units `[start, end)` from the file in bounded windows.
   /// The range is already capped, so this never reads a document.
-  Future<String> _readRange(int start, int end) async {
+  Future<String> _readRange(
+    int start,
+    int end, {
+    bool preserveSurrogates = false,
+  }) async {
     final buffer = StringBuffer();
+    final chunkCodeUnits = preserveSurrogates
+        ? math.max(2, readChunkCodeUnits)
+        : readChunkCodeUnits;
     var offset = start;
     while (offset < end) {
       final window = await _lines!.read(
         offset,
-        maxCodeUnits: math.min(readChunkCodeUnits, end - offset),
+        maxCodeUnits: math.min(chunkCodeUnits, end - offset),
       );
-      if (window.text.isEmpty) break;
-      buffer.write(window.text);
-      offset += window.text.length;
+      var text = window.text;
+      if (text.isEmpty) break;
+      if (preserveSurrogates && !window.atEnd && offset + text.length < end) {
+        final last = text.codeUnitAt(text.length - 1);
+        if (text.length > 1 && (last == 0xfffd || _isHighSurrogate(last))) {
+          // Native windows turn a cut surrogate into U+FFFD. Read that last
+          // unit again with its neighbour; a literal U+FFFD is kept as well.
+          text = text.substring(0, text.length - 1);
+        }
+      }
+      buffer.write(text);
+      offset += text.length;
       if (window.atEnd) break;
     }
     return buffer.toString();
@@ -582,27 +622,19 @@ class LocalReader {
     _page = unit.processedText.substring(start, end);
     final bodyMap = unit.bodyMap;
     final raw = bodyMap?.rawForProcessed(start) ?? unit.rawStart;
-    final lines = _lines!;
-    final line = await lines.lineAt(raw);
+    final line = await _lines!.lineAt(raw);
     final chapter = chapterAt(index.chapters, line.line.start);
     final position = _position;
+    final heading = unit.heading;
     // A title-only page shows the same raw line even if title rules rewrote
-    // it. Keep an already restored offset on that line, not at the body end.
+    // it. Keep an already restored offset on that line, not in its separator.
     final offsetInLine =
-        bodyMap == null &&
+        heading != null &&
             position != null &&
             position.lineStart == raw &&
-            position.textOffset < unit.rawEnd
+            position.textOffset < heading.rawEnd
         ? position.offsetInLine
         : 0;
-    final anchor = bodyMap == null
-        ? anchorOf(
-            (await lines.read(
-              raw,
-              maxCodeUnits: math.min(_anchorCodeUnits, unit.rawEnd - raw),
-            )).text,
-          )
-        : anchorOf(line.text);
     _position = ProgressRecord(
       textOffset: line.line.start + offsetInLine,
       lineIndex: line.line.lineIndex,
@@ -610,7 +642,7 @@ class LocalReader {
       textLength: index.codeUnitLength,
       chapterKey: chapter?.key ?? position?.chapterKey,
       chapterIndex: chapter?.index ?? position?.chapterIndex,
-      anchor: anchor,
+      anchor: heading == null ? anchorOf(line.text) : heading.anchor,
     );
     _window = ReaderWindow(
       text: _page,
@@ -817,10 +849,12 @@ class _ReaderUnit {
     required this.rawEnd,
     required this.processedText,
     required this.bodyMap,
+    this.heading,
   });
 
   final int rawStart;
   final int rawEnd;
   final String processedText;
   final ReaderOffsetMap? bodyMap;
+  final ({int rawEnd, String? anchor})? heading;
 }
