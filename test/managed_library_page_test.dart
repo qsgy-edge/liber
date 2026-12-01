@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/library_access.dart';
@@ -66,6 +67,36 @@ class PickerAccess extends PlatformLibraryAccess {
       memory.acquireRead(file);
 }
 
+// The backup importer reads the selected path itself, just as in the app.
+final class _PickedBackup extends PlatformFile {
+  _PickedBackup(this.uri);
+  @override
+  final Uri uri;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BackupPicker extends FilePickerPlatform {
+  _BackupPicker(this.backup);
+  final File backup;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    void Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => _PickedBackup(backup.uri);
+}
+
 Future<void> waitFor(WidgetTester tester, bool Function() condition) async {
   final deadline = DateTime.now().add(const Duration(seconds: 15));
   while (!condition() && DateTime.now().isBefore(deadline)) {
@@ -117,6 +148,50 @@ void main() {
         scratch = await Directory.systemTemp.createTemp('liber-library-ui-'),
   );
   tearDown(() => deleteTempDirectory(scratch));
+
+  testWidgets('backup import exposes the relink action without restarting', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final store = await openPage(
+        tester,
+        scratch,
+        PickerAccess(MemoryLibraryAccess()),
+      );
+      try {
+        final backup = File('${scratch.path}/backup.zip');
+        await backup.writeAsBytes(
+          backupZip(books: [localBook('content://provider/document/live')]),
+        );
+        final originalPicker = FilePickerPlatform.instance;
+        addTearDown(() => FilePickerPlatform.instance = originalPicker);
+        FilePickerPlatform.instance = _BackupPicker(backup);
+
+        await tester.tap(find.text('Migration'));
+        await tester.pump();
+        await tester.tap(find.text('Choose a Legado backup'));
+        await waitFor(
+          tester,
+          () => find.text('Import preview ready').evaluate().isNotEmpty,
+        );
+        final imported = (await store.localBooks()).single;
+        await tester.tap(find.text('Local library'));
+        await tester.pump();
+        final action = find.byKey(
+          ValueKey('library-relink-action-${imported.id}'),
+        );
+        await waitFor(tester, () => action.evaluate().isNotEmpty);
+        expect(tester.widget<TextButton>(action).onPressed, isNotNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await store.close();
+      }
+    });
+  });
 
   testWidgets(
     'a migrated local book is reconnected by its own explicit file selection',

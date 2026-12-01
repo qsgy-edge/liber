@@ -603,7 +603,11 @@ class _LiberHomePageState extends State<LiberHomePage> {
                 context,
               ).importPreviewDone;
             });
-            await _refreshShelfViews();
+            if (result.bookCount > 0) {
+              await _refreshLibraryViews();
+            } else {
+              await _refreshShelfViews();
+            }
           } on FormatException catch (error) {
             if (mounted) {
               setState(
