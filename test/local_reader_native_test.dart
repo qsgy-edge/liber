@@ -1,13 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liber/local/filesystem_library_access.dart';
+import 'package:liber/local/library_access.dart';
 import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
 import 'package:liber/source/native_library.dart';
+import 'package:liber/store/legado_full_backup.dart';
+import 'package:liber/store/local_library.dart';
 
+import 'legado_full_backup_test.dart' show backupZip, localBook;
 import 'local_reader_support.dart';
 import 'native_library.dart';
-
+import 'space_test_support.dart';
 import 'temp_directory.dart';
 
 /// The reader against the real engine, which is the path the app takes: a
@@ -114,6 +119,86 @@ void main() {
     expect((reader.position!.textOffset, reader.text), (48, heading));
   });
 
+  test('真引擎：重联后打开被删除的分隔行会提示，但不覆盖导入进度', () async {
+    const heading = '第1章 标题';
+    await file.writeAsString('$heading\n \n第2章 正文\n甲行\n');
+    final space = await TestSpace.create();
+    addTearDown(space.delete);
+    const access = FileSystemLibraryAccess();
+    final library = LocalLibrary(space.store, access: access);
+    await LegadoFullBackupImport(space.store).importArchive(
+      LegadoBackupArchive.decode(
+        backupZip(
+          books: [
+            {
+              ...localBook(
+                'content://fixture/document/moved',
+                originName: 'book.txt',
+              ),
+              'durChapterIndex': 0,
+              'durChapterPos': 7,
+              'durChapterTime': 42,
+            },
+          ],
+        ),
+      ),
+    );
+    await library.load();
+    final unresolved = (await space.store.localBooks()).single;
+    expect(unresolved.needsRelink, isTrue);
+    final imported = (await space.store.progressOf(unresolved.id))!;
+    expect(imported.textOffset, 7);
+    final managed = await Directory('${space.directory.path}/library').create();
+    Future<LibraryConflictChoice> unexpected(
+      LibraryImportConflict conflict,
+    ) async => throw StateError('Unexpected conflict: ${conflict.name}');
+    await library.selectLocation(
+      LibraryLocation(
+        kind: LibraryLocationKind.filesystem,
+        locator: managed.path,
+        identity: managed.path,
+        displayName: 'fixture',
+      ),
+      transfer: LibraryTransfer(id: 'separator-library'),
+      resolveConflict: unexpected,
+    );
+    final linked = await library.relinkBook(
+      unresolved.id,
+      await access.source(file.path),
+      transfer: LibraryTransfer(id: 'separator-relink'),
+      resolveConflict: unexpected,
+    );
+    expect(linked.id, unresolved.id);
+    expect(await space.store.progressOf(linked.id), imported);
+    LocalReader reader() => LocalReader(
+      engine: NativeReaderEngine(
+        acquireRead: () async =>
+            access.acquireRead((await library.fileReferenceOf(linked))!),
+      ),
+      library: library,
+      book: linked,
+      processing: literalProcessing([]),
+    );
+    final opened = reader();
+    await opened.open();
+    expect(opened.error, isNull);
+    expect((opened.position!.textOffset, opened.text), (0, heading));
+    expect(await space.store.progressOf(linked.id), imported);
+    expect(opened.notices, [LocalReaderNotice.readerDeletedPosition]);
+
+    await opened.save();
+    expect((await space.store.progressOf(linked.id))!.textOffset, 0);
+    final managedFile = File(linked.path);
+    await managedFile.setLastModified(
+      (await managedFile.lastModified()).subtract(const Duration(minutes: 1)),
+    );
+    final fromHeading = reader();
+    await fromHeading.open();
+    expect(fromHeading.error, isNull);
+    expect(fromHeading.text, heading);
+    expect(fromHeading.notices, isEmpty);
+  });
+
   test('真引擎：跨 32 码元边界的 emoji 不破坏标题锚点和搬行恢复', () async {
     final prefix = '第1章${'甲' * 28}';
     final heading = '$prefix📚乙';
@@ -149,6 +234,48 @@ void main() {
       (await space.library.progressRecordOf(space.book.id))!.anchor,
       prefix,
     );
+  });
+
+  test('真引擎：仅标题前后翻页不拆开 emoji，也不移动原行进度', () async {
+    final firstPage = '甲' * 4095;
+    final secondPage = '📚${'乙' * 4093}';
+    const lastPage = '📖 第1章 标题';
+    final heading = '$firstPage$secondPage$lastPage';
+    await file.writeAsString('$heading\n第2章 正文\n甲行\n');
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final reader = LocalReader(
+      engine: const NativeReaderEngine(),
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+    );
+    await reader.open();
+
+    void expectTitlePage(String expected) {
+      expect(reader.error, isNull);
+      expect(reader.text, expected);
+      expect(reader.position!.textOffset, 0);
+      expect(reader.position!.anchor, '甲' * 32);
+    }
+
+    expectTitlePage(firstPage);
+    await reader.next();
+    expectTitlePage(secondPage);
+    await reader.next();
+    expectTitlePage(lastPage);
+    await reader.next();
+    expect(reader.text, '　　甲行');
+    await reader.previous();
+    expectTitlePage(lastPage);
+    await reader.previous();
+    expectTitlePage(secondPage);
+    await reader.previous();
+    expectTitlePage(firstPage);
+    expect(reader.hasPrevious, isFalse);
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+    expect(saved.textOffset, 0);
+    expect(saved.anchor, '甲' * 32);
   });
 
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
