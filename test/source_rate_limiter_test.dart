@@ -526,4 +526,37 @@ void main() {
       throwsA(isA<SourceRequestCancelled>()),
     );
   });
+
+  test(
+    'default limiter uses a monotonic clock and spaces 1/80 into separate windows',
+    () async {
+      final owned = SourceRateLimiter();
+      final sw = Stopwatch()..start();
+      final admissions = <int>[];
+      final windowStarts = <int>[];
+
+      await Future.wait(
+        List.generate(3, (_) async {
+          final record = await owned.acquire(
+            'https://monotonic.test/book',
+            '1/80',
+          );
+          admissions.add(sw.elapsedMilliseconds);
+          windowStarts.add(record!.time);
+          owned.release(record);
+        }),
+      );
+
+      admissions.sort();
+      windowStarts.sort();
+      expect(windowStarts, hasLength(3));
+      expect(windowStarts.first, greaterThanOrEqualTo(0));
+      // Process-elapsed monotonic clock, not Unix epoch wall-clock millis.
+      expect(windowStarts.first, lessThan(1000000000));
+      expect(windowStarts[1] - windowStarts[0], greaterThanOrEqualTo(80));
+      expect(windowStarts[2] - windowStarts[1], greaterThanOrEqualTo(80));
+      expect(admissions[1] - admissions[0], greaterThanOrEqualTo(75));
+      expect(admissions[2] - admissions[1], greaterThanOrEqualTo(75));
+    },
+  );
 }

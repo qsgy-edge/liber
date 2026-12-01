@@ -165,6 +165,18 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
 
   static bool _containsNul(String value) => value.contains('\u0000');
 
+  Future<void> _storePageCookies(String pageUrl, String cookies) async {
+    final sink = _scope.onPageCookies;
+    if (sink == null) return;
+    final parsed = Uri.tryParse(pageUrl);
+    if (parsed == null ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        parsed.host.isEmpty) {
+      return;
+    }
+    await sink(pageUrl, cookies);
+  }
+
   Future<void> _load(SourceWebViewRequest request) async {
     try {
       final args = _arguments(request);
@@ -190,6 +202,11 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
       _createSent = false; // Native load completion follows native teardown.
       final pageUrl = result!['url'] as String;
       final body = utf8.decode(result['body'] as Uint8List);
+      final pageCookies = result['cookies'];
+      if (pageCookies is String) {
+        await _storePageCookies(pageUrl, pageCookies);
+        if (_disposed) return;
+      }
       _finish(
         response: result['redirected'] == true
             ? SourceWebViewResponse.redirected(

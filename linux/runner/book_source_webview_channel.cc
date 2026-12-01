@@ -224,6 +224,31 @@ bool ReadPartition(FlValue* value, Partition* partition) {
   return true;
 }
 
+void FreeSoupCookies(GList* cookies) {
+  if (!cookies) return;
+  g_list_free_full(cookies, +[](gpointer item) {
+    soup_cookie_free(static_cast<SoupCookie*>(item));
+  });
+}
+
+std::string SerializeCookies(GList* cookies) {
+  std::string out;
+  for (GList* node = cookies; node != nullptr; node = node->next) {
+    auto* cookie = static_cast<SoupCookie*>(node->data);
+    const char* name = cookie ? soup_cookie_get_name(cookie) : nullptr;
+    if (!name || !*name) continue;
+    const char* value = soup_cookie_get_value(cookie);
+    if (!out.empty()) out += "; ";
+    out += name;
+    out += '=';
+    out += value ? value : "";
+  }
+  if (out.empty()) return out;
+  g_autofree char* valid =
+      g_utf8_make_valid(out.data(), static_cast<gssize>(out.size()));
+  return valid ? std::string(valid) : std::string();
+}
+
 WebKitWebContext* ConfigureContext(WebKitWebContext* context) {
   webkit_website_data_manager_set_tls_errors_policy(
       webkit_web_context_get_website_data_manager(context),
@@ -508,6 +533,25 @@ class Operation : public std::enable_shared_from_this<Operation> {
     uint64_t navigation;
   };
 
+  struct PendingCookieRead {
+    PendingCookieRead(std::weak_ptr<Operation> operation, std::string url,
+                      GBytes* body, bool redirected)
+        : operation(std::move(operation)),
+          url(std::move(url)),
+          body(g_bytes_ref(body)),
+          redirected(redirected) {}
+    ~PendingCookieRead() {
+      if (body) g_bytes_unref(body);
+    }
+    PendingCookieRead(const PendingCookieRead&) = delete;
+    PendingCookieRead& operator=(const PendingCookieRead&) = delete;
+
+    std::weak_ptr<Operation> operation;
+    std::string url;
+    GBytes* body;
+    bool redirected;
+  };
+
   static void ClearTimer(guint* timer) {
     if (*timer) g_source_remove(std::exchange(*timer, 0));
   }
@@ -517,6 +561,10 @@ class Operation : public std::enable_shared_from_this<Operation> {
     if (eval_cancellable_) {
       g_cancellable_cancel(eval_cancellable_);
       g_clear_object(&eval_cancellable_);
+    }
+    if (cookie_cancellable_) {
+      g_cancellable_cancel(cookie_cancellable_);
+      g_clear_object(&cookie_cancellable_);
     }
   }
 
@@ -536,8 +584,30 @@ class Operation : public std::enable_shared_from_this<Operation> {
         this, nullptr);
   }
 
+  void FinishWithBody(const std::string& uri, GBytes* body, bool redirected,
+                      const std::string* cookies) {
+    if (finish_timer_) return;
+    gsize length = 0;
+    const auto* raw =
+        static_cast<const uint8_t*>(g_bytes_get_data(body, &length));
+    const auto* bytes =
+        raw ? raw : reinterpret_cast<const uint8_t*>("");
+    result_ = fl_value_new_map();
+    fl_value_set_string_take(result_, "url", fl_value_new_string(uri.c_str()));
+    fl_value_set_string_take(result_, "body",
+                             fl_value_new_uint8_list(bytes, length));
+    fl_value_set_string_take(result_, "redirected",
+                             fl_value_new_bool(redirected));
+    if (cookies) {
+      fl_value_set_string_take(result_, "cookies",
+                               fl_value_new_string(cookies->c_str()));
+    }
+    Finish();
+  }
+
   void Fail(const char* code, const char* message) {
     if (finish_timer_) return;
+    if (result_) fl_value_unref(std::exchange(result_, nullptr));
     error_code_ = code;
     error_message_ = message;
     Finish();
@@ -588,7 +658,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   static void ResourceStarted(WebKitWebView*, WebKitWebResource*,
                               WebKitURIRequest* request, gpointer data) {
     auto* self = static_cast<Operation*>(data);
-    if (!self->call_ || self->finish_timer_) return;
+    if (!self->call_ || self->finish_timer_ || self->completing_) return;
     const char* url = webkit_uri_request_get_uri(request);
     const size_t length = SnifferCandidateLength(url);
     if (length) self->TrySniff(url, length);
@@ -597,7 +667,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   static gboolean DecidePolicy(WebKitWebView*, WebKitPolicyDecision* decision,
                                WebKitPolicyDecisionType type, gpointer data) {
     auto* self = static_cast<Operation*>(data);
-    if (self->finish_timer_ ||
+    if (self->finish_timer_ || self->completing_ ||
         type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
       webkit_policy_decision_ignore(decision);
       return TRUE;
@@ -663,7 +733,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   static void LoadChanged(WebKitWebView* view, WebKitLoadEvent event,
                           gpointer data) {
     auto* self = static_cast<Operation*>(data);
-    if (!self->call_ || self->finish_timer_) return;
+    if (!self->call_ || self->finish_timer_ || self->completing_) return;
     const char* uri = webkit_web_view_get_uri(view);
     switch (event) {
       case WEBKIT_LOAD_STARTED:
@@ -704,6 +774,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   static gboolean LoadFailed(WebKitWebView*, WebKitLoadEvent, const gchar*,
                              GError* error, gpointer data) {
     auto* self = static_cast<Operation*>(data);
+    if (self->finish_timer_ || self->completing_) return TRUE;
     self->load_failed_ = true;
     // A superseding navigation can cancel the previous load; its STARTED will
     // reset the generation and only the newly committed page can be evaluated.
@@ -720,6 +791,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   static gboolean TlsFailed(WebKitWebView*, const gchar* uri, GTlsCertificate*,
                             GTlsCertificateFlags, gpointer data) {
     auto* self = static_cast<Operation*>(data);
+    if (self->finish_timer_ || self->completing_) return TRUE;
     g_autoptr(GUri) url =
         IsWebUrl(uri) ? g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr) : nullptr;
     std::string message = "Linux WebView rejected the server certificate";
@@ -788,12 +860,37 @@ class Operation : public std::enable_shared_from_this<Operation> {
     return json ? g_bytes_new_take(json, strlen(json)) : nullptr;
   }
 
+  static void CookiesRead(GObject* object, GAsyncResult* result,
+                          gpointer data) {
+    std::unique_ptr<PendingCookieRead> pending(
+        static_cast<PendingCookieRead*>(data));
+    g_autoptr(GError) error = nullptr;
+    GList* cookies = webkit_cookie_manager_get_cookies_finish(
+        WEBKIT_COOKIE_MANAGER(object), result, &error);
+    auto self = pending->operation.lock();
+    if (!self || self->finish_timer_) {
+      FreeSoupCookies(cookies);
+      return;
+    }
+    g_clear_object(&self->cookie_cancellable_);
+    if (error) {
+      FreeSoupCookies(cookies);
+      self->FinishWithBody(pending->url, pending->body, pending->redirected,
+                           nullptr);
+      return;
+    }
+    const std::string serialized = SerializeCookies(cookies);
+    FreeSoupCookies(cookies);
+    self->FinishWithBody(pending->url, pending->body, pending->redirected,
+                         &serialized);
+  }
+
   static void Evaluated(GObject* object, GAsyncResult* result, gpointer data) {
     std::unique_ptr<Evaluation> evaluation(static_cast<Evaluation*>(data));
     g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(
         WEBKIT_WEB_VIEW(object), result, nullptr);
     auto self = evaluation->operation.lock();
-    if (!self || self->finish_timer_ ||
+    if (!self || self->finish_timer_ || self->completing_ ||
         evaluation->navigation != self->navigation_)
       return;
     g_clear_object(&self->eval_cancellable_);
@@ -808,8 +905,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
       return;
     }
     gsize length = 0;
-    const auto* bytes =
-        static_cast<const uint8_t*>(g_bytes_get_data(body, &length));
+    g_bytes_get_data(body, &length);
     if (length > kMaxTextBytes) {
       self->Fail("resultTooLarge", "Linux WebView result exceeds 8 MiB");
       return;
@@ -820,13 +916,29 @@ class Operation : public std::enable_shared_from_this<Operation> {
                  "Linux WebView result requires an HTTP(S) URL");
       return;
     }
-    self->result_ = fl_value_new_map();
-    fl_value_set_string_take(self->result_, "url", fl_value_new_string(uri));
-    fl_value_set_string_take(self->result_, "body",
-                             fl_value_new_uint8_list(bytes, length));
-    fl_value_set_string_take(self->result_, "redirected",
-                             fl_value_new_bool(self->redirected_));
-    self->Finish();
+    if (!IsWebUrl(uri)) {
+      self->FinishWithBody(uri, body, self->redirected_, nullptr);
+      return;
+    }
+    auto* context = webkit_web_view_get_context(self->view_);
+    auto* data_manager =
+        context ? webkit_web_context_get_website_data_manager(context)
+                : nullptr;
+    auto* cookie_manager =
+        data_manager
+            ? webkit_website_data_manager_get_cookie_manager(data_manager)
+            : nullptr;
+    if (!cookie_manager) {
+      self->FinishWithBody(uri, body, self->redirected_, nullptr);
+      return;
+    }
+    self->completing_ = true;
+    self->ClearTimer(&self->eval_timer_);
+    self->cookie_cancellable_ = g_cancellable_new();
+    webkit_cookie_manager_get_cookies(
+        cookie_manager, uri, self->cookie_cancellable_, CookiesRead,
+        new PendingCookieRead(self->shared_from_this(), uri, body,
+                              self->redirected_));
   }
 
   Operations& operations_;
@@ -842,6 +954,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   FlMethodCall* call_ = nullptr;
   bool durable_ = false;
   GCancellable* eval_cancellable_ = nullptr;
+  GCancellable* cookie_cancellable_ = nullptr;
   guint deadline_ = 0;
   guint eval_timer_ = 0;
   guint finish_timer_ = 0;
@@ -851,6 +964,7 @@ class Operation : public std::enable_shared_from_this<Operation> {
   bool initial_document_committed_ = false;
   bool load_failed_ = false;
   bool redirected_ = false;
+  bool completing_ = false;
   std::string previous_url_;
   FlValue* result_ = nullptr;
   const char* error_code_ = "cancelled";

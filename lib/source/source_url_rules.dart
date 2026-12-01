@@ -301,6 +301,20 @@ String _percentEncodeBytes(List<int> bytes, {required bool form}) {
   return output.toString();
 }
 
+/// Merges [overrides] over [base], replacing any case-insensitive key match.
+Map<String, String> mergeSourceRequestHeaders(
+  Map<String, String> base,
+  Map<String, String> overrides,
+) {
+  if (overrides.isEmpty) return <String, String>{...base};
+  final overridden = {for (final key in overrides.keys) key.toLowerCase()};
+  return <String, String>{
+    for (final entry in base.entries)
+      if (!overridden.contains(entry.key.toLowerCase())) entry.key: entry.value,
+    ...overrides,
+  };
+}
+
 /// Frozen POST body selection (`analyzeFields` plus `getResponseAwait`): form
 /// encoding only for non JSON/XML bodies without a declared content type,
 /// otherwise the raw body with the JSON content type. The `charset` option only
@@ -341,7 +355,11 @@ sourceRequestShape(
       headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
     );
   }
-  if (!declared) {
+  // Frozen `AnalyzeUrl` POST + webView (`AnalyzeUrl.kt:484-493`) calls
+  // `postJson(body)` for every non-form, non-empty body, overriding any
+  // declared `Content-Type` with `application/json; charset=UTF-8`.
+  // Non-WebView POST preserves a declared `Content-Type` (`:528-533`).
+  if (!declared || options.webView) {
     return (
       method: 'POST',
       body: raw,

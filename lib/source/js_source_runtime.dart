@@ -2426,7 +2426,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           : await encodeSourceQuery(target, charset: options.charset),
       method: method,
       body: body,
-      headers: {...headers, ...extra},
+      headers: mergeSourceRequestHeaders(headers, extra),
       retry: options.retry,
     );
   }

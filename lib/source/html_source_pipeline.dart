@@ -1656,7 +1656,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     final merged = {...resolvedHeaders, ...options.headers};
     final (method: method, body: body, headers: extra) =
         await sourceRequestShape(options, merged);
-    final headers = {...merged, ...extra};
+    final headers = mergeSourceRequestHeaders(merged, extra);
     final host = _host;
     if (options.webView) {
       // The frozen `AnalyzeUrl` WebView path, under this source's rate limit:

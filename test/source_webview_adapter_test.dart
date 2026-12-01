@@ -17,6 +17,7 @@ import 'package:liber/source/precise_search_page.dart';
 import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_url_rules.dart';
+import 'package:liber/store/host_state.dart';
 import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
 import 'package:liber/store/workspace.dart';
@@ -836,10 +837,12 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
     String url,
     String body, {
     bool redirected = false,
+    String? cookies,
   }) => {
     'url': url,
     'body': Uint8List.fromList(utf8.encode(body)),
     'redirected': redirected,
+    'cookies': ?cookies,
   };
 
   group('Linux WebView channel', () {
@@ -1432,6 +1435,174 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         );
         // These are replies from a natively settled and removed operation.
         expect(calls, isNot(contains('cancel')));
+      },
+    );
+
+    test(
+      'non-empty native cookies persist via onPageCookies before load resolves',
+      () async {
+        final space = await openTrackedSpace();
+        final state = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        await state.ready();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return call.method == 'load'
+              ? page(
+                  target,
+                  '<html>ok</html>',
+                  cookies: 'sid=from-page; js=from-js',
+                )
+              : null;
+        });
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: start,
+          userAgent: 'scope UA',
+          hostState: state,
+          onPageCookies: (pageUrl, cookies) =>
+              state.cookiesFor(start).set(pageUrl, cookies),
+        );
+        final view = LinuxBookSourceWebViewAdapter(factory);
+        await view.load(get);
+
+        expect(
+          state.cookiesFor(start).cookiesFor(target),
+          'sid=from-page; js=from-js',
+        );
+        final freshState = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        await freshState.ready();
+        expect(
+          freshState.cookiesFor(start).cookiesFor(target),
+          'sid=from-page; js=from-js',
+        );
+      },
+    );
+
+    test(
+      'empty native cookie string overwrites durable CookieStore on completion',
+      () async {
+        final space = await openTrackedSpace();
+        final state = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        await state.ready();
+        await state.cookiesFor(start).set(target, 'sid=from-page; js=from-js');
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return call.method == 'load'
+              ? page(target, '<html>echo</html>', cookies: '')
+              : null;
+        });
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: start,
+          userAgent: 'scope UA',
+          hostState: state,
+          onPageCookies: (pageUrl, cookies) =>
+              state.cookiesFor(start).set(pageUrl, cookies),
+        );
+        final view = LinuxBookSourceWebViewAdapter(factory);
+        await view.load(get);
+
+        expect(state.cookiesFor(start).cookiesFor(target), isEmpty);
+        final freshState = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        await freshState.ready();
+        expect(freshState.cookiesFor(start).cookiesFor(target), isEmpty);
+      },
+    );
+
+    test(
+      'absent cookies key leaves CookieStore untouched for DOM and sniffer matches',
+      () async {
+        final state = SourceHostState();
+        await state.cookiesFor(start).set(start, 'sid=keep');
+        final writes = <(String, String)>[];
+        var nextReply = page(target, '<html>no-key</html>');
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return call.method == 'load' ? nextReply : null;
+        });
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: start,
+          userAgent: 'scope UA',
+          hostState: state,
+          onPageCookies: (pageUrl, cookies) async {
+            writes.add((pageUrl, cookies));
+            await state.cookiesFor(start).set(pageUrl, cookies);
+          },
+        );
+        await LinuxBookSourceWebViewAdapter(factory).load(get);
+
+        nextReply = page(start, '$target?token=abc');
+        await LinuxBookSourceWebViewAdapter(factory).load(
+          const SourceWebViewRequest(url: start, sourceRegex: r'.*/final.*'),
+        );
+
+        expect(writes, isEmpty);
+        expect(state.cookiesFor(start).cookiesFor(start), 'sid=keep');
+      },
+    );
+
+    test(
+      'non-HTTP(S) pageUrl ignores cookies and skips onPageCookies',
+      () async {
+        final writes = <(String, String)>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return call.method == 'load'
+              ? page('about:blank', '<p>inline</p>', cookies: 'a=1')
+              : null;
+        });
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: start,
+          userAgent: 'scope UA',
+          onPageCookies: (pageUrl, cookies) async {
+            writes.add((pageUrl, cookies));
+          },
+        );
+        final result = await LinuxBookSourceWebViewAdapter(
+          factory,
+        ).load(const SourceWebViewRequest(html: '<p>inline</p>'));
+
+        expect(result.url, 'http://localhost/');
+        expect(writes, isEmpty);
+      },
+    );
+
+    test(
+      'cancellation while onPageCookies is pending settles cancelled without double finish',
+      () async {
+        final calls = <MethodCall>[];
+        final writeStarted = Completer<void>();
+        final allowWriteFinish = Completer<void>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'load'
+              ? page(target, '<html>ok</html>', cookies: 'sid=1')
+              : null;
+        });
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: start,
+          userAgent: 'scope UA',
+          onPageCookies: (pageUrl, cookies) {
+            if (!writeStarted.isCompleted) writeStarted.complete();
+            return allowWriteFinish.future;
+          },
+        );
+        final view = LinuxBookSourceWebViewAdapter(factory);
+        final pending = view.load(get);
+        final cancelled = expectLater(
+          pending,
+          throwsA(isA<SourceWebViewCancelled>()),
+        );
+        await writeStarted.future;
+        view.destroy();
+        await cancelled;
+        expect(view.isDisposed, isTrue);
+        expect(view.hasWebView, isFalse);
+        allowWriteFinish.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(calls.map((c) => c.method), ['create', 'load']);
       },
     );
   });
