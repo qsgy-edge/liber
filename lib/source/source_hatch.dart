@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'source_host_state.dart';
 
 /// Which surface one user-confirmed hatch shows (ADR 0011 §4).
@@ -51,6 +52,7 @@ class SourceHatchRequest {
     this.fetchImage,
     this.onPageCookies,
     this.hostState,
+    this.linuxWebViewLease,
   });
 
   /// The frozen member's name (`java.startBrowser`), which the source log, the
@@ -106,6 +108,11 @@ class SourceHatchRequest {
   /// carries one — and then no exception can exist or be remembered, so the
   /// page's certificate decision refuses without asking.
   final SourceHostState? hostState;
+
+  /// Present only on a snapshot of a stored source in an owned Linux space,
+  /// so a visible Linux GTK hatch window shares that source's native WebKit
+  /// profile partition with the headless adapter (ADR 0011 §4).
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// Whether the source's execution parks until the user answers.
   bool get waits =>
@@ -249,7 +256,9 @@ Future<SourceHatchAnswer> runSourceHatchInteraction({
   try {
     final result = await Future.any([
       interaction.then((answer) => (answer: answer, stopped: false)),
-      ended.future.then((_) => (answer: SourceHatchAnswer.ended, stopped: true)),
+      ended.future.then(
+        (_) => (answer: SourceHatchAnswer.ended, stopped: true),
+      ),
     ]);
     if (!result.stopped) return result.answer;
     stop.end();

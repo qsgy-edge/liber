@@ -1,22 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_service.dart';
+import 'package:liber/source/book_source_webview_adapter.dart'
+    show SourceWebViewUnavailable;
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/inappwebview_source_hatch.dart';
 import 'package:liber/source/js_source_runtime.dart';
+import 'package:liber/source/linux_source_hatch.dart';
 import 'package:liber/source/source_hatch.dart';
 import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_rate_limiter.dart';
+import 'package:liber/store/shelf.dart';
+import 'package:liber/store/workspace.dart';
 
 import 'native_library.dart';
+import 'temp_directory.dart';
 
 import 'l10n_support.dart';
 
@@ -299,6 +306,42 @@ void main() {
       );
       expect(surface.requests.single.hostState, same(state));
     });
+
+    test(
+      'a hatch request inherits the stored Linux WebView lease and omits it for trials',
+      () async {
+        final root = await Directory.systemTemp.createTemp(
+          'liber-hatch-lease-',
+        );
+        addTearDown(() => deleteTempDirectory(root));
+        final workspace = await Workspace.open(
+          root: root,
+          linuxWebViewProfiles: true,
+        );
+        addTearDown(workspace.close);
+        final space = await workspace.openSpace();
+        final source = _source(
+          'tag.h3@tag.a@text@js:java.startBrowser("$_pageUrl", "标题"); "ok"',
+        );
+        await space.putSourceJson(source);
+        final saved = (await ShelfService(space).sources()).single;
+        final surface = _TestSurface(answer: SourceHatchAnswer.presented);
+        SourceHatchSurface.installed = surface;
+
+        await HtmlSourcePipeline(
+          saved.data,
+          _Transport(),
+          linuxWebViewLease: saved.linuxWebViewLease,
+        ).search('书');
+        expect(
+          surface.requests.single.linuxWebViewLease,
+          same(saved.linuxWebViewLease),
+        );
+
+        await HtmlSourcePipeline(source, _Transport()).search('书');
+        expect(surface.requests.last.linuxWebViewLease, isNull);
+      },
+    );
 
     test('startBrowserAwait refetches with the sources own headers', () async {
       final surface = _TestSurface(answer: SourceHatchAnswer.answered(''));
@@ -1382,5 +1425,740 @@ void main() {
       await tester.pump();
       await tester.pump();
     });
+  });
+
+  group('Linux GTK visible hatch surface', () {
+    const channel = MethodChannel('liber/linux_source_hatch');
+
+    Future<void> pumpApp(
+      WidgetTester tester, {
+      NavigatorObserver? observer,
+    }) async {
+      final app = localizedApp(
+        navigatorKey: sourceHatchNavigatorKey,
+        home: const Scaffold(body: SizedBox()),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: app.navigatorKey,
+          home: app.home,
+          locale: app.locale,
+          localizationsDelegates: app.localizationsDelegates,
+          supportedLocales: app.supportedLocales,
+          navigatorObservers: [?observer],
+        ),
+      );
+      await tester.pump();
+      addTearDown(
+        () => sourceHatchNavigatorKey.currentState?.popUntil(
+          (route) => route.isFirst,
+        ),
+      );
+    }
+
+    Future<Object?> invokeFromNative(
+      WidgetTester tester,
+      String method,
+      Object? arguments,
+    ) async {
+      final completer = Completer<Object?>();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (ByteData? reply) {
+          if (reply == null) {
+            completer.complete(null);
+            return;
+          }
+          try {
+            completer.complete(channel.codec.decodeEnvelope(reply));
+          } on Object catch (error, stack) {
+            completer.completeError(error, stack);
+          }
+        },
+      );
+      return completer.future;
+    }
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      LinuxSourceHatch.resetForTesting();
+    });
+
+    testWidgets(
+      'no-webkit build refuses browser hatches without prompting or minting a profile while keeping getVerificationCode',
+      (tester) => tester.runAsync(() async {
+        await pumpApp(tester);
+        final root = await Directory.systemTemp.createTemp(
+          'liber-linux-hatch-nowebkit-',
+        );
+        final workspace = await Workspace.open(
+          root: root,
+          linuxWebViewProfiles: true,
+        );
+        try {
+          final space = await workspace.openSpace();
+          final source = _source('tag.h3@tag.a@text');
+          await space.putSourceJson(source);
+          final saved = (await ShelfService(space).sources()).single;
+
+          for (final kind in [
+            SourceHatchKind.page,
+            SourceHatchKind.waitingPage,
+            SourceHatchKind.openUrl,
+          ]) {
+            await expectLater(
+              LinuxSourceHatch().interact(
+                SourceHatchRequest(
+                  member: 'java.startBrowser',
+                  kind: kind,
+                  sourceRef: saved.id,
+                  sourceName: '验证源',
+                  url: _pageUrl,
+                  linuxWebViewLease: saved.linuxWebViewLease,
+                ),
+                SourceHatchStop(),
+              ),
+              throwsA(isA<SourceWebViewUnavailable>()),
+            );
+            expect(find.byType(AlertDialog), findsNothing);
+          }
+          expect(
+            await space.setting('linuxWebViewProfile.v1.sequence'),
+            isNull,
+          );
+
+          // getVerificationCode uses Flutter dialogs + Dart HTTP, not WebKitGTK.
+          SourceHatchAnswer? imageAnswer;
+          unawaited(
+            LinuxSourceHatch()
+                .interact(
+                  SourceHatchRequest(
+                    member: 'java.getVerificationCode',
+                    kind: SourceHatchKind.waitingImage,
+                    sourceRef: saved.id,
+                    sourceName: '验证源',
+                    url: _codeUrl,
+                    fetchImage: () async =>
+                        const SourceHatchImage.failed('offline'),
+                  ),
+                  SourceHatchStop(),
+                )
+                .then((value) => imageAnswer = value),
+          );
+          await tester.pump();
+          await tester.pump();
+          await tester.tap(find.text('显示图片'));
+          await tester.pump();
+          await tester.pump();
+          await tester.enterText(
+            find.byKey(const ValueKey('hatch-code')),
+            '4321',
+          );
+          await tester.tap(find.text('确定'));
+          await tester.pump();
+          await tester.pump();
+          expect(imageAnswer?.outcome, SourceHatchOutcome.answered);
+          expect(imageAnswer?.text, '4321');
+        } finally {
+          await workspace.close();
+          await deleteTempDirectory(root);
+        }
+      }),
+    );
+
+    testWidgets(
+      'startBrowser and openUrl pass stored partition and write back page cookies while non-blocking',
+      (tester) => tester.runAsync(() async {
+        await pumpApp(tester);
+        final root = await Directory.systemTemp.createTemp(
+          'liber-linux-hatch-open-',
+        );
+        final workspace = await Workspace.open(
+          root: root,
+          linuxWebViewProfiles: true,
+        );
+        try {
+          final space = await workspace.openSpace();
+          final source = _source('tag.h3@tag.a@text');
+          await space.putSourceJson(source);
+          final saved = (await ShelfService(space).sources()).single;
+
+          final calls = <MethodCall>[];
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            (call) async {
+              calls.add(call);
+              return null;
+            },
+          );
+
+          final state = SourceHostState();
+          for (final kind in [SourceHatchKind.page, SourceHatchKind.openUrl]) {
+            final done = Completer<SourceHatchAnswer>();
+            unawaited(
+              LinuxSourceHatch()
+                  .interact(
+                    SourceHatchRequest(
+                      member: kind == SourceHatchKind.page
+                          ? 'java.startBrowser'
+                          : 'java.openUrl',
+                      kind: kind,
+                      sourceRef: saved.id,
+                      sourceName: '验证源',
+                      url: _pageUrl,
+                      title: '登录页',
+                      headers: const {
+                        'Cookie': 'strip-me=1',
+                        'User-Agent': 'CustomHatchUA/1.0',
+                        'Host': 'spoof.invalid',
+                        'X-Trace': 'ok',
+                      },
+                      hostState: state,
+                      linuxWebViewLease: saved.linuxWebViewLease,
+                      onPageCookies: (pageUrl, cookies) =>
+                          state.cookiesFor(saved.id).set(pageUrl, cookies),
+                    ),
+                    SourceHatchStop(),
+                  )
+                  .then(done.complete),
+            );
+            await tester.pump();
+            await tester.pump();
+            await tester.tap(find.text('打开页面'));
+            await tester.pump();
+            final answer = await done.future.timeout(
+              const Duration(seconds: 5),
+            );
+            await tester.pump();
+
+            expect(answer.outcome, SourceHatchOutcome.presented);
+            final openCall = calls.last;
+            expect(openCall.method, 'openHatch');
+            final args = openCall.arguments as Map;
+            expect(args['url'], _pageUrl);
+            expect(args['title'], '登录页');
+            expect(args['waits'], isFalse);
+            expect(args['userAgent'], 'CustomHatchUA/1.0');
+            expect(args['headers'], {'X-Trace': 'ok'});
+            expect(args['partition'], {
+              'spaceId': space.spaceId,
+              'profileId': matches(RegExp(r'^[0-9a-f]{32}$')),
+            });
+
+            final id = args['id'] as int;
+            await invokeFromNative(tester, 'hatchPageCookies', {
+              'id': id,
+              'url': _pageUrl,
+              'cookies': 'sid=gtk-${kind.name}',
+            });
+            expect(
+              state.cookiesFor(saved.id).cookiesFor(_pageUrl),
+              'sid=gtk-${kind.name}',
+            );
+
+            await invokeFromNative(tester, 'hatchCompleted', {
+              'id': id,
+              'outcome': 'closed',
+            });
+          }
+        } finally {
+          await workspace.close();
+          await deleteTempDirectory(root);
+        }
+      }),
+    );
+
+    testWidgets(
+      'startBrowserAwait submits via Flutter done button, awaits final cookies before returning, and handles close and stop',
+      (tester) async {
+        await pumpApp(tester);
+        final calls = <MethodCall>[];
+        final cookieWriteStarted = Completer<void>();
+        final allowCookieWrite = Completer<void>();
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            calls.add(call);
+            if (call.method == 'submitHatch') {
+              final id = call.arguments as int;
+              unawaited(
+                invokeFromNative(tester, 'hatchCompleted', {
+                  'id': id,
+                  'outcome': 'answered',
+                  'html': '<html>verified</html>',
+                  'url': _pageUrl,
+                  'cookies': 'verified=yes',
+                }),
+              );
+            }
+            return null;
+          },
+        );
+
+        final state = SourceHostState();
+        SourceHatchAnswer? answer;
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'http://source.test',
+                  sourceName: '验证源',
+                  url: _pageUrl,
+                  title: '人工验证',
+                  refetchAfterSuccess: false,
+                  hostState: state,
+                  onPageCookies: (pageUrl, cookies) async {
+                    if (!cookieWriteStarted.isCompleted) {
+                      cookieWriteStarted.complete();
+                    }
+                    await allowCookieWrite.future;
+                    await state
+                        .cookiesFor('http://source.test')
+                        .set(pageUrl, cookies);
+                  },
+                ),
+                SourceHatchStop(),
+              )
+              .then((value) => answer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('hatch-page-done')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('hatch-page-done')));
+        await tester.pump();
+        await cookieWriteStarted.future;
+        // Must wait for cookie persistence before settling the hatch answer.
+        expect(answer, isNull);
+        allowCookieWrite.complete();
+        await tester.pumpAndSettle();
+        expect(answer?.outcome, SourceHatchOutcome.answered);
+        expect(answer?.text, '<html>verified</html>');
+        expect(
+          state.cookiesFor('http://source.test').cookiesFor(_pageUrl),
+          'verified=yes',
+        );
+        expect(find.byKey(const ValueKey('hatch-page-done')), findsNothing);
+
+        // Now verify stop.ended closes the native window and preserves a newer covered route.
+        calls.clear();
+        final stop = SourceHatchStop();
+        SourceHatchAnswer? stoppedAnswer;
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                const SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'http://source.test',
+                  sourceName: '验证源',
+                  url: _pageUrl,
+                ),
+                stop,
+              )
+              .then((value) => stoppedAnswer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        final openId =
+            (calls.firstWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+
+        unawaited(
+          sourceHatchNavigatorKey.currentState!.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Newer Linux route')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        stop.end();
+        await tester.pumpAndSettle();
+        expect(stoppedAnswer?.outcome, SourceHatchOutcome.ended);
+        expect(find.text('Newer Linux route'), findsOneWidget);
+        expect(
+          calls.where((c) => c.method == 'closeHatch').map((c) => c.arguments),
+          contains(openId),
+        );
+        sourceHatchNavigatorKey.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('hatch-page-done')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'confirmHatchTls prompts via shared Flutter dialog, persists exception, and skips prompt when already stored',
+      (tester) async {
+        await pumpApp(tester);
+        final calls = <MethodCall>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+        final state = SourceHostState();
+        final stop = SourceHatchStop();
+        SourceHatchAnswer? hatchAnswer;
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'https://tls.test',
+                  sourceName: 'TLS 源',
+                  url: 'https://tls.test/verify',
+                  hostState: state,
+                ),
+                stop,
+              )
+              .then((value) => hatchAnswer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        final id =
+            (calls.firstWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+
+        // First TLS failure on cdn.tls.test -> refuses on cancel.
+        Object? refused;
+        unawaited(
+          invokeFromNative(tester, 'confirmHatchTls', {
+            'id': id,
+            'host': 'cdn.tls.test',
+          }).then((v) => refused = v),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('证书校验失败'), findsOneWidget);
+        expect(find.textContaining('cdn.tls.test'), findsOneWidget);
+        expect(calls.any((c) => c.method == 'presentMainWindow'), isTrue);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(refused, isFalse);
+        expect(
+          state.allowsInvalidCertificate('https://tls.test', 'cdn.tls.test'),
+          isFalse,
+        );
+
+        // Second TLS failure -> user clicks continue (unsafe), stored & returned true.
+        Object? allowed;
+        unawaited(
+          invokeFromNative(tester, 'confirmHatchTls', {
+            'id': id,
+            'host': 'cdn.tls.test',
+          }).then((v) => allowed = v),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('继续（不安全）'));
+        await tester.pumpAndSettle();
+        expect(allowed, isTrue);
+        expect(
+          state.allowsInvalidCertificate('https://tls.test', 'cdn.tls.test'),
+          isTrue,
+        );
+
+        // Third TLS failure for same (source, host) -> proceeds silently without prompt or focus steal.
+        calls.clear();
+        final silent = await invokeFromNative(tester, 'confirmHatchTls', {
+          'id': id,
+          'host': 'cdn.tls.test',
+        });
+        expect(silent, isTrue);
+        expect(find.text('证书校验失败'), findsNothing);
+        expect(calls.where((c) => c.method == 'presentMainWindow'), isEmpty);
+
+        // Native window close completes waiting page cleanly.
+        await invokeFromNative(tester, 'hatchCompleted', {
+          'id': id,
+          'outcome': 'closed',
+        });
+        await tester.pumpAndSettle();
+        expect(hatchAnswer?.outcome, SourceHatchOutcome.closed);
+      },
+    );
+
+    testWidgets(
+      'confirmHatchTls fails closed on stop or missing hostState without persisting',
+      (tester) async {
+        await pumpApp(tester);
+        final calls = <MethodCall>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+
+        // Missing hostState -> refuses silently without prompting.
+        SourceHatchAnswer? noStateAnswer;
+        final noStateStop = SourceHatchStop();
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                const SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'https://nostate.test',
+                  sourceName: '无状态源',
+                  url: 'https://nostate.test/verify',
+                ),
+                noStateStop,
+              )
+              .then((value) => noStateAnswer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        final noStateId =
+            (calls.lastWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+        expect(
+          await invokeFromNative(tester, 'confirmHatchTls', {
+            'id': noStateId,
+            'host': 'nostate.test',
+          }),
+          isFalse,
+        );
+        expect(find.text('证书校验失败'), findsNothing);
+        noStateStop.end();
+        await tester.pumpAndSettle();
+        expect(noStateAnswer?.outcome, SourceHatchOutcome.ended);
+
+        // Active TLS prompt dismissed by stop.ended -> false and not persisted.
+        final state = SourceHostState();
+        final stop = SourceHatchStop();
+        SourceHatchAnswer? stoppedAnswer;
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'https://stop.test',
+                  sourceName: '停止源',
+                  url: 'https://stop.test/verify',
+                  hostState: state,
+                ),
+                stop,
+              )
+              .then((value) => stoppedAnswer = value),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        final stopId =
+            (calls.lastWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+
+        Object? tlsAllowed;
+        unawaited(
+          invokeFromNative(tester, 'confirmHatchTls', {
+            'id': stopId,
+            'host': 'stop.test',
+          }).then((v) => tlsAllowed = v),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('证书校验失败'), findsOneWidget);
+
+        stop.end();
+        await tester.pumpAndSettle();
+        expect(tlsAllowed, isFalse);
+        expect(stoppedAnswer?.outcome, SourceHatchOutcome.ended);
+        expect(find.text('证书校验失败'), findsNothing);
+        expect(
+          state.allowsInvalidCertificate('https://stop.test', 'stop.test'),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'native hatch close or retirement dismisses active TLS dialog for both non-waiting and waiting sessions',
+      (tester) async {
+        await pumpApp(tester);
+        final calls = <MethodCall>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+        final state = SourceHostState();
+
+        // 1. Non-waiting startBrowser (no caller stop): retiring/closing the
+        //    GTK window must dismiss an active TLS prompt and store nothing.
+        final presentFuture = LinuxSourceHatch().interact(
+          SourceHatchRequest(
+            member: 'java.startBrowser',
+            kind: SourceHatchKind.page,
+            sourceRef: 'https://retired-nb.test',
+            sourceName: '非等待退休源',
+            url: 'https://retired-nb.test/login',
+            hostState: state,
+          ),
+          SourceHatchStop(),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        expect((await presentFuture).outcome, SourceHatchOutcome.presented);
+        final nbId =
+            (calls.lastWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+
+        Object? nbTlsAllowed;
+        unawaited(
+          invokeFromNative(tester, 'confirmHatchTls', {
+            'id': nbId,
+            'host': 'retired-nb.test',
+          }).then((v) => nbTlsAllowed = v),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('证书校验失败'), findsOneWidget);
+
+        await invokeFromNative(tester, 'hatchCompleted', {
+          'id': nbId,
+          'outcome': 'cancelled',
+        });
+        await tester.pumpAndSettle();
+        expect(nbTlsAllowed, isFalse);
+        expect(find.text('证书校验失败'), findsNothing);
+        expect(
+          state.allowsInvalidCertificate(
+            'https://retired-nb.test',
+            'retired-nb.test',
+          ),
+          isFalse,
+        );
+
+        // 2. Waiting startBrowserAwait: closing the GTK window directly (caller
+        //    stop still active) must also dismiss the active TLS prompt.
+        SourceHatchAnswer? waitAnswer;
+        unawaited(
+          LinuxSourceHatch()
+              .interact(
+                SourceHatchRequest(
+                  member: 'java.startBrowserAwait',
+                  kind: SourceHatchKind.waitingPage,
+                  sourceRef: 'https://closed-wait.test',
+                  sourceName: '关闭等待源',
+                  url: 'https://closed-wait.test/verify',
+                  hostState: state,
+                ),
+                SourceHatchStop(),
+              )
+              .then((v) => waitAnswer = v),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('打开页面'));
+        await tester.pumpAndSettle();
+        final waitId =
+            (calls.lastWhere((c) => c.method == 'openHatch').arguments
+                    as Map)['id']
+                as int;
+
+        Object? waitTlsAllowed;
+        unawaited(
+          invokeFromNative(tester, 'confirmHatchTls', {
+            'id': waitId,
+            'host': 'closed-wait.test',
+          }).then((v) => waitTlsAllowed = v),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('证书校验失败'), findsOneWidget);
+
+        await invokeFromNative(tester, 'hatchCompleted', {
+          'id': waitId,
+          'outcome': 'closed',
+        });
+        await tester.pumpAndSettle();
+        expect(waitTlsAllowed, isFalse);
+        expect(waitAnswer?.outcome, SourceHatchOutcome.closed);
+        expect(find.text('证书校验失败'), findsNothing);
+        expect(
+          state.allowsInvalidCertificate(
+            'https://closed-wait.test',
+            'closed-wait.test',
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'pipeline startBrowserAwait through LinuxSourceHatch transfers cookies to refetch and resumes owning search',
+      (tester) => tester.runAsync(() async {
+        await pumpApp(tester);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            if (call.method == 'submitHatch') {
+              final id = call.arguments as int;
+              unawaited(
+                invokeFromNative(tester, 'hatchCompleted', {
+                  'id': id,
+                  'outcome': 'answered',
+                  'html': '',
+                  'url': _pageUrl,
+                  'cookies': 'sid=linux-verified',
+                }),
+              );
+            }
+            return null;
+          },
+        );
+        installLinuxSourceHatch();
+        final state = SourceHostState();
+        final transport = _Transport();
+        final pipeline = HtmlSourcePipeline(
+          _source(
+            'tag.h3@tag.a@text@js:java.startBrowserAwait("$_pageUrl", "验证").body()',
+          ),
+          transport,
+          hostState: state,
+        );
+
+        final searchFuture = pipeline.search('书');
+        // Wait for Rust/QuickJS host callback to open the Flutter confirmation dialog.
+        for (var i = 0; i < 40 && find.text('打开页面').evaluate().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+        expect(find.text('打开页面'), findsOneWidget);
+        await tester.tap(find.text('打开页面'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byKey(const ValueKey('hatch-page-done')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('hatch-page-done')));
+        await tester.pump();
+        final hits = await searchFuture.timeout(const Duration(seconds: 5));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(hits.single.title, 'refetched:/verify');
+        expect(transport.requests.last.headers['Cookie'], 'sid=linux-verified');
+        expect(
+          state.cookiesFor('http://source.test').cookiesFor(_pageUrl),
+          'sid=linux-verified',
+        );
+      }),
+    );
   });
 }

@@ -27,6 +27,7 @@ import 'source/http_source_transport.dart';
 import 'source/inappwebview_book_source_adapter.dart';
 import 'source/inappwebview_source_hatch.dart';
 import 'source/linux_book_source_webview_adapter.dart';
+import 'source/linux_source_hatch.dart';
 import 'source/source_login.dart';
 import 'source/source_login_dialog.dart';
 import 'source/source_trial_page.dart';
@@ -58,10 +59,11 @@ void main() {
 void installApplicationBindings() {
   if (!kIsWeb && Platform.isLinux) {
     installLinuxBookSourceWebViewAdapter();
+    installLinuxSourceHatch();
   } else {
     installInAppWebViewBookSourceAdapter();
+    installInAppWebViewSourceHatch();
   }
-  installInAppWebViewSourceHatch();
 }
 
 class LiberApp extends StatefulWidget {

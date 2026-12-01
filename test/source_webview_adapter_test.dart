@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart' show Builder, Text, TextButton;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:liber/source/linux_book_source_webview_adapter.dart';
 import 'package:liber/source/precise_search_page.dart';
 import 'package:liber/source/source_host_dispatcher.dart';
 import 'package:liber/source/source_host_state.dart';
+import 'package:liber/source/source_tls_confirmation.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:liber/store/host_state.dart';
 import 'package:liber/store/shelf.dart';
@@ -1410,7 +1412,6 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         expect((await adapter().load(get)).body, 'rendered HTTP 500 body');
         for (final code in [
           'networkFailure',
-          'tlsRejected',
           'resultTooLarge',
           'snifferLimit',
         ]) {
@@ -1428,6 +1429,20 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
           expect(view.isDisposed, isTrue);
           expect(view.hasWebView, isFalse);
         }
+        failure = 'tlsRejected';
+        await expectLater(
+          adapter().load(get),
+          throwsA(
+            isA<SourceTlsCertificateFailure>()
+                .having((e) => e.sourceRef, 'sourceRef', start)
+                .having((e) => e.host, 'host', '127.0.0.1')
+                .having(
+                  (e) => e.reason,
+                  'reason',
+                  SourceTlsCertificateFailure.unspecifiedReason,
+                ),
+          ),
+        );
         failure = 'jsTimeout';
         await expectLater(
           adapter().load(get),
@@ -1603,6 +1618,226 @@ void _linuxChannelTests(TestDefaultBinaryMessenger messenger) {
         allowWriteFinish.complete();
         await Future<void>.delayed(Duration.zero);
         expect(calls.map((c) => c.method), ['create', 'load']);
+      },
+    );
+
+    Future<Object?> invokeFromNative(String method, Object? arguments) async {
+      final completer = Completer<Object?>();
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (ByteData? reply) {
+          if (reply == null) {
+            completer.complete(null);
+            return;
+          }
+          try {
+            completer.complete(channel.codec.decodeEnvelope(reply));
+          } on Object catch (error, stack) {
+            completer.completeError(error, stack);
+          }
+        },
+      );
+      return completer.future;
+    }
+
+    test(
+      'tlsRejected names the challenged redirect host in SourceTlsCertificateFailure',
+      () async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'load') {
+            throw PlatformException(
+              code: 'tlsRejected',
+              message:
+                  'Linux WebView rejected the server certificate for cdn.a.test',
+              details: 'cdn.a.test',
+            );
+          }
+          return null;
+        });
+        await expectLater(
+          adapter().load(get),
+          throwsA(
+            isA<SourceTlsCertificateFailure>()
+                .having((e) => e.sourceRef, 'sourceRef', start)
+                .having((e) => e.host, 'host', 'cdn.a.test')
+                .having(
+                  (e) => e.reason,
+                  'reason',
+                  SourceTlsCertificateFailure.unspecifiedReason,
+                ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'checkTlsException awaits persisted hostState and isolates source/host pairs',
+      () async {
+        final space = await openTrackedSpace();
+        final writer = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        await writer.allowInvalidCertificate('https://a.test', 'cdn.a.test');
+
+        // Fresh state has not called ready() yet: native query must await it.
+        final state = SourceHostState(
+          persistence: SpaceHostStatePersistence(space),
+        );
+        expect(state.isLoaded, isFalse);
+
+        final loadGate = <int, Completer<Object?>>{};
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'load') {
+            return (loadGate[call.arguments as int] = Completer<Object?>())
+                .future;
+          }
+          return null;
+        });
+
+        final viewA = LinuxBookSourceWebViewAdapter(
+          BookSourceWebViewAdapterFactory(
+            sourceRef: 'https://a.test',
+            hostState: state,
+          ),
+        );
+        final viewB = LinuxBookSourceWebViewAdapter(
+          BookSourceWebViewAdapterFactory(
+            sourceRef: 'https://b.test',
+            hostState: state,
+          ),
+        );
+        final pendingA = viewA.load(get);
+        final pendingB = viewB.load(get);
+        await Future<void>.delayed(Duration.zero);
+        final ids = loadGate.keys.toList();
+        expect(ids, hasLength(2));
+
+        expect(
+          await invokeFromNative('checkTlsException', {
+            'id': ids.first,
+            'host': 'cdn.a.test',
+          }),
+          isTrue,
+        );
+        expect(
+          await invokeFromNative('checkTlsException', {
+            'id': ids.first,
+            'host': 'other.a.test',
+          }),
+          isFalse,
+        );
+        expect(
+          await invokeFromNative('checkTlsException', {
+            'id': ids.last,
+            'host': 'cdn.a.test',
+          }),
+          isFalse,
+        );
+        expect(
+          await invokeFromNative('checkTlsException', {
+            'id': 999999,
+            'host': 'cdn.a.test',
+          }),
+          isFalse,
+        );
+
+        loadGate[ids.first]!.complete(page(target, 'ok-a'));
+        loadGate[ids.last]!.complete(page(target, 'ok-b'));
+        expect((await pendingA).body, 'ok-a');
+        expect((await pendingB).body, 'ok-b');
+        // Once settled, late TLS queries must fail closed.
+        expect(
+          await invokeFromNative('checkTlsException', {
+            'id': ids.first,
+            'host': 'cdn.a.test',
+          }),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'headless Linux TLS confirmation remembers exception and retries to success',
+      (tester) async {
+        final state = SourceHostState();
+        var attempts = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'load') return null;
+          attempts++;
+          final id = call.arguments as int;
+          final allowed = await invokeFromNative('checkTlsException', {
+            'id': id,
+            'host': 'selfsigned.test',
+          });
+          if (allowed == true) {
+            return page('https://selfsigned.test/ok', '<html>allowed</html>');
+          }
+          throw PlatformException(
+            code: 'tlsRejected',
+            message: 'rejected',
+            details: 'selfsigned.test',
+          );
+        });
+        installLinuxBookSourceWebViewAdapter();
+        final factory = BookSourceWebViewAdapterFactory(
+          sourceRef: 'https://selfsigned.test',
+          hostState: state,
+        );
+        String? body;
+        Object? error;
+        await tester.pumpWidget(
+          localizedApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  try {
+                    final response = await withTlsExceptionConfirmation(
+                      context: context,
+                      hostState: state,
+                      sourceRef: 'https://selfsigned.test',
+                      sourceName: 'Linux TLS 源',
+                      run: () => factory.create().load(
+                        const SourceWebViewRequest(
+                          url: 'https://selfsigned.test/ok',
+                        ),
+                      ),
+                    );
+                    body = response.body;
+                  } on Object catch (thrown) {
+                    error = thrown;
+                  }
+                },
+                child: const Text('run'),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('run'));
+        await tester.pumpAndSettle();
+        expect(find.text('证书校验失败'), findsOneWidget);
+        expect(find.textContaining('selfsigned.test'), findsOneWidget);
+        expect(
+          state.allowsInvalidCertificate(
+            'https://selfsigned.test',
+            'selfsigned.test',
+          ),
+          isFalse,
+        );
+
+        await tester.tap(find.text('继续（不安全）'));
+        await tester.pumpAndSettle();
+        expect(error, isNull);
+        expect(body, '<html>allowed</html>');
+        expect(attempts, 2);
+        expect(
+          state.allowsInvalidCertificate(
+            'https://selfsigned.test',
+            'selfsigned.test',
+          ),
+          isTrue,
+        );
       },
     );
   });

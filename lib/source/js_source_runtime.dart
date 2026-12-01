@@ -1293,6 +1293,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
       onPageCookies: (pageUrl, cookies) =>
           hostState.cookiesFor(sourceRef).set(pageUrl, cookies),
       hostState: hostState,
+      linuxWebViewLease: host?.linuxWebViewLease,
     );
     // The `openUrl` mime type only drives the frozen system-browser Intent
     // (`OpenUrlConfirmActivity`); this product has no external-opening path, so

@@ -7,6 +7,7 @@ import '../store/space_store.dart' show LinuxWebViewProfileRef, SpaceStore;
 import 'book_source_webview_adapter.dart';
 
 void installLinuxBookSourceWebViewAdapter() {
+  LinuxBookSourceWebViewAdapter._ensureNativeCallHandler();
   BookSourceWebViewAdapterFactory.engineBinding =
       LinuxBookSourceWebViewAdapter.new;
 }
@@ -19,6 +20,33 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
   static const _channel = MethodChannel('liber/linux_book_source_webview');
   static const _maxSnifferPatternBytes = 4 * 1024;
   static int _nextId = 0;
+  static final _active = <int, LinuxBookSourceWebViewAdapter>{};
+  static bool _handlerInstalled = false;
+
+  static void _ensureNativeCallHandler() {
+    if (_handlerInstalled) return;
+    _handlerInstalled = true;
+    _channel.setMethodCallHandler(_handleNativeCall);
+  }
+
+  static Future<Object?> _handleNativeCall(MethodCall call) async {
+    if (call.method != 'checkTlsException') {
+      throw MissingPluginException('No handler for ${call.method}');
+    }
+    final args = call.arguments;
+    if (args is! Map) return false;
+    final id = args['id'];
+    final host = args['host'];
+    if (id is! int || host is! String || host.isEmpty) return false;
+    final adapter = _active[id];
+    if (adapter == null || adapter._disposed) return false;
+    final hostState = adapter._scope.hostState;
+    if (hostState != null && !hostState.isLoaded) {
+      await hostState.ready();
+      if (adapter._disposed) return false;
+    }
+    return adapter._scope.allowsInvalidCertificate(host);
+  }
 
   static Map<String, String> _partitionArgs(LinuxWebViewProfileRef profile) => {
     'spaceId': profile.spaceId,
@@ -77,6 +105,8 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
     if (_pending != null) {
       return Future.error(StateError('A Linux WebView adapter loads once'));
     }
+    _ensureNativeCallHandler();
+    _active[_id] = this;
     final pending = _pending = Completer<SourceWebViewResponse>();
     _deadline = Timer(const Duration(seconds: 60), () {
       _finish(error: const SourceWebViewTimeout());
@@ -228,14 +258,28 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
           'timeout' => const SourceWebViewTimeout(),
           'jsTimeout' => const SourceWebViewJsTimeout(),
           'cancelled' => const SourceWebViewCancelled(),
-          // In particular, tlsRejected is NOT a certificate failure which
-          // could enter the shared prompt-and-persist exception flow.
+          'tlsRejected' => _tlsRejectionError(error, request),
           _ => error,
         },
       );
     } catch (error, stack) {
       _finish(error: error, stack: stack);
     }
+  }
+
+  Object _tlsRejectionError(
+    PlatformException error,
+    SourceWebViewRequest request,
+  ) {
+    final details = error.details;
+    final challengedHost = details is String && details.isNotEmpty
+        ? details
+        : Uri.tryParse(request.url ?? '')?.host ?? '';
+    if (challengedHost.isEmpty) return error;
+    return sourceWebViewUntrustedCertificateFailure(
+      sourceRef: _scope.sourceRef,
+      host: challengedHost,
+    );
   }
 
   @override
@@ -249,6 +293,7 @@ class LinuxBookSourceWebViewAdapter implements BookSourceWebViewAdapter {
     if (_disposed) return;
     _disposed = true;
     _hasWebView = false;
+    _active.remove(_id);
     _deadline?.cancel();
     _deadline = null;
     if (_createSent) {
