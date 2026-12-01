@@ -1,8 +1,12 @@
 # Delivery phases and acceptance gates
 
 This document defines the delivery phases and acceptance gates decided in #8.
-Tickets hold current execution status and evidence; the contracts below define
-what each completion claim requires.
+Use the [migration map](https://github.com/qsgy-edge/liber/issues/1) for current
+status and the owning tickets for execution receipts. The approved [platform
+order](https://github.com/qsgy-edge/liber/issues/1#issuecomment-7212192785) is
+Windows, Linux and Android first. Deferred macOS and iOS product rows remain
+`not-run` without blocking non-Apple delivery. Existing CI and per-platform
+claim requirements still apply.
 
 Inputs: [first-slice.md](first-slice.md) (#6),
 [book-source-differential-contract.md](book-source-differential-contract.md),
@@ -61,6 +65,9 @@ retain their boundaries.
 
 ## Phase table
 
+The exit criteria define the claim gates. Recorded results and blockers in
+this table are historical checkpoints; use the owning tickets for current status.
+
 | # | Phase | Delivers | Exit criteria (runnable evidence) | Stays `not-run` (named blocker) |
 |---|---|---|---|---|
 | P1 | **Proven vertical slice** (Windows) | SLICE-01 measured end to end: four stages, page chaining, session state, shelf and reader | **P1a — destination rows (done):** `dart run tool/first_slice_replay.dart <debug fjs.dll>` green against the recorded checks (evidence `tool/first_slice/evidence/windows-slice-01.liber.json`), and `flutter test test` including `test/first_slice_fixture_test.dart`; R1–R9 (Liber side), R10 and R11 = `run` on the driven run of 2026-09-17 (recorded in #6's resolution comment), which is qualified as **store-seeded**: the controller seeded the `sources` row and drove 书架 → 书源试读 → search → information → both TOC pages → 加入书架 → reader over both content pages, reading `books`, `chapters`, `progress` and `source_cookies` back from the scratch `data.db`; the 选择书源 JSON dialog step of that flow is **not** driven; R12 promoted by CI run `35125476388` (head `5232038`, all five jobs green). **P1b — frozen rows:** #38's four-stage oracle entry produces `tool/first_slice/evidence/android-<fingerprint>/golden.json`; the comparator reports R2–R9 row by row with every `notCompared` entry named. | R13/R14 (device rows) — no Android device or AVD is attached today (#38); iOS needs a Mac + simulator. P1a green means the slice runs; only P1b green permits the compatibility claim for the capabilities SLICE-01 reaches. |
@@ -70,16 +77,8 @@ retain their boundaries.
 | P5 | **v1-scope Book Source compatibility** | the v1-scope capability rows closed with fixtures and per-platform comparisons, with the named deferrals and accepted divergences kept visible | For every in-v1 row: a differential fixture and a passing comparison on every **claimed** platform; the aggregate stays honest — no coverage gap inside the v1 scope, every `not-run` row named, every `policy-rejected` row named, every accepted divergence named; the operator's used-source set is re-triaged with `dart run tool/source_triage.dart <fjs.dll> <exported sources>` as a supplemental observation (never a gate). | Everything in the deferral table below, with its owner; the frozen goldens of #15/#23/#38 are recorded on the handset, so what remains of those rows is their Android *destination* half, which waits on P4 (the product has no Android application). **P5 does not deliver the differential contract's "frozen-baseline complete" verdict:** that verdict needs no matrix gap, every required fixture on all five platforms, and no baseline-supported source policy-rejected (`book-source-differential-contract.md`, Verdict Aggregation); P5's claim is narrower and must be stated as v1-scope compatibility on named platforms. Batch 14 ran that audit ([`p5-windows-audit.md`](p5-windows-audit.md)): every v1 differential fixture that exists passes on Windows, and 16 in-v1 rows are declared coverage gaps, so no v1-scope claim is recorded yet — the audit lists each gap with its owner. |
 | P6 | **Product completion** (v1's last slice) — **landed in batches 13–14** | multi-source search, the frozen precise-search flow, and switch-source with progress remapping; the settings field set lands here too (#27, #28) | **Landed and driven:** multi-source 精确搜索 + 换源 (#40: the frozen formatted name+author filter, the first-exact early stop, the frozen no-match answer, serial per-source search under the rate limiter, the position mapped through the frozen `BookHelp.getDurChapter`; driven on a scratch installation — the exact match switched the book, `text_offset 42` survived onto the new TOC's chapter 3, one shelf row, same book id); #27 (locale-driven conversion with a manual and per-book override, both readers re-rendered without reopening, `java.t2s` still characters only — measured at 5–11 ms release for a 50 000–100 000-code-unit chapter and kept on the UI isolate; driven: the TOC title and the body switched to 繁體（台灣） without reopening); #28 (independent interface/content settings that apply immediately and survive a restart — driven: English interface from the app bar, persisted as `settings` `('', 'interface.language', 'english')` and read back after a process restart, with the book content still Chinese; every ARB file carries the template's key set, and the zh-Hant interfaces are generated from the Simplified template by `liber_text`); and reader images (#67: extraction from the content rules in both shapes, the fetch through the source's own dispatcher incl. the TLS confirmation, the four `imageStyle` layouts, the five-field progress record unchanged); and batch 14's two: the automatic switch-source entry (#69: the frozen `AppConfig.autoChangeSource` trigger on a shelf row whose source was deleted, its own settings page, the frozen candidate order, the content check before a switch is accepted, `isCancelled` threading and a driven run — the switched row kept its id and its mapped position, `text_offset 42` on the shelf and the mapped chapter 第三章 in the reader, one shelf row, re-fetched TOC) and the store layer's copy (#72: a `StoreMessage` seam whose 52 codes render through `AppLocalizations`, the migration loss report and its five-argument summary, the reader's replace-rule notices, the shelf's run status, and the `legacy_import.v1` marker read in both shapes; driven — the English Migration page showed the English summary and the English loss line from a marker the app itself wrote). | Nothing frozen: these flows are product work over search/information/TOC, recorded as observations rather than compatibility rows. Still open and named: the frozen-device layout rows for the `imageStyle` shapes and the `<img>`-list corpus rows (#67/#66 — the handset was not attached during batch 14), the local reader's own notices (Chinese under every interface — the follow-up ticket batch 14 opened). |
 
-Where the route is today: P1a is done, P1b blocked; P2 is implemented with its
-evidence to assemble into the named list; P3 is implemented and driven, with the
-two residuals named in its row (#46); P4's Tier A has landed (#68: the four
-platform projects, one app build per platform in CI, the limits harness wired on
-Linux and macOS) while its Tier B rows stay machine-dependent; P5
-has capability slices landed and, after batch 14's audit
-([`p5-windows-audit.md`](p5-windows-audit.md)), **no v1-scope claim**: every Windows differential
-fixture that exists passes, but 16 in-v1 rows have no fixture at all and one row's only evidence is
-a report no command re-derives — the audit records each row with its owner; P6's flows have landed and
-been driven (batches 13–14), with the named gaps above.
+The [batch 14 P5 audit](p5-windows-audit.md) records the historical Windows
+coverage gaps, including one result backed only by a report.
 
 ### Linux Tier B — #112
 
@@ -302,8 +301,8 @@ belongs to (differential contract, Known divergences).
 ## Per-platform claims
 
 A platform is claimed only with its own rows (ADR 0002/0009): the shared runtime
-gates, the limits rows, and #2's WebView rows for its adapter. This table
-separates what exists from what P4 adds:
+gates, the limits rows, and #2's WebView rows for its adapter. The table records
+historical P4 evidence:
 
 | Platform | App build row | Shared gates | Limits rows | WebView rows | Device/driven row |
 |---|---|---|---|---|---|
@@ -313,28 +312,22 @@ separates what exists from what P4 adds:
 | Android | exists (`flutter build apk --debug`, CI, and reproduced locally; AGP 8.13.1 + Gradle 8.14) | exists on the device for the WebView adapter corpus (see the WebView column) | `not-run` | **executed on the handset 2026-09-24** (`evidence/android-os4.0.0.31/` golden 14/14 and `evidence/android-destination/` 14 rows through the product adapter — 13 `match`, `WV-14` `policy-rejected`), both on System WebView 155.0.8059.4; the archived prototype rows were refused by name and are superseded | device or AVD |
 | iOS | exists (`flutter build ios --simulator --no-codesign`, CI; not executable from this host) | no device-side row set today | `not-run` | #2, WKWebView `not-run` | simulator on the Mac |
 
-Three desktop platforms have runtime gate rows today (Windows, Linux, macOS);
-Windows is the only platform whose **application has been driven** (a launch
-smoke and a driven run exist for it, and it is the only integrated application
-the operator runs). The other four build their app in CI — a shell row. Until a
-platform's four row families exist, claims stay narrower and say so — build and
-launch rows alone are a shell claim, not a compatibility claim.
+Keep claims narrower until the platform has all required rows. Build and launch
+rows alone support a shell claim, not a compatibility claim.
 
-## The device prerequisite
+## Recorded device evidence
 
-The physical device the recorded goldens came from is attached (`adb devices`
-shows `5615f742`, a Redmi myron on Android 17, fingerprint
-`Redmi/myron/myron:17/CP2A.260605.016/OS4.0.0.31.XPMCNXM:user/release-keys`), and
-the three tickets that waited on it produced their goldens on it in 2026-09-18/19:
+The physical device used for the 2026-09-18/19 goldens was `5615f742`, a Redmi
+myron on Android 17, fingerprint
+`Redmi/myron/myron:17/CP2A.260605.016/OS4.0.0.31.XPMCNXM:user/release-keys`:
 #38 (the four-stage golden), #23 with its 39-row refresh (#51), and #15
 (`tool/nested_oracle/evidence/android-17-os4.0.0.31/` carries all of them, each
-manifest pinning the device, the corpus and the harness). What remains of those
-rows is their Android *destination* half, which waits on P4 (the product has no
-Android application). When the handset is not attached — `adb devices` empty even
-after `adb kill-server && adb start-server` — a lane asks the controller and
-waits rather than improvising. The fallback of building an AVD (JDK 17, a system
-image, then the frozen debug APK built from `D:\GithubRepositories\Android\legado`
-at `14dd24945`, signed with the same debug keystore the oracle instrumentation
+manifest pinning the device, the corpus and the harness). The owning tickets
+record subsequent destination evidence. If a required handset is unavailable,
+pause the affected run and check the approved execution conditions with the
+controller. The fallback of building an AVD (JDK 17, a system image, then the
+frozen debug APK built from `D:\GithubRepositories\Android\legado` at
+`14dd24945`, signed with the same debug keystore the oracle instrumentation
 requires) was declined by the operator and stays declined: it would need the
 fingerprint and WebView version recorded in the golden's manifest, and it could
 not produce the other platforms' adapter rows. #2 keeps its own
@@ -353,8 +346,7 @@ splits into destination and frozen checkpoints; the v1 scope is anchored to the
 used-source evidence instead of "the matrix minus the tickets"; the device
 prerequisite becomes an executable ticket rather than an absence; P6 exists;
 per-platform claims name their row families; WSL is recorded as an acceptable
-but weaker Linux row when a real machine is unavailable; no P4 work starts in
-this session.
+but weaker Linux row when a real machine is unavailable.
 
 ## Alternatives considered, with costs
 
