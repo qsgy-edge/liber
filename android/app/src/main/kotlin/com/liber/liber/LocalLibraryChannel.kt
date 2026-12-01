@@ -122,11 +122,14 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         picker = directory to result
         try {
             if (systemPicker != null) {
+                val explicitIntent = Intent(intent).setComponent(systemPicker)
                 try {
-                    activity.startActivityForResult(Intent(intent).setComponent(systemPicker), PICK_REQUEST)
+                    activity.startActivityForResult(explicitIntent, PICK_REQUEST)
                     return
                 } catch (_: ActivityNotFoundException) {
                     // The resolved activity may have become unavailable before launch.
+                } catch (_: SecurityException) {
+                    // Let Android resolve the ordinary intent if the explicit launch is denied.
                 }
             }
             activity.startActivityForResult(intent, PICK_REQUEST)
