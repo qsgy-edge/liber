@@ -33,9 +33,11 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     private val io = Executors.newSingleThreadExecutor()
     private val jobs = ConcurrentHashMap<String, CopyJob>()
     private val leases = mutableMapOf<String, ParcelFileDescriptor>()
-    private var picker: Pair<Boolean, MethodChannel.Result>? = null
+    private var nextPickRequest = FIRST_PICK_REQUEST
+    private var picker: PendingPicker? = null
     @Volatile private var closed = false
 
+    private data class PendingPicker(val requestCode: Int, val directory: Boolean, val result: MethodChannel.Result)
     private class Failure(val code: String, message: String, val details: Any? = null) : Exception(message)
     private class CopyJob {
         val cancelled = AtomicBoolean(false)
@@ -119,18 +121,30 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         val systemPicker = if (directory) null else systemFilePicker(intent)
-        picker = directory to result
         try {
             if (systemPicker != null) {
+                val explicitIntent = Intent(intent).setComponent(systemPicker)
+                val requestCode = registerPickerAttempt(directory, result)
                 try {
-                    activity.startActivityForResult(Intent(intent).setComponent(systemPicker), PICK_REQUEST)
+                    activity.startActivityForResult(explicitIntent, requestCode)
                     return
                 } catch (_: ActivityNotFoundException) {
                     // The resolved activity may have become unavailable before launch.
+                } catch (_: SecurityException) {
+                    // Let Android resolve the ordinary intent if the explicit launch is denied.
                 }
             }
-            activity.startActivityForResult(intent, PICK_REQUEST)
+            val requestCode = registerPickerAttempt(directory, result)
+            activity.startActivityForResult(intent, requestCode)
         } catch (error: Exception) { picker = null; throw error }
+    }
+
+    private fun registerPickerAttempt(directory: Boolean, result: MethodChannel.Result): Int {
+        // A launch that throws can still enqueue a cancellation, so never reuse its request code.
+        if (nextPickRequest > LAST_PICK_REQUEST) throw Failure("io", "Document picker request codes exhausted")
+        val requestCode = nextPickRequest++
+        picker = PendingPicker(requestCode, directory, result)
+        return requestCode
     }
 
     private fun systemFilePicker(intent: Intent): ComponentName? {
@@ -146,15 +160,15 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != PICK_REQUEST) return false
-        val pending = picker ?: return true
+        if (requestCode !in FIRST_PICK_REQUEST until nextPickRequest) return false
+        val pending = picker?.takeIf { it.requestCode == requestCode } ?: return true
         picker = null
-        if (resultCode == Activity.RESULT_CANCELED) { pending.second.success(null); return true }
+        if (resultCode == Activity.RESULT_CANCELED) { pending.result.success(null); return true }
         if (resultCode != Activity.RESULT_OK || data == null) {
-            fail(pending.second, Failure("io", "Picker returned no document")); return true
+            fail(pending.result, Failure("io", "Picker returned no document")); return true
         }
-        execute(pending.second) {
-            if (pending.first) {
+        execute(pending.result) {
+            if (pending.directory) {
                 val uri = data.data ?: throw Failure("io", "Picker returned no tree")
                 val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (flags != READ_WRITE || data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0)
@@ -469,7 +483,7 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
-        picker?.second?.error("cancelled", "Activity closed", null)
+        picker?.result?.error("cancelled", "Activity closed", null)
         picker = null
         jobs.values.forEach { it.cancelled.set(true) }
         synchronized(leases) { leases.values.forEach { it.close() }; leases.clear() }
@@ -497,7 +511,10 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     }
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     companion object {
-        private const val PICK_REQUEST = 0x4c12
+        // FlutterActivity uses platform Int request codes. This range is above plugin codes and
+        // ART identity hashes used by Flutter's ProcessTextPlugin.
+        private const val FIRST_PICK_REQUEST = 0x4c000000
+        private const val LAST_PICK_REQUEST = 0x4cffffff
         private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }
 }
