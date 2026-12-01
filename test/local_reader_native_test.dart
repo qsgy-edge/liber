@@ -32,6 +32,59 @@ void main() {
     await deleteTempDirectory(root);
   });
 
+  test('真引擎：同一 TXT 冷重索引后仍显示被识别为标题的原行', () async {
+    const heading = '第1章第2行，目标正文。';
+    const text = '第1章 标题\n$heading\n第1章第3行，下一行。\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, 7, chapterKey: '7', chapterIndex: 1),
+    );
+    final plain = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+    );
+    await plain.open();
+    expect(plain.error, isNull);
+    expect(plain.text, startsWith(heading));
+    expect(engine.indexPasses, 1);
+    final stored = await space.store.progressOf(space.book.id);
+
+    // Invalidate the index, not the restored position: the TXT bytes are the
+    // same, and the next session will get the TOC from the real scanner again.
+    await file.setLastModified(
+      (await file.lastModified()).subtract(const Duration(minutes: 1)),
+    );
+    final reopened = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+    );
+    await reopened.open();
+
+    expect(reopened.error, isNull);
+    expect(engine.indexPasses, 2);
+    expect(reopened.notices, isEmpty);
+    expect((reopened.position!.textOffset, reopened.text), (7, heading));
+    expect((await space.store.bookById(space.book.id))!.needsRelink, isFalse);
+    expect(await space.store.progressOf(space.book.id), stored);
+
+    await reopened.save();
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+    expect(saved.textOffset, 7);
+    expect(saved.lineIndex, 1);
+    expect(saved.offsetInLine, 0);
+    expect(saved.textLength, 32);
+    expect(saved.chapterKey, '7');
+    expect(saved.chapterIndex, 1);
+    expect(saved.anchor, heading);
+  });
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);

@@ -26,6 +26,8 @@ import 'reader_restore.dart';
   return found;
 }
 
+const _anchorCodeUnits = 32;
+
 /// The anchor a record keeps: the line's first code units, verbatim, capped at
 /// the 32 the schema documents. A line with no text has no anchor to find, and
 /// null says so.
@@ -33,7 +35,7 @@ String? anchorOf(String lineText) {
   final newline = lineText.indexOf('\n');
   final line = newline < 0 ? lineText : lineText.substring(0, newline);
   if (line.isEmpty) return null;
-  return line.substring(0, math.min(32, line.length));
+  return line.substring(0, math.min(_anchorCodeUnits, line.length));
 }
 
 /// One thing the local reader has to say about the position it opened at, as a
@@ -100,11 +102,12 @@ LocalReaderNotice? restoreNotice(RestoreTier tier) => switch (tier) {
 ///
 /// When a [processing] instance is set, the page is not the file's own text: the
 /// reader materialises the bounded **unit** the position falls in (a chapter, or
-/// a capped slice of one), runs it through the one text entry
-/// [ContentProcessing.content], and shows a window of the processed text. The
-/// position is still the raw file's, translated to and from the processed text
-/// through the unit's [ReaderOffsetMap] — so a record written before the rules
-/// ran stays valid, and a rule set that changes later does not invalidate it.
+/// a capped slice of one), and shows a window of the body produced by
+/// [ContentProcessing.content]. If a chapter has only a heading and processing
+/// yields no body, it shows [ContentProcessing.displayTitle], anchored to that
+/// same raw line. For a body, the unit's [ReaderOffsetMap] translates the raw
+/// file's position to and from the processed text, so a record written before
+/// the rules ran stays valid when the rules change.
 /// That translation is exact: it reads the edit script the entry returns for the
 /// unit, so a rule that inserts or deletes lines moves the lines after it by
 /// exactly what it changed. A position inside a line the rules rewrote or
@@ -309,7 +312,8 @@ class LocalReader {
           await _unitStartFor(_position!.lineStart),
         );
         _unit = unit;
-        if (unit.map.imageOf(_position!.lineStart) == null) {
+        final bodyMap = unit.bodyMap;
+        if (bodyMap != null && bodyMap.imageOf(_position!.lineStart) == null) {
           _notices = <LocalReaderNotice>[
             ..._notices,
             LocalReaderNotice.readerDeletedPosition,
@@ -317,7 +321,7 @@ class LocalReader {
         }
         _pageStart = _processedLineStartAt(
           unit.processedText,
-          unit.map.processedForRaw(_position!.lineStart),
+          bodyMap?.processedForRaw(_position!.lineStart) ?? 0,
         );
         await _readProcessedPage();
       } else {
@@ -358,9 +362,12 @@ class LocalReader {
     if (unit == null || index == null || !hasNext) return;
     final sliceEnd = _pageStart + _page.length;
     if (sliceEnd < unit.processedText.length) {
-      var start = _processedLineStartAt(unit.processedText, sliceEnd);
-      if (start <= _pageStart) {
-        start = _nextProcessedLineStart(unit.processedText, _pageStart);
+      var start = sliceEnd;
+      if (unit.bodyMap != null) {
+        start = _processedLineStartAt(unit.processedText, sliceEnd);
+        if (start <= _pageStart) {
+          start = _nextProcessedLineStart(unit.processedText, _pageStart);
+        }
       }
       _pageStart = start;
       await _readProcessedPage();
@@ -388,7 +395,9 @@ class LocalReader {
     if (unit == null || !hasPrevious) return;
     if (_pageStart > 0) {
       final target = math.max(0, _pageStart - pageCodeUnits);
-      _pageStart = _processedLineStartAt(unit.processedText, target);
+      _pageStart = unit.bodyMap == null
+          ? target
+          : _processedLineStartAt(unit.processedText, target);
       await _readProcessedPage();
       await save();
       return;
@@ -396,10 +405,12 @@ class LocalReader {
     final previousStart = await _unitStartFor(unit.rawStart - 1);
     final previous = await _materialise(previousStart);
     _unit = previous;
-    _pageStart = _processedLineStartAt(
-      previous.processedText,
-      math.max(0, previous.processedText.length - pageCodeUnits),
-    );
+    _pageStart = previous.bodyMap == null
+        ? _lastTitlePageStart(previous.processedText)
+        : _processedLineStartAt(
+            previous.processedText,
+            math.max(0, previous.processedText.length - pageCodeUnits),
+          );
     await _readProcessedPage();
     await save();
   }
@@ -416,10 +427,10 @@ class LocalReader {
   /// the characters on screen change.
   ///
   /// In the file's own text the page is re-rendered from the window the reader
-  /// already holds; in processed mode the unit the position falls in is run
-  /// through the one text entry again, because that entry is what converts
-  /// there. A book that is still opening ignores the call ([_opening]): the two
-  /// materialisations would interleave `_unit` and `_pageStart`, and this
+  /// already holds; in processed mode the unit is materialised again to convert
+  /// its body or title. A book that is still opening ignores the call
+  /// ([_opening]): two materialisations would interleave `_unit` and
+  /// `_pageStart`, and this
   /// method's `finally` would clear `_busy` under the open. The book opens with
   /// the script it was already given.
   Future<void> applyScript(ConvertTarget? target) async {
@@ -436,10 +447,17 @@ class LocalReader {
     try {
       final next = await _materialise(unit.rawStart);
       _unit = next;
-      _pageStart = _processedLineStartAt(
-        next.processedText,
-        next.map.processedForRaw(position.lineStart),
-      );
+      final bodyMap = next.bodyMap;
+      if (bodyMap == null) {
+        _pageStart = unit.bodyMap == null
+            ? math.min(_pageStart, _lastTitlePageStart(next.processedText))
+            : 0;
+      } else {
+        _pageStart = _processedLineStartAt(
+          next.processedText,
+          bodyMap.processedForRaw(position.lineStart),
+        );
+      }
       await _readProcessedPage();
     } on Object catch (error) {
       _error = '$error';
@@ -494,8 +512,8 @@ class LocalReader {
     final region = _regionAt(rawStart);
     final rawEnd = await _nextBoundary(rawStart, region.end);
     var bodyStart = rawStart;
-    final chapterStart = region.chapterStart;
-    if (chapterStart != null && rawStart == chapterStart) {
+    final startsAtHeading = rawStart == region.chapterStart;
+    if (startsAtHeading) {
       final heading = await _lines!.lineAt(rawStart);
       final next = await _lines!.offsetOfLine(heading.line.lineIndex + 1);
       bodyStart = math.min(next?.start ?? rawEnd, rawEnd);
@@ -505,6 +523,17 @@ class LocalReader {
       body,
       chapterTitle: region.title,
     );
+    // A capped unit can end after the heading even when the chapter has a
+    // body, and rules can generate a body from empty input. Neither is a
+    // reason to replace the existing processed page with a title.
+    if (startsAtHeading && bodyStart == region.end && processed.text.isEmpty) {
+      return _ReaderUnit(
+        rawStart: rawStart,
+        rawEnd: rawEnd,
+        processedText: await processing!.displayTitle(region.title),
+        bodyMap: null,
+      );
+    }
     // The entry's own edit script is what the map is built from: it names the
     // ranges of the body the run rewrote, so no text has to be compared.
     final map = ReaderOffsetMap.fromEdits(processed.edits, rawBase: bodyStart);
@@ -512,7 +541,7 @@ class LocalReader {
       rawStart: rawStart,
       rawEnd: rawEnd,
       processedText: processed.text,
-      map: map,
+      bodyMap: map,
     );
   }
 
@@ -551,19 +580,37 @@ class LocalReader {
     _pageStart = start;
     final end = math.min(length, start + pageCodeUnits);
     _page = unit.processedText.substring(start, end);
-    final raw = unit.map.rawForProcessed(start);
-    final line = await _lines!.lineAt(raw);
+    final bodyMap = unit.bodyMap;
+    final raw = bodyMap?.rawForProcessed(start) ?? unit.rawStart;
+    final lines = _lines!;
+    final line = await lines.lineAt(raw);
     final chapter = chapterAt(index.chapters, line.line.start);
+    final position = _position;
+    // A title-only page shows the same raw line even if title rules rewrote
+    // it. Keep an already restored offset on that line, not at the body end.
+    final offsetInLine =
+        bodyMap == null &&
+            position != null &&
+            position.lineStart == raw &&
+            position.textOffset < unit.rawEnd
+        ? position.offsetInLine
+        : 0;
+    final anchor = bodyMap == null
+        ? anchorOf(
+            (await lines.read(
+              raw,
+              maxCodeUnits: math.min(_anchorCodeUnits, unit.rawEnd - raw),
+            )).text,
+          )
+        : anchorOf(line.text);
     _position = ProgressRecord(
-      textOffset: line.line.start,
+      textOffset: line.line.start + offsetInLine,
       lineIndex: line.line.lineIndex,
-      // A processed page starts at a line start, so the intra-line offset is
-      // zero; the record still carries the raw line the page maps to.
-      offsetInLine: 0,
+      offsetInLine: offsetInLine,
       textLength: index.codeUnitLength,
-      chapterKey: chapter?.key ?? _position?.chapterKey,
-      chapterIndex: chapter?.index ?? _position?.chapterIndex,
-      anchor: anchorOf(line.text),
+      chapterKey: chapter?.key ?? position?.chapterKey,
+      chapterIndex: chapter?.index ?? position?.chapterIndex,
+      anchor: anchor,
     );
     _window = ReaderWindow(
       text: _page,
@@ -663,6 +710,11 @@ class LocalReader {
     return nextStart > start ? nextStart : regionEnd;
   }
 
+  /// A title has one raw position, so its display can page in fixed windows
+  /// without snapping back to the start of a long line.
+  int _lastTitlePageStart(String title) =>
+      math.max(0, title.length - 1) ~/ pageCodeUnits * pageCodeUnits;
+
   /// The largest line start at or before [offset] in the processed text.
   int _processedLineStartAt(String text, int offset) {
     if (offset <= 0) return 0;
@@ -757,18 +809,18 @@ class _Region {
   final String title;
 }
 
-/// One materialised unit: its raw range, the text the one entry returned for it,
-/// and the raw ↔ processed map between them.
+/// One materialised unit: its raw range and display text. When the text is
+/// only the displayed title, there is no body map: it refers to the heading.
 class _ReaderUnit {
   const _ReaderUnit({
     required this.rawStart,
     required this.rawEnd,
     required this.processedText,
-    required this.map,
+    required this.bodyMap,
   });
 
   final int rawStart;
   final int rawEnd;
   final String processedText;
-  final ReaderOffsetMap map;
+  final ReaderOffsetMap? bodyMap;
 }
