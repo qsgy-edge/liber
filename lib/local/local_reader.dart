@@ -180,7 +180,6 @@ class LocalReader {
   _ReaderUnit? _unit;
   // For raw headings this is the grid cut before surrogate adjustment.
   int _pageStart = 0;
-  String _page = '';
   final Map<int, List<int>> _unitBoundaries = {};
 
   bool get _processed => processing != null;
@@ -233,7 +232,7 @@ class LocalReader {
 
   bool _hasMorePages(_ReaderUnit unit) => unit.heading?.rawLength != null
       ? _window?.atEnd == false
-      : _pageStart + _page.length < unit.processedText.length;
+      : _pageStart + (_window?.text.length ?? 0) < unit.processedText.length;
 
   // A turn reads the current boundary, updates the page and saves progress as
   // one operation. Check availability after earlier turns, not when queued.
@@ -307,7 +306,7 @@ class LocalReader {
       _notices = restoredNotice == null
           ? const <LocalReaderNotice>[]
           : <LocalReaderNotice>[restoredNotice];
-      _position = restored == null
+      final position = restored == null
           ? _startPosition(index)
           : _recordAt(
               index,
@@ -320,12 +319,9 @@ class LocalReader {
       // record describes.
       await library.setNeedsRelink(book, restored != null && restored.changed);
       if (_processed) {
-        final unit = await _materialise(
-          await _unitStartFor(_position!.lineStart),
-        );
-        _unit = unit;
+        final lineStart = position.lineStart;
+        final unit = await _materialise(await _unitStartFor(lineStart));
         final heading = unit.heading;
-        final lineStart = _position!.lineStart;
         // A displayed heading survived, but separator lines still belong to
         // the body and its edit script determines whether they were deleted.
         if ((heading == null || lineStart >= heading.rawEnd) &&
@@ -335,14 +331,15 @@ class LocalReader {
             LocalReaderNotice.readerDeletedPosition,
           ];
         }
-        _pageStart = heading == null
+        final pageStart = heading == null
             ? _processedLineStartAt(
                 unit.processedText,
                 unit.bodyMap.processedForRaw(lineStart),
               )
             : 0;
-        await _readProcessedPage();
+        await _showProcessedPage(unit, pageStart, position);
       } else {
+        _position = position;
         await _readRawPage();
       }
       if (restored != null && restored.changed) await _save();
@@ -381,25 +378,25 @@ class LocalReader {
     final index = _index;
     if (unit == null || index == null || !hasNext) return;
     if (_hasMorePages(unit)) {
-      final sliceEnd = _pageStart + _page.length;
+      final sliceEnd = _pageStart + _window!.text.length;
+      final int pageStart;
       if (unit.heading?.rawLength != null) {
-        _pageStart += _rawHeadingPageStride;
+        pageStart = _pageStart + _rawHeadingPageStride;
       } else if (unit.heading == null) {
         final start = _processedLineStartAt(unit.processedText, sliceEnd);
-        _pageStart = start > _pageStart
+        pageStart = start > _pageStart
             ? start
             : _nextProcessedLineStart(unit.processedText, _pageStart);
       } else {
-        _pageStart = sliceEnd;
+        pageStart = sliceEnd;
       }
-      await _readProcessedPage();
+      await _showProcessedPage(unit, pageStart, _position!);
       await _save();
       return;
     }
     if (unit.rawEnd >= index.codeUnitLength) return;
-    _unit = await _materialise(unit.rawEnd);
-    _pageStart = 0;
-    await _readProcessedPage();
+    final next = await _materialise(unit.rawEnd);
+    await _showProcessedPage(next, 0, _position!);
     await _save();
   }
 
@@ -419,7 +416,7 @@ class LocalReader {
     if (unit == null || !hasPrevious) return;
     if (_pageStart > 0) {
       final heading = unit.heading;
-      _pageStart = heading?.rawLength != null
+      final pageStart = heading?.rawLength != null
           ? _pageStart - _rawHeadingPageStride
           : heading != null
           ? heading.pageStarts.lastWhere((start) => start < _pageStart)
@@ -427,23 +424,22 @@ class LocalReader {
               unit.processedText,
               math.max(0, _pageStart - pageCodeUnits),
             );
-      await _readProcessedPage();
+      await _showProcessedPage(unit, pageStart, _position!);
       await _save();
       return;
     }
     final previousStart = await _unitStartFor(unit.rawStart - 1);
     final previous = await _materialise(previousStart);
-    _unit = previous;
     final heading = previous.heading;
     final rawLength = heading?.rawLength;
-    _pageStart = rawLength != null
+    final pageStart = rawLength != null
         ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
         : heading?.pageStarts.last ??
               _processedLineStartAt(
                 previous.processedText,
                 math.max(0, previous.processedText.length - pageCodeUnits),
               );
-    await _readProcessedPage();
+    await _showProcessedPage(previous, pageStart, _position!);
     await _save();
   }
 
@@ -485,19 +481,16 @@ class LocalReader {
     _busy = true;
     try {
       final next = await _materialise(unit.rawStart);
-      _unit = next;
       final heading = next.heading;
-      if (heading != null) {
-        _pageStart = unit.heading != null
-            ? heading.pageStarts.lastWhere((start) => start <= _pageStart)
-            : 0;
-      } else {
-        _pageStart = _processedLineStartAt(
-          next.processedText,
-          next.bodyMap.processedForRaw(position.lineStart),
-        );
-      }
-      await _readProcessedPage();
+      final pageStart = heading == null
+          ? _processedLineStartAt(
+              next.processedText,
+              next.bodyMap.processedForRaw(position.lineStart),
+            )
+          : unit.heading != null
+          ? heading.pageStarts.lastWhere((start) => start <= _pageStart)
+          : 0;
+      await _showProcessedPage(next, pageStart, position);
     } on Object catch (error) {
       _error = '$error';
     } finally {
@@ -713,47 +706,54 @@ class LocalReader {
     return buffer.toString();
   }
 
-  /// Reads the page of the unit's processed text that shows the current
-  /// position, and writes the raw position that page maps to.
-  Future<void> _readProcessedPage() async {
-    final unit = _unit;
-    final index = _index;
-    if (unit == null || index == null) return;
+  /// Publish the proposed processed page and its raw position only after all
+  /// reads succeed, so a queued turn starts from the last successful page.
+  Future<void> _showProcessedPage(
+    _ReaderUnit unit,
+    int pageStart,
+    ProgressRecord position,
+  ) async {
     final heading = unit.heading;
-    if (heading?.rawLength case final rawLength?) {
-      await _readRawHeadingPage(unit, heading!, rawLength);
-      return;
-    }
-    final length = unit.processedText.length;
-    var start = _pageStart.clamp(0, length);
-    if (start == length && length > 0) {
-      // A run rewrote or deleted the text to the end of the unit, and the
-      // deleted-offset policy put the position past the last character it kept:
-      // the last line the run left is what the reader shows for it.
-      start = _processedLineStartAt(unit.processedText, length);
-    }
-    _pageStart = start;
-    final end = heading == null
-        ? math.min(length, start + pageCodeUnits)
-        : _titlePageEnd(unit.processedText, start);
-    _page = unit.processedText.substring(start, end);
-    if (heading == null) {
-      final line = await _lines!.lineAt(unit.bodyMap.rawForProcessed(start));
-      _position = _recordAt(
-        index,
-        stored: _position!,
-        line: line.line,
-        offsetInLine: 0,
-      ).withAnchor(anchorOf(line.text));
+    final rawLength = heading?.rawLength;
+    final ReaderWindow window;
+    final ProgressRecord nextPosition;
+    var start = pageStart;
+    if (rawLength != null) {
+      window = await _readRawHeadingPage(unit, start, rawLength);
+      nextPosition = _headingPosition(unit, heading!, position);
     } else {
-      _setHeadingPosition(unit, heading);
+      final length = unit.processedText.length;
+      start = start.clamp(0, length);
+      if (start == length && length > 0) {
+        // The deleted-offset policy can land past the text left by a run.
+        // Show the last line the run kept instead.
+        start = _processedLineStartAt(unit.processedText, length);
+      }
+      final end = heading == null
+          ? math.min(length, start + pageCodeUnits)
+          : _titlePageEnd(unit.processedText, start);
+      window = ReaderWindow(
+        text: unit.processedText.substring(start, end),
+        textOffset: start,
+        lineIndex: _processedLineIndex(unit.processedText, start),
+        atEnd: end >= length,
+      );
+      if (heading == null) {
+        final line = await _lines!.lineAt(unit.bodyMap.rawForProcessed(start));
+        nextPosition = _recordAt(
+          _index!,
+          stored: position,
+          line: line.line,
+          offsetInLine: 0,
+        ).withAnchor(anchorOf(line.text));
+      } else {
+        nextPosition = _headingPosition(unit, heading, position);
+      }
     }
-    _window = ReaderWindow(
-      text: _page,
-      textOffset: start,
-      lineIndex: _processedLineIndex(unit.processedText, start),
-      atEnd: end >= length,
-    );
+    _unit = unit;
+    _pageStart = start;
+    _window = window;
+    _position = nextPosition;
   }
 
   int get _rawHeadingPageStride => math.max(2, pageCodeUnits);
@@ -761,12 +761,11 @@ class LocalReader {
   /// Use a fixed grid so previous and next agree without storing page starts.
   /// Snap a cut between surrogates back one unit, which can make the next page
   /// one unit longer than the stride. Read both cuts with the page in one seek.
-  Future<void> _readRawHeadingPage(
+  Future<ReaderWindow> _readRawHeadingPage(
     _ReaderUnit unit,
-    _ReaderHeading heading,
+    int start,
     int length,
   ) async {
-    final start = _pageStart;
     final end = math.min(length, start + _rawHeadingPageStride);
     final probeStart = math.max(0, start - 1);
     final probeEnd = math.min(length, end + 1);
@@ -780,27 +779,27 @@ class LocalReader {
     }
 
     final pageStart = cutAt(start);
-    _page = window.text.substring(pageStart, cutAt(end));
-    _window = ReaderWindow(
-      text: _page,
+    return ReaderWindow(
+      text: window.text.substring(pageStart, cutAt(end)),
       textOffset: probeStart + pageStart,
       lineIndex: 0,
       atEnd: end == length,
     );
-    _setHeadingPosition(unit, heading);
   }
 
-  void _setHeadingPosition(_ReaderUnit unit, _ReaderHeading heading) {
-    final position = _position;
+  ProgressRecord _headingPosition(
+    _ReaderUnit unit,
+    _ReaderHeading heading,
+    ProgressRecord position,
+  ) {
     // Every title page belongs to the same raw line. A restored separator
     // position belongs to the body instead, even when it is blank.
     final offsetInLine =
-        position != null &&
-            position.lineStart == unit.rawStart &&
+        position.lineStart == unit.rawStart &&
             position.textOffset < heading.rawEnd
         ? position.offsetInLine
         : 0;
-    _position = ProgressRecord(
+    return ProgressRecord(
       textOffset: unit.rawStart + offsetInLine,
       lineIndex: heading.lineIndex,
       offsetInLine: offsetInLine,

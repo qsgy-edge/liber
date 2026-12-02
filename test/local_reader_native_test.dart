@@ -585,6 +585,82 @@ void main() {
     expect(engine.indexPasses, 2);
   });
 
+  test('真引擎：超长标题末页读取失败后，队列从上一成功页重试', () async {
+    const suffix = ' 第1章 标题';
+    final heading = '${'甲' * 31}📚${'乙' * 40}$suffix';
+    await file.writeAsString(heading);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final stored = recordAt(heading, 35).withAnchor('甲' * 31);
+    await space.library.saveProgressRecord(space.book.id, stored);
+    final engine = _GatedNativeReaderEngine();
+    final reader = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+    await reader.open();
+    await reader.next();
+    expect(reader.text, '📚${'乙' * 31}');
+    final failure = StateError('One-shot heading page read failure');
+    final gate = engine.holdNextRead();
+    final failed = expectLater(reader.next(), throwsA(same(failure)));
+    await gate.entered.future;
+    final next = reader.next();
+    gate.release.completeError(failure);
+    await Future.wait([failed, next]);
+
+    expect(reader.text, '${'乙' * 9}$suffix');
+    expect(reader.hasNext, isFalse);
+    expect(reader.position!.textOffset, stored.textOffset);
+    expect(reader.position!.anchor, stored.anchor);
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+    expect(saved.textOffset, stored.textOffset);
+    expect(saved.offsetInLine, stored.offsetInLine);
+    expect(engine.reads.last.textOffset, 63);
+  });
+
+  test('真引擎：首次进入超长标题的页面读取失败后可以原页重试', () async {
+    const before = '甲行\n';
+    final firstPage = '甲' * 30;
+    final heading = '$firstPage甲📚${'乙' * 40} 第1章 标题';
+    await file.writeAsString('$before$heading');
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = _GatedNativeReaderEngine();
+    LocalReader makeReader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      pageCodeUnits: 30,
+      unitCodeUnits: 64,
+    );
+    await makeReader().open();
+    final reader = makeReader();
+    await reader.open();
+    expect(reader.text, '　　甲行');
+    expect(engine.indexPasses, 1);
+
+    final failure = StateError('One-shot first heading page read failure');
+    final gate = engine.holdNextRead(maxCodeUnits: reader.pageCodeUnits + 1);
+    final failed = expectLater(reader.next(), throwsA(same(failure)));
+    await gate.entered.future;
+    final next = reader.next();
+    gate.release.completeError(failure);
+    await Future.wait([failed, next]);
+
+    expect(reader.text, firstPage);
+    expect(reader.position!.textOffset, before.length);
+    expect(engine.indexPasses, 2);
+    await reader.next();
+    expect(reader.text, '甲📚${'乙' * 27}');
+    expect(reader.position!.textOffset, before.length);
+  });
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);
@@ -675,9 +751,14 @@ class _GatedNativeReaderEngine extends RecordingEngine {
   _GatedNativeReaderEngine() : super(const NativeReaderEngine());
 
   _NativeReadGate? _readGate;
+  int? _gatedMaxCodeUnits;
   _NativeReadGate? _indexGate;
 
-  _NativeReadGate holdNextRead() => _readGate = _NativeReadGate();
+  _NativeReadGate holdNextRead({int? maxCodeUnits}) {
+    _gatedMaxCodeUnits = maxCodeUnits;
+    return _readGate = _NativeReadGate();
+  }
+
   _NativeReadGate holdNextIndex() => _indexGate = _NativeReadGate();
 
   @override
@@ -697,8 +778,11 @@ class _GatedNativeReaderEngine extends RecordingEngine {
     ReaderAnchor? anchor,
   }) async {
     final gate = _readGate;
-    _readGate = null;
-    if (gate != null) await gate.wait();
+    if (gate != null &&
+        (_gatedMaxCodeUnits == null || maxCodeUnits == _gatedMaxCodeUnits)) {
+      _readGate = null;
+      await gate.wait();
+    }
     return super.readWindow(
       path: path,
       encoding: encoding,
