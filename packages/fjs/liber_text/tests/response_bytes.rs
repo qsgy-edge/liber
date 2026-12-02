@@ -24,10 +24,16 @@ fn a_declared_charset_decodes_the_body() {
     let (gbk, had_errors) = gbk_bytes(SAMPLE);
     assert!(!had_errors, "GBK 无法表示这份 fixture");
 
-    assert_eq!(decode_bytes(&gbk, Some("GBK")).expect("GBK 解码失败"), SAMPLE);
+    assert_eq!(
+        decode_bytes(&gbk, Some("GBK")).expect("GBK 解码失败"),
+        SAMPLE
+    );
     // The label the Content-Type header carries is a label, not the canonical
     // name: the engine resolves aliases the way `Charset.forName` does.
-    assert_eq!(decode_bytes(&gbk, Some("gb2312")).expect("gb2312 解码失败"), SAMPLE);
+    assert_eq!(
+        decode_bytes(&gbk, Some("gb2312")).expect("gb2312 解码失败"),
+        SAMPLE
+    );
     // The declared charset decides the answer: the same bytes under another
     // label are not the same text.
     assert_ne!(
