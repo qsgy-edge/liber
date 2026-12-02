@@ -51,7 +51,7 @@ class SourceRateLimiter {
   SourceRateLimiter({
     int Function()? clock,
     Future<void> Function(Duration)? wait,
-  }) : _clock = clock ?? _systemMillis,
+  }) : _clock = clock ?? _monotonicMillis,
        _wait = wait ?? _delay,
        _ownsWait = wait == null;
 
@@ -204,7 +204,9 @@ class SourceRateLimiter {
     }
   }
 
-  static int _systemMillis() => DateTime.now().millisecondsSinceEpoch;
+  static final Stopwatch _monotonic = Stopwatch()..start();
+
+  static int _monotonicMillis() => _monotonic.elapsedMilliseconds;
 
   static Future<void> _delay(Duration duration) =>
       Future<void>.delayed(duration);

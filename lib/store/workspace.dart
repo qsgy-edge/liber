@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'database.dart';
 import 'manifest.dart';
 import 'space_store.dart';
 
@@ -16,7 +15,12 @@ import 'space_store.dart';
 /// the workspace reopens the same files, which is what makes a space an
 /// isolated unit (`docs/user-data-contract.md` D5, D9).
 class Workspace {
-  Workspace._(this.root, this.manifest);
+  Workspace._(
+    this.root,
+    this.manifest,
+    this._linuxWebViewProfiles,
+    this._retireLinuxWebViewProfile,
+  );
 
   static const defaultSpaceId = WorkspaceManifest.defaultSpaceId;
   static const manifestFileName = 'manifest.json';
@@ -25,6 +29,9 @@ class Workspace {
 
   final Directory root;
   WorkspaceManifest manifest;
+  final bool _linuxWebViewProfiles;
+  final Future<void> Function(LinuxWebViewProfileRef)?
+  _retireLinuxWebViewProfile;
   final List<SpaceStore> _openStores = <SpaceStore>[];
 
   /// The legacy Windows directory, also available to standalone Dart callers.
@@ -39,13 +46,23 @@ class Workspace {
   }
 
   /// Opens the workspace under [root] ([defaultRoot] when omitted), creating
-  /// the manifest on first run.
-  static Future<Workspace> open({Directory? root}) async {
+  /// the manifest on first run. Enable [linuxWebViewProfiles] for an owned
+  /// Linux installation, including launches that only allow in-memory WebViews.
+  static Future<Workspace> open({
+    Directory? root,
+    bool linuxWebViewProfiles = false,
+    Future<void> Function(LinuxWebViewProfileRef)? retireLinuxWebViewProfile,
+  }) async {
     final directory = root ?? defaultRoot();
     await directory.create(recursive: true);
     final file = File(_join(directory.path, manifestFileName));
     if (!await file.exists()) {
-      final workspace = Workspace._(directory, WorkspaceManifest.initial());
+      final workspace = Workspace._(
+        directory,
+        WorkspaceManifest.initial(),
+        linuxWebViewProfiles,
+        retireLinuxWebViewProfile,
+      );
       await workspace._saveManifest();
       return workspace;
     }
@@ -53,7 +70,12 @@ class Workspace {
     if (decoded is! Map<String, Object?>) {
       throw const FormatException('manifest.json 格式错误');
     }
-    return Workspace._(directory, WorkspaceManifest.fromJson(decoded));
+    return Workspace._(
+      directory,
+      WorkspaceManifest.fromJson(decoded),
+      linuxWebViewProfiles,
+      retireLinuxWebViewProfile,
+    );
   }
 
   File get manifestFile => File(_join(root.path, manifestFileName));
@@ -93,9 +115,11 @@ class Workspace {
     }
     final directory = spaceDirectory(spaceId);
     await directory.create(recursive: true);
-    final store = SpaceStore(
-      SpaceDatabase.file(databaseFile(spaceId)),
+    final store = SpaceStore.file(
+      databaseFile(spaceId),
       spaceId: spaceId,
+      linuxWebViewProfiles: _linuxWebViewProfiles,
+      retireLinuxWebViewProfile: _retireLinuxWebViewProfile,
     );
     _openStores.add(store);
     return store;

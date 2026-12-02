@@ -9,37 +9,37 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T06:57:14.644172Z",
-  "completedAtUtc": "2026-09-24T06:57:19.643781Z",
+  "startedAtUtc": "2026-12-02T04:57:42.858115Z",
+  "completedAtUtc": "2026-12-02T04:57:47.671516Z",
   "device": {
     "manufacturer": "Microsoft",
     "model": "Windows 11 Pro",
     "device": "LAPTOP-KB55HTI0",
-    "windowsBuild": "10.0.28020",
+    "windowsBuild": "10.0.28120",
     "displayVersion": "26H1",
-    "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+    "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
   },
   "runtime": {
     "webViewPackage": "Microsoft.Web.WebView2",
-    "webViewVersion": "155.0.0.0",
-    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+    "webViewVersion": "158.0.0.0",
+    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": [
     {
-      "responseUrl": "http://127.0.0.1:59910/cookie",
+      "responseUrl": "http://127.0.0.1:54769/cookie",
       "responseCode": 200,
       "responseBody": "<html><head></head><body><main id=\"oracle\">cookie</main><script>document.cookie='js=from-js; Path=/'</script></body></html>",
       "priorResponseCode": null
     },
     {
-      "responseUrl": "http://127.0.0.1:59910/echo",
+      "responseUrl": "http://127.0.0.1:54769/echo",
       "responseCode": 200,
       "responseBody": "<html><head></head><body>echo</body></html>",
       "priorResponseCode": null
     }
   ],
-  "cookieStore": "sid=from-page; js=from-js",
+  "cookieStore": "js=from-js; sid=from-page",
   "durableCookieStore": "sid=from-page; js=from-js",
   "echoCookie": "sid=from-page; js=from-js",
   "requests": [
@@ -47,9 +47,9 @@
       "method": "GET",
       "target": "/cookie",
       "headers": {
-        "host": "127.0.0.1:59910",
+        "host": "127.0.0.1:54769",
         "connection": "keep-alive",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": "\"Windows\"",
         "x-wayfinder": "wv07",
@@ -64,37 +64,37 @@
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
       },
       "body": "",
-      "startedAtElapsedMs": 1131
+      "startedAtElapsedMs": 981
     },
     {
       "method": "GET",
       "target": "/favicon.ico",
       "headers": {
-        "host": "127.0.0.1:59910",
+        "host": "127.0.0.1:54769",
         "connection": "keep-alive",
         "sec-ch-ua-platform": "\"Windows\"",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
         "sec-fetch-site": "same-origin",
         "sec-fetch-mode": "no-cors",
         "sec-fetch-dest": "image",
-        "referer": "http://127.0.0.1:59910/cookie",
+        "referer": "http://127.0.0.1:54769/cookie",
         "accept-encoding": "gzip, deflate, br, zstd",
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
         "cookie": "sid=from-page; js=from-js"
       },
       "body": "",
-      "startedAtElapsedMs": 1226
+      "startedAtElapsedMs": 1054
     },
     {
       "method": "GET",
       "target": "/echo",
       "headers": {
-        "host": "127.0.0.1:59910",
+        "host": "127.0.0.1:54769",
         "connection": "keep-alive",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": "\"Windows\"",
         "upgrade-insecure-requests": "1",
@@ -109,7 +109,7 @@
         "cookie": "sid=from-page; js=from-js"
       },
       "body": "",
-      "startedAtElapsedMs": 3284
+      "startedAtElapsedMs": 3254
     }
   ],
   "checks": {
@@ -131,7 +131,7 @@
   "executionVerdict": "pass",
   "restart": {
     "response": {
-      "responseUrl": "http://127.0.0.1:59910/echo",
+      "responseUrl": "http://127.0.0.1:54769/echo",
       "responseCode": 200,
       "responseBody": "<html><head></head><body>echo</body></html>",
       "priorResponseCode": null
@@ -144,9 +144,9 @@
         "method": "GET",
         "target": "/echo",
         "headers": {
-          "host": "127.0.0.1:59910",
+          "host": "127.0.0.1:54769",
           "connection": "keep-alive",
-          "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+          "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
           "sec-ch-ua-mobile": "?0",
           "sec-ch-ua-platform": "\"Windows\"",
           "upgrade-insecure-requests": "1",
@@ -160,28 +160,28 @@
           "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
         },
         "body": "",
-        "startedAtElapsedMs": 797
+        "startedAtElapsedMs": 705
       },
       {
         "method": "GET",
         "target": "/favicon.ico",
         "headers": {
-          "host": "127.0.0.1:59910",
+          "host": "127.0.0.1:54769",
           "connection": "keep-alive",
           "sec-ch-ua-platform": "\"Windows\"",
           "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-          "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+          "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
           "sec-ch-ua-mobile": "?0",
           "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
           "sec-fetch-site": "same-origin",
           "sec-fetch-mode": "no-cors",
           "sec-fetch-dest": "image",
-          "referer": "http://127.0.0.1:59910/echo",
+          "referer": "http://127.0.0.1:54769/echo",
           "accept-encoding": "gzip, deflate, br, zstd",
           "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
         },
         "body": "",
-        "startedAtElapsedMs": 898
+        "startedAtElapsedMs": 767
       }
     ],
     "checks": {
@@ -191,22 +191,22 @@
       "webViewCompletionOverwritesStoreWithEmptyNativeCookie": true
     }
   },
-  "restartCompletedAtUtc": "2026-09-24T06:57:58.068828Z",
+  "restartCompletedAtUtc": "2026-12-02T04:59:32.239521Z",
   "restartProvenance": {
     "device": {
       "manufacturer": "Microsoft",
       "model": "Windows 11 Pro",
       "device": "LAPTOP-KB55HTI0",
-      "windowsBuild": "10.0.28020",
+      "windowsBuild": "10.0.28120",
       "displayVersion": "26H1",
-      "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+      "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
     },
     "runtime": {
       "webViewPackage": "Microsoft.Web.WebView2",
-      "webViewVersion": "155.0.0.0",
-      "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+      "webViewVersion": "158.0.0.0",
+      "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
       "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
     },
-    "startedAtUtc": "2026-09-24T06:57:54.803894Z"
+    "startedAtUtc": "2026-12-02T04:59:29.251140Z"
   }
 }

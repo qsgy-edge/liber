@@ -264,6 +264,12 @@ abstract class AppLocalizations {
   /// **'正在打开空间存储…'**
   String get openingSpaceStore;
 
+  /// No description provided for @installationAlreadyOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'这套 Liber 数据已在另一个实例中打开。'**
+  String get installationAlreadyOpen;
+
   /// No description provided for @spaceStoreUnavailable.
   ///
   /// In zh, this message translates to:

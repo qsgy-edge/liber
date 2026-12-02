@@ -9,24 +9,24 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T06:59:34.699132Z",
-  "completedAtUtc": "2026-09-24T07:00:07.635275Z",
+  "startedAtUtc": "2026-12-02T05:03:18.331380Z",
+  "completedAtUtc": "2026-12-02T05:03:52.082369Z",
   "device": {
     "manufacturer": "Microsoft",
     "model": "Windows 11 Pro",
     "device": "LAPTOP-KB55HTI0",
-    "windowsBuild": "10.0.28020",
+    "windowsBuild": "10.0.28120",
     "displayVersion": "26H1",
-    "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+    "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
   },
   "runtime": {
     "webViewPackage": "Microsoft.Web.WebView2",
-    "webViewVersion": "155.0.0.0",
-    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+    "webViewVersion": "158.0.0.0",
+    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": {
-    "durationMs": 32640,
+    "durationMs": 33081,
     "error": {
       "type": "SourceWebViewJsTimeout",
       "message": "js执行超时"

@@ -69,6 +69,53 @@ export PATH="$HOME/.local/share/liber/flutter-3.44.6/bin:$HOME/.cargo/bin:$PATH"
 This affects only that shell; it does not edit shell startup files. The script is
 not run by CI or as part of a lane.
 
+The Linux runner can build the hidden Book Source WebView when pkg-config
+finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
+`libwebkit2gtk-4.1-dev` on Ubuntu). A build with the adapter requires the system
+WebKitGTK runtime; it is not bundled. Without the development package, the app
+shell still builds, rendered requests and browser verification hatches
+(`startBrowser`, `startBrowserAwait`, `openUrl`) report
+`SourceWebViewUnavailable` without minting a profile, and
+`getVerificationCode` stays available.
+Saved sources keep separate WebKit state within each space. On the qualified
+native Ubuntu 26.04 ARM64 runtime (WebKitGTK `2.52.6-0ubuntu0.26.04.2` and its
+verified launch helpers), Liber can reuse that state after restart if its
+systemd user scope is verified. An older active scope blocks opening the same
+installation. When using persistent WebKit state, quit Liber and wait for its
+WebKit background processes to exit before upgrading WebKitGTK, including through
+automatic updates. Unqualified runtimes use memory only and leave existing
+on-disk WebKit profiles untouched, including after an upgrade.
+
+Unsaved trials use a separate ephemeral context. Both hidden loads and visible
+GTK browser verification pages reject invalid TLS certificates by default and
+honor per-source, per-host exceptions confirmed through the shared Flutter
+dialog (ADR 0011 §5; headless loads remain fail-closed without prompting UI).
+Visible Linux verification pages (`startBrowser`, `startBrowserAwait`,
+`openUrl`) open in an independent top-level GTK WebKitGTK window sharing the
+source's profile rather than launching an external browser (ADR 0011 §4).
+Non-UTF-8 inline HTML remains unsupported on Linux.
+
+With system `libpcre2-8` 10.42 or newer at build time, Linux also supports one
+nonblank `sourceRegex` or `overrideUrlRegex` on a direct HTTP(S) GET without
+inline HTML or supplied sniffer JavaScript. Without PCRE2, sniffers fail with
+`snifferUnavailable`; DOM and JavaScript rendering still work. A sniffer matches
+the whole callback URL, including any query, using non-JIT PCRE2 syntax (not
+Kotlin regex parity). Resource matching observes resource starts without
+intercepting or refetching requests. Override matching vetoes eligible link and
+script navigation actions synchronously after the initial document commits;
+redirect, form, history, and reload actions are not matched. A match returns the
+input URL and a synthetic 200 with the matched URL as its body, without a prior
+response. A load without a match never falls back to DOM; it retains the existing
+deadline, cancellation, and load failures.
+
+The sniffer caps patterns at 4096 UTF-8 bytes and 32 nested groups, candidate
+URLs at 8192 UTF-8 bytes, and each operation at 256 eligible match attempts.
+Each match uses PCRE2's 10,000 match-limit units, a depth limit of 128 backtracking
+frames, and a 256 KiB match-heap limit; these are not wall-clock guarantees.
+An exhausted matching budget fails with `snifferLimit`; in override mode that
+candidate is vetoed before the wire rather than allowed as a nonmatch. Linux
+native compatibility still requires independent execution.
+
 ```bash
 flutter pub get --enforce-lockfile
 flutter run -d windows          # the application
@@ -89,6 +136,12 @@ relocations, conflict choices, and explicit external/backup book relinking keep
 book IDs, shelf membership, and progress under
 [`docs/user-data-contract.md`](docs/user-data-contract.md) and
 [ADR 0006](docs/adr/0006-own-user-data-through-versioned-contracts.md).
+
+On Linux, quit Liber and wait for its WebKit background processes to exit before
+manually moving, renaming, or replacing the installation data directory or any
+of its parent directories. The app's single-instance lock does not prevent these
+filesystem operations. In **Migration**, you can select a Legado backup ZIP from
+another folder and import it into the current space without restarting Liber.
 
 `pubspec.lock` records the host each package came from. This project resolves
 against the mirror `https://pub.flutter-io.cn`, and CI sets the same

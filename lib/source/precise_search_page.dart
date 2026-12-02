@@ -396,14 +396,15 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
   Future<void> _readSources(int generation, String? group) async {
     try {
       final store = widget.service.store;
-      final stored = await store.allSources();
+      final stored = await store.sourceSnapshots();
       // Keep #114's raw-vs-typed authority exactly as ShelfService.sources
       // does, and use the store's already normalized group membership.
       final loaded = [
-        for (final source in stored)
+        for (final snapshot in stored)
           ImportedBookSource(
-            id: source.bookSourceUrl,
-            data: bookSourceJson(source),
+            id: snapshot.row.bookSourceUrl,
+            data: bookSourceJson(snapshot.row),
+            linuxWebViewLease: snapshot.webViewLease,
           ),
       ];
       final enabled = [
@@ -411,9 +412,9 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
           if (source.data['enabled'] != false) source,
       ];
       final groupsBySource = {
-        for (final source in stored)
-          source.bookSourceUrl: (jsonDecode(source.groupNames) as List)
-              .cast<String>(),
+        for (final snapshot in stored)
+          snapshot.row.bookSourceUrl:
+              (jsonDecode(snapshot.row.groupNames) as List).cast<String>(),
       };
       final groups =
           enabled
@@ -483,7 +484,7 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
   /// could not be shown. [search]'s `isCancelled` stops a run at its next
   /// source, and this refuses the call even if some path reaches it.
   BookSourcePipeline _openPipeline(
-    Map<String, dynamic> source, {
+    ImportedBookSource snapshot, {
     bool deferEntityVariables = false,
   }) {
     if (!mounted) {
@@ -493,12 +494,13 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
         ? (widget.openDeferredPipeline ?? widget.openPipeline)
         : widget.openPipeline;
     final pipeline =
-        injected?.call(source) ??
+        injected?.call(snapshot.data) ??
         openBookSourcePipeline(
-          source,
+          snapshot.data,
           widget.transport ?? HttpSourceTransport(store: widget.service.store),
           hostState: widget.service.hostState,
           androidId: widget.service.androidId,
+          linuxWebViewLease: snapshot.linuxWebViewLease,
           deferEntityVariables: deferEntityVariables,
           onHostMessage: _showHostNotice,
         );
@@ -589,7 +591,7 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
     // detail page whose rules write book variables, and no candidate has been
     // accepted yet, so it runs through the deferred factory like the details
     // preview (#132). A plain search keeps the ordinary factory.
-    final BookSourcePipeline Function(Map<String, dynamic>) openSearch =
+    final BookSourcePipeline Function(ImportedBookSource) openSearch =
         widget.switchBook == null
         ? _openPipeline
         : (source) => _openPipeline(source, deferEntityVariables: true);
@@ -765,7 +767,10 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
   }) async {
     final l10n = AppLocalizations.of(context);
     final book = widget.switchBook;
-    final pipeline = _openPipeline(hit.source, deferEntityVariables: true);
+    final pipeline = _openPipeline(
+      hit.sourceSnapshot,
+      deferEntityVariables: true,
+    );
     Future<T> run<T>(Future<T> Function() analysis) =>
         withTlsExceptionConfirmation<T>(
           context: context,
@@ -1027,6 +1032,7 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
         MaterialPageRoute(
           builder: (_) => HtmlSourceBrowser(
             source: hit.source,
+            linuxWebViewLease: hit.sourceSnapshot.linuxWebViewLease,
             keyword: '',
             directBook: hit.book,
             service: widget.service,
@@ -1045,7 +1051,10 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
       error = null;
       status = l10n.readingSourceToc(hit.sourceName);
     });
-    final pipeline = _openPipeline(hit.source, deferEntityVariables: true);
+    final pipeline = _openPipeline(
+      hit.sourceSnapshot,
+      deferEntityVariables: true,
+    );
     try {
       final candidate = widget.service.associationCandidate(
         book,

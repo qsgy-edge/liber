@@ -89,6 +89,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get openingSpaceStore => '正在打开空间存储…';
 
   @override
+  String get installationAlreadyOpen => '这套 Liber 数据已在另一个实例中打开。';
+
+  @override
   String spaceStoreUnavailable(String error) {
     return '空间存储不可用：$error';
   }
@@ -1361,6 +1364,9 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
   String get openingSpaceStore => '正在打開空間存儲…';
 
   @override
+  String get installationAlreadyOpen => '這套 Liber 資料已在另一個實例中開啟。';
+
+  @override
   String spaceStoreUnavailable(String error) {
     return '空間存儲不可用：$error';
   }
@@ -2631,6 +2637,9 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
 
   @override
   String get openingSpaceStore => '正在開啟空間儲存…';
+
+  @override
+  String get installationAlreadyOpen => '這套 Liber 資料已在另一個執行個體中開啟。';
 
   @override
   String spaceStoreUnavailable(String error) {

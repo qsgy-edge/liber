@@ -17,7 +17,9 @@ a transaction. `drift` owns the schema as its source of truth, and `drift_dev sc
 dump`/`schema steps` generate the migration verification tests — which matters because no
 automated test can click a Windows GUI, so a wrong migration must fail in CI rather than in
 a user's library. Native SQLite arrives through `package:sqlite3` v3 hooks;
-`sqlite3_flutter_libs` is end-of-life and must not be added.
+`sqlite3_flutter_libs` is end-of-life and must not be added. Linux WebKit's per-source
+website data is engine-owned within the same space directory (ADR 0011 §4). Space cleanup
+and any future private-space encryption must cover those files as well as `data.db`.
 
 **Identity.** A minted, space-local `id` is the primary key; `(sourceRef, sourceBookUrl)` is
 what import and re-search match on; `(name, author)` is only ever a hint, never a silent

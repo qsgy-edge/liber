@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_service.dart';
+import 'package:liber/source/book_source_webview_adapter.dart';
 import 'package:liber/source/html_source_pipeline.dart';
+import 'package:liber/source/http_source_transport.dart';
 import 'package:liber/source/json_source_pipeline.dart';
 import 'package:liber/source/native_library.dart';
 import 'package:liber/source/source_url_rules.dart';
@@ -100,7 +104,9 @@ void main() {
     // Strict JSON reads the object the brace scan frames, and when that frame
     // lands inside the value instead (`'a}b'`), the lenient reader takes the
     // whole remainder and stops after the object itself — so `webView` survives.
-    final braceInValue = splitSourceUrlOptions("/s,{'body': 'a}b', webView:true}");
+    final braceInValue = splitSourceUrlOptions(
+      "/s,{'body': 'a}b', webView:true}",
+    );
     expect(braceInValue.path, '/s');
     expect(braceInValue.options.body, 'a}b');
     expect(braceInValue.options.webView, isTrue);
@@ -111,10 +117,7 @@ void main() {
       () => splitSourceUrlOptions('/s,{unknown:1}'),
       throwsUnsupportedError,
     );
-    expect(
-      () => splitSourceUrlOptions('/s,{webJs:1}'),
-      throwsFormatException,
-    );
+    expect(() => splitSourceUrlOptions('/s,{webJs:1}'), throwsFormatException);
   });
 
   test('an address text splits into its request target', () {
@@ -124,86 +127,100 @@ void main() {
     );
     expect(sourceUrlTargetOf('https://a.test/c/1'), 'https://a.test/c/1');
     expect(sourceUrlTargetOf('/c/1,{"method":'), '/c/1');
-    expect(
-      sourceUrlOptionTailOf('/c/1,{"webView":true}'),
-      ',{"webView":true}',
-    );
+    expect(sourceUrlOptionTailOf('/c/1,{"webView":true}'), ',{"webView":true}');
     expect(sourceUrlOptionTailOf('/c/1'), '');
   });
 
-  test('the WebView options are parsed the way the frozen UrlOption reads them', () {
-    // Frozen `useWebView()`: null, "", false and "false" are false, everything
-    // else is true.
-    expect(splitSourceUrlOptions('/s').options.webView, isFalse);
-    expect(splitSourceUrlOptions('/s,{}').options.webView, isFalse);
-    for (final value in ['null', '""', 'false', '"false"']) {
+  test(
+    'the WebView options are parsed the way the frozen UrlOption reads them',
+    () {
+      // Frozen `useWebView()`: null, "", false and "false" are false, everything
+      // else is true.
+      expect(splitSourceUrlOptions('/s').options.webView, isFalse);
+      expect(splitSourceUrlOptions('/s,{}').options.webView, isFalse);
+      for (final value in ['null', '""', 'false', '"false"']) {
+        expect(
+          splitSourceUrlOptions('/s,{"webView":$value}').options.webView,
+          isFalse,
+          reason: 'webView:$value',
+        );
+      }
+      for (final value in ['true', '"true"', '1']) {
+        expect(
+          splitSourceUrlOptions('/s,{"webView":$value}').options.webView,
+          isTrue,
+          reason: 'webView:$value',
+        );
+      }
+      // Frozen `setWebJs()`: blank is null, anything else is kept verbatim.
+      expect(splitSourceUrlOptions('/s').options.webJs, isNull);
+      expect(splitSourceUrlOptions('/s,{"webJs":""}').options.webJs, isNull);
+      expect(splitSourceUrlOptions('/s,{"webJs":"  "}').options.webJs, isNull);
       expect(
-        splitSourceUrlOptions('/s,{"webView":$value}').options.webView,
-        isFalse,
-        reason: 'webView:$value',
+        splitSourceUrlOptions('/s,{"webJs":"document.title"}').options.webJs,
+        'document.title',
       );
-    }
-    for (final value in ['true', '"true"', '1']) {
       expect(
-        splitSourceUrlOptions('/s,{"webView":$value}').options.webView,
-        isTrue,
-        reason: 'webView:$value',
+        () => splitSourceUrlOptions('/s,{"webJs":1}'),
+        throwsFormatException,
       );
-    }
-    // Frozen `setWebJs()`: blank is null, anything else is kept verbatim.
-    expect(splitSourceUrlOptions('/s').options.webJs, isNull);
-    expect(splitSourceUrlOptions('/s,{"webJs":""}').options.webJs, isNull);
-    expect(
-      splitSourceUrlOptions('/s,{"webJs":"  "}').options.webJs,
-      isNull,
-    );
-    expect(
-      splitSourceUrlOptions('/s,{"webJs":"document.title"}').options.webJs,
-      'document.title',
-    );
-    expect(
-      () => splitSourceUrlOptions('/s,{"webJs":1}'),
-      throwsFormatException,
-    );
-    // Frozen `max(0, getWebViewDelayTime() ?: 0)`: a malformed value disables the
-    // delay instead of failing the request.
-    expect(splitSourceUrlOptions('/s').options.webViewDelayTime, 0);
-    expect(
-      splitSourceUrlOptions('/s,{"webViewDelayTime":250}').options.webViewDelayTime,
-      250,
-    );
-    expect(
-      splitSourceUrlOptions('/s,{"webViewDelayTime":"250"}').options.webViewDelayTime,
-      250,
-    );
-    expect(
-      splitSourceUrlOptions('/s,{"webViewDelayTime":-5}').options.webViewDelayTime,
-      0,
-    );
-    expect(
-      splitSourceUrlOptions('/s,{"webViewDelayTime":"nope"}').options.webViewDelayTime,
-      0,
-    );
-  });
+      // Frozen `max(0, getWebViewDelayTime() ?: 0)`: a malformed value disables the
+      // delay instead of failing the request.
+      expect(splitSourceUrlOptions('/s').options.webViewDelayTime, 0);
+      expect(
+        splitSourceUrlOptions(
+          '/s,{"webViewDelayTime":250}',
+        ).options.webViewDelayTime,
+        250,
+      );
+      expect(
+        splitSourceUrlOptions(
+          '/s,{"webViewDelayTime":"250"}',
+        ).options.webViewDelayTime,
+        250,
+      );
+      expect(
+        splitSourceUrlOptions(
+          '/s,{"webViewDelayTime":-5}',
+        ).options.webViewDelayTime,
+        0,
+      );
+      expect(
+        splitSourceUrlOptions(
+          '/s,{"webViewDelayTime":"nope"}',
+        ).options.webViewDelayTime,
+        0,
+      );
+    },
+  );
 
-  test('the charset option is parsed the way the frozen UrlOption reads it', () {
-    expect(splitSourceUrlOptions('/s,{"charset":"gbk"}').options.charset, 'gbk');
-    expect(
-      splitSourceUrlOptions('/s,{"charset":"escape"}').options.charset,
-      'escape',
-    );
-    // Frozen `setCharset`: null and blank are the default branch.
-    expect(splitSourceUrlOptions('/s,{"charset":""}').options.charset, isNull);
-    expect(
-      splitSourceUrlOptions('/s,{"charset":"   "}').options.charset,
-      isNull,
-    );
-    expect(splitSourceUrlOptions('/s').options.charset, isNull);
-    expect(
-      () => splitSourceUrlOptions('/s,{"charset":1}'),
-      throwsFormatException,
-    );
-  });
+  test(
+    'the charset option is parsed the way the frozen UrlOption reads it',
+    () {
+      expect(
+        splitSourceUrlOptions('/s,{"charset":"gbk"}').options.charset,
+        'gbk',
+      );
+      expect(
+        splitSourceUrlOptions('/s,{"charset":"escape"}').options.charset,
+        'escape',
+      );
+      // Frozen `setCharset`: null and blank are the default branch.
+      expect(
+        splitSourceUrlOptions('/s,{"charset":""}').options.charset,
+        isNull,
+      );
+      expect(
+        splitSourceUrlOptions('/s,{"charset":"   "}').options.charset,
+        isNull,
+      );
+      expect(splitSourceUrlOptions('/s').options.charset, isNull);
+      expect(
+        () => splitSourceUrlOptions('/s,{"charset":1}'),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('the escape charset uses the frozen EncoderUtils.escape', () async {
     // `EncoderUtils.kt:11-28`: letters and digits stay, everything else is `%`
@@ -217,10 +234,7 @@ void main() {
     // A query under `escape` drops to the same field loop a form body uses, so
     // `=` and `&` keep their meaning and each side is escaped (`AnalyzeUrl.kt:294-334`).
     expect(
-      await encodeSourceQuery(
-        'http://a/b?q=中 文&n=1',
-        charset: 'escape',
-      ),
+      await encodeSourceQuery('http://a/b?q=中 文&n=1', charset: 'escape'),
       'http://a/b?q=%u4e2d%20%u6587&n=1',
     );
     // An already-escaped value is re-escaped, because `escape` disables the
@@ -231,31 +245,34 @@ void main() {
     );
   });
 
-  test('a named charset encodes the request the way the frozen encoder does', () async {
-    // `URLEncoder.encode(value, charset)` for a form body: the charset's bytes
-    // as uppercase `%XX`, spaces as `+`, `*-._` kept (`AnalyzeUrl.kt:318-328`).
-    final form = await sourceRequestShape(
-      const SourceUrlOptions(method: 'POST', body: 'k=中', charset: 'gbk'),
-      const {},
-    );
-    expect(form.body, 'k=%D6%D0');
+  test(
+    'a named charset encodes the request the way the frozen encoder does',
+    () async {
+      // `URLEncoder.encode(value, charset)` for a form body: the charset's bytes
+      // as uppercase `%XX`, spaces as `+`, `*-._` kept (`AnalyzeUrl.kt:318-328`).
+      final form = await sourceRequestShape(
+        const SourceUrlOptions(method: 'POST', body: 'k=中', charset: 'gbk'),
+        const {},
+      );
+      expect(form.body, 'k=%D6%D0');
 
-    // The query path uses the frozen `queryEncoder`, which keeps the mask
-    // characters and writes the charset's bytes as uppercase `%XX`.
-    expect(
-      await encodeSourceQuery('http://a/b?q=中 文', charset: 'gbk'),
-      'http://a/b?q=%D6%D0%20%CE%C4',
-    );
-    // The already-encoded check stays on for a named charset.
-    expect(
-      await encodeSourceQuery('http://a/b?q=%D6%D0', charset: 'gbk'),
-      'http://a/b?q=%D6%D0',
-    );
-    expect(
-      () => encodeSourceQuery('http://a/b?q=x', charset: 'no-such-charset'),
-      throwsUnsupportedError,
-    );
-  });
+      // The query path uses the frozen `queryEncoder`, which keeps the mask
+      // characters and writes the charset's bytes as uppercase `%XX`.
+      expect(
+        await encodeSourceQuery('http://a/b?q=中 文', charset: 'gbk'),
+        'http://a/b?q=%D6%D0%20%CE%C4',
+      );
+      // The already-encoded check stays on for a named charset.
+      expect(
+        await encodeSourceQuery('http://a/b?q=%D6%D0', charset: 'gbk'),
+        'http://a/b?q=%D6%D0',
+      );
+      expect(
+        () => encodeSourceQuery('http://a/b?q=x', charset: 'no-such-charset'),
+        throwsUnsupportedError,
+      );
+    },
+  );
 
   test('POST request shapes mirror the frozen body selection', () async {
     final plain = await sourceRequestShape(const SourceUrlOptions(), const {});
@@ -329,45 +346,42 @@ void main() {
     });
   });
 
-  test(
-    'a js option whose script answers nothing keeps the URL (#94)',
-    () async {
-      // The frozen `AnalyzeUrl.kt:238-242` assigns the option script's result to
-      // the URL only when the result is not null. A real source's search, detail
-      // and TOC addresses carry `,{"js":"java.toast('…')"}` — a script that only
-      // shows a notice — and stringifying that nothing into `'null'` sent the
-      // request to `/null` (a 404), which is what the operator's search hit.
-      final transport = RecordingHttpTransport({
-        '/search':
-            '<div class="container"><div class="item"><div class="itemtxt">'
-            '<h3><a href="/book/1">书</a></h3></div></div></div>',
-      });
-      final source = <String, dynamic>{
-        'bookSourceUrl': 'http://source.test',
-        'searchUrl':
-            r'/search?keyword={{key}}&page={{page}},'
-            r'''{"js":"java.toast('正在搜索中，请稍等！');"}''',
-        'ruleSearch': {
-          'bookList': '@CSS:.item',
-          'name': '@CSS:h3 a@text',
-          'bookUrl': '@CSS:h3 a@href',
-        },
-      };
-      final hits = await HtmlSourcePipeline(source, transport).search('书');
-      expect(hits.single.title, '书');
-      expect(transport.requests, hasLength(1));
-      expect(
-        transport.requests.single.url.toString(),
-        isNot(contains('/null')),
-        reason: 'the toast-only script must not replace the URL',
-      );
-      expect(
-        transport.requests.single.url.path,
-        '/search',
-        reason: 'the address the rule wrote stands',
-      );
-    },
-  );
+  test('a js option whose script answers nothing keeps the URL (#94)', () async {
+    // The frozen `AnalyzeUrl.kt:238-242` assigns the option script's result to
+    // the URL only when the result is not null. A real source's search, detail
+    // and TOC addresses carry `,{"js":"java.toast('…')"}` — a script that only
+    // shows a notice — and stringifying that nothing into `'null'` sent the
+    // request to `/null` (a 404), which is what the operator's search hit.
+    final transport = RecordingHttpTransport({
+      '/search':
+          '<div class="container"><div class="item"><div class="itemtxt">'
+          '<h3><a href="/book/1">书</a></h3></div></div></div>',
+    });
+    final source = <String, dynamic>{
+      'bookSourceUrl': 'http://source.test',
+      'searchUrl':
+          r'/search?keyword={{key}}&page={{page}},'
+          r'''{"js":"java.toast('正在搜索中，请稍等！');"}''',
+      'ruleSearch': {
+        'bookList': '@CSS:.item',
+        'name': '@CSS:h3 a@text',
+        'bookUrl': '@CSS:h3 a@href',
+      },
+    };
+    final hits = await HtmlSourcePipeline(source, transport).search('书');
+    expect(hits.single.title, '书');
+    expect(transport.requests, hasLength(1));
+    expect(
+      transport.requests.single.url.toString(),
+      isNot(contains('/null')),
+      reason: 'the toast-only script must not replace the URL',
+    );
+    expect(
+      transport.requests.single.url.path,
+      '/search',
+      reason: 'the address the rule wrote stands',
+    );
+  });
 
   test('JSON options carry a structured body on the search stage', () async {
     final transport = RecordingHttpTransport({
@@ -444,43 +458,45 @@ void main() {
     expect(json.requests.single.headers['flag'], 'true');
   });
 
-  test('a header rule that is not a JSON map sends no source headers (#83)',
-      () async {
-    // The frozen answers no headers for a rule it cannot read (lenient Gson,
-    // every failure caught), so the source runs with the request carrying none
-    // of the rule's headers instead of being refused before the request.
-    final html = RecordingHttpTransport({
-      '/search': '<div class="item"><h3><a href="/book/">书</a></h3></div>',
-    });
-    final hits = await HtmlSourcePipeline(<String, dynamic>{
-      'bookSourceUrl': 'http://source.test',
-      'header': 'User-Agent: x',
-      'searchUrl': '/search?key={{key}}',
-      'ruleSearch': {
-        'bookList': '@CSS:.item',
-        'name': '@CSS:h3 a@text',
-        'bookUrl': '@CSS:h3 a@href',
-      },
-    }, html).search('书');
-    expect(hits.single.title, '书');
-    expect(html.requests.single.headers, isEmpty);
+  test(
+    'a header rule that is not a JSON map sends no source headers (#83)',
+    () async {
+      // The frozen answers no headers for a rule it cannot read (lenient Gson,
+      // every failure caught), so the source runs with the request carrying none
+      // of the rule's headers instead of being refused before the request.
+      final html = RecordingHttpTransport({
+        '/search': '<div class="item"><h3><a href="/book/">书</a></h3></div>',
+      });
+      final hits = await HtmlSourcePipeline(<String, dynamic>{
+        'bookSourceUrl': 'http://source.test',
+        'header': 'User-Agent: x',
+        'searchUrl': '/search?key={{key}}',
+        'ruleSearch': {
+          'bookList': '@CSS:.item',
+          'name': '@CSS:h3 a@text',
+          'bookUrl': '@CSS:h3 a@href',
+        },
+      }, html).search('书');
+      expect(hits.single.title, '书');
+      expect(html.requests.single.headers, isEmpty);
 
-    final json = RecordingHttpTransport({
-      '/search': '{"items":[{"name":"标题","url":"/d"}]}',
-    });
-    final jsonHits = await JsonSourcePipeline(<String, dynamic>{
-      'bookSourceUrl': 'http://source.test',
-      'header': 'not json',
-      'searchUrl': '/search?key={{key}}',
-      'ruleSearch': {
-        'bookList': r'$.items',
-        'name': r'$.name',
-        'bookUrl': r'$.url',
-      },
-    }, json).search('书');
-    expect(jsonHits.single.title, '标题');
-    expect(json.requests.single.headers, isEmpty);
-  });
+      final json = RecordingHttpTransport({
+        '/search': '{"items":[{"name":"标题","url":"/d"}]}',
+      });
+      final jsonHits = await JsonSourcePipeline(<String, dynamic>{
+        'bookSourceUrl': 'http://source.test',
+        'header': 'not json',
+        'searchUrl': '/search?key={{key}}',
+        'ruleSearch': {
+          'bookList': r'$.items',
+          'name': r'$.name',
+          'bookUrl': r'$.url',
+        },
+      }, json).search('书');
+      expect(jsonHits.single.title, '标题');
+      expect(json.requests.single.headers, isEmpty);
+    },
+  );
 
   test('directory page options reach the following request', () async {
     final transport = RecordingHttpTransport({
@@ -512,6 +528,146 @@ void main() {
     expect(toc.url.toString(), 'http://source.test/toc');
     expect(toc.headers, {'X-Page': '1'});
   });
+
+  test(
+    'webView POST bootstrap aligns Content-Type without breaking non-webView',
+    () async {
+      for (final headers in [
+        const {'Content-Type': 'application/json'},
+        const {'content-type': 'application/json'},
+      ]) {
+        final webViewJson = await sourceRequestShape(
+          const SourceUrlOptions(
+            method: 'POST',
+            body: '{"key":"value"}',
+            webView: true,
+          ),
+          headers,
+        );
+        expect(webViewJson.method, 'POST');
+        expect(webViewJson.body, '{"key":"value"}');
+        expect(webViewJson.headers, {
+          'Content-Type': 'application/json; charset=UTF-8',
+        });
+      }
+
+      final plainJson = await sourceRequestShape(
+        const SourceUrlOptions(method: 'POST', body: '{"key":"value"}'),
+        const {'Content-Type': 'application/json'},
+      );
+      expect(plainJson.headers, isEmpty);
+
+      final plainXml = await sourceRequestShape(
+        const SourceUrlOptions(method: 'POST', body: '<x/>'),
+        const {'Content-Type': 'application/xml'},
+      );
+      expect(plainXml.headers, isEmpty);
+
+      final webViewForm = await sourceRequestShape(
+        const SourceUrlOptions(method: 'POST', body: 'a=1&b=中', webView: true),
+        const {},
+      );
+      expect(webViewForm.body, 'a=1&b=%E4%B8%AD');
+      expect(webViewForm.headers, {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      });
+
+      expect(
+        mergeSourceRequestHeaders(
+          const {'X-Wayfinder': 'wv02', 'content-type': 'application/json'},
+          const {'Content-Type': 'application/json; charset=UTF-8'},
+        ),
+        {
+          'X-Wayfinder': 'wv02',
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+      );
+    },
+  );
+
+  test(
+    'HTML pipeline WebView POST bootstrap puts UTF-8 Content-Type on the wire',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final observedContentTypes = <String?>[];
+      final observedHeaders = <String, String>{};
+      server.listen((request) async {
+        await request.drain<void>();
+        request.headers.forEach((name, values) {
+          observedHeaders[name.toLowerCase()] = values.join(', ');
+        });
+        observedContentTypes.add(
+          request.headers.value(HttpHeaders.contentTypeHeader),
+        );
+        request.response.headers.contentType = ContentType.html;
+        request.response.write(
+          '<div class="item"><h3><a href="/book/1">书</a></h3></div>',
+        );
+        await request.response.close();
+      });
+
+      final factory = _StubWebViewFactory(
+        sourceRef: 'http://127.0.0.1:${server.port}',
+      );
+      final source = <String, dynamic>{
+        'bookSourceUrl': 'http://127.0.0.1:${server.port}',
+        'header': '{"X-Wayfinder":"wv02","content-type":"application/json"}',
+        'searchUrl':
+            '/post,{"method":"POST","body":"{\\"key\\":\\"value\\"}","webView":true}',
+        'ruleSearch': {
+          'bookList': '@CSS:.item',
+          'name': '@CSS:h3 a@text',
+          'bookUrl': '@CSS:h3 a@href',
+        },
+      };
+      final hits = await HtmlSourcePipeline(
+        source,
+        HttpSourceTransport(),
+        webViewFactory: factory,
+      ).search('书');
+
+      expect(hits.single.title, '书');
+      expect(observedContentTypes, ['application/json; charset=UTF-8']);
+      expect(observedHeaders['x-wayfinder'], 'wv02');
+      expect(
+        factory.requests.single.headers['Content-Type'],
+        'application/json; charset=UTF-8',
+      );
+      expect(
+        factory.requests.single.headers.containsKey('content-type'),
+        isFalse,
+      );
+    },
+  );
+}
+
+class _StubWebViewAdapter implements BookSourceWebViewAdapter {
+  _StubWebViewAdapter(this.requests);
+  final List<SourceWebViewRequest> requests;
+
+  @override
+  Future<SourceWebViewResponse> load(SourceWebViewRequest request) async {
+    requests.add(request);
+    return SourceWebViewResponse.page(request.url!, request.html ?? '');
+  }
+
+  @override
+  void destroy() {}
+
+  @override
+  bool get isDisposed => true;
+
+  @override
+  bool get hasWebView => false;
+}
+
+class _StubWebViewFactory extends BookSourceWebViewAdapterFactory {
+  _StubWebViewFactory({required super.sourceRef});
+  final requests = <SourceWebViewRequest>[];
+
+  @override
+  BookSourceWebViewAdapter create() => _StubWebViewAdapter(requests);
 }
 
 /// Records the requests the pipelines hand to the HTTP transport.
