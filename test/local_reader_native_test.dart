@@ -110,11 +110,90 @@ void main() {
     expect(engine.indexPasses, 2);
   });
 
+  for (final prefaceLength in [28, 29, 30]) {
+    test('真引擎：跨块标题数字完整，前言长度 $prefaceLength', () async {
+      const heading = '第𝟏章 标题';
+      final preface = '甲' * prefaceLength;
+      await file.writeAsString('$preface\n$heading\n');
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader reader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([(pattern: '标题', replacement: '正文替换')]),
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+        readChunkCodeUnits: 32,
+      );
+      await reader().open();
+      final warm = reader();
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.text, '　　$preface');
+      await warm.next();
+      expect(warm.error, isNull);
+      expect(warm.text, heading);
+      expect(warm.position!.textOffset, prefaceLength + 1);
+      await warm.previous();
+      expect(warm.text, '　　$preface');
+      expect(warm.position!.textOffset, 0);
+      expect(engine.indexPasses, 2);
+      expect(engine.largestRead, lessThanOrEqualTo(64));
+    });
+  }
+
+  for (final deleteTargetLine in [false, true]) {
+    test('真引擎：上一页重建目录后保持向后跳转，删除前行=$deleteTargetLine', () async {
+      final preface = '甲' * 29;
+      final prior = '乙' * 15;
+      final text =
+          '$preface\n第1章 标题\n$prior\n${'丙' * 15}\n${'丁' * 15}\n${'戊' * 15}\n';
+      await file.writeAsString(text);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader reader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([
+          if (deleteTargetLine) (pattern: prior, replacement: ''),
+        ]),
+        pageCodeUnits: 17,
+        unitCodeUnits: 64,
+      );
+      await reader().open();
+      final savedOffset = text.indexOf('丙');
+      expect(savedOffset, 53);
+      await space.library.saveProgressRecord(
+        space.book.id,
+        recordAt(text, savedOffset),
+      );
+      final warm = reader();
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.position!.textOffset, savedOffset);
+      expect(engine.indexPasses, 1);
+      await warm.previous();
+      expect(warm.error, isNull);
+      final expectedOffset = deleteTargetLine ? 0 : text.indexOf(prior);
+      expect(warm.text, '　　${deleteTargetLine ? '甲' * 15 : prior}');
+      expect(warm.position!.textOffset, expectedOffset);
+      expect(
+        (await space.store.progressOf(space.book.id))!.textOffset,
+        expectedOffset,
+      );
+      expect(engine.indexPasses, 2);
+    });
+  }
+
   for (final (ending, headingLength) in [('\n', 64), ('\r\n', 63)]) {
     test('真引擎：缓存重开识别跨单元边界的 ${ending.length} 字符标题换行', () async {
       const suffix = ' 第1章 标题';
       final heading = '${'甲' * (headingLength - suffix.length)}$suffix';
-      await file.writeAsString('$heading${ending}第2章 正文${ending}丙行$ending');
+      await file.writeAsString('$heading$ending第2章 正文$ending丙行$ending');
       final space = await admittedBook(file);
       addTearDown(space.store.close);
       final engine = RecordingEngine(const NativeReaderEngine());

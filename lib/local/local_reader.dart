@@ -444,22 +444,51 @@ class LocalReader {
       await _save();
       return;
     }
-    final raw = unit.rawStart - 1;
-    final previous = await _materialise(
-      await _unitStartFor(raw),
-      containing: raw,
-    );
-    final heading = previous.heading;
-    final rawLength = heading?.rawLength;
-    final pageStart = rawLength != null
-        ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
-        : heading?.pageStarts.last ??
-              _processedLineStartAt(
-                previous.processedText,
-                math.max(0, previous.processedText.length - pageCodeUnits),
-              );
-    await _showProcessedPage(previous, pageStart, _position!);
-    await _save();
+    var raw = unit.rawStart - 1;
+    while (raw >= 0) {
+      final previous = await _materialise(
+        await _unitStartFor(raw),
+        containing: raw,
+      );
+      final heading = previous.heading;
+      final rawLength = heading?.rawLength;
+      final text = previous.processedText;
+      var pageStart = rawLength != null
+          ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
+          : heading?.pageStarts.last ??
+                _processedLineStartAt(
+                  text,
+                  math.max(0, text.length - pageCodeUnits),
+                );
+      if (heading == null && previous.rawEnd > unit.rawStart) {
+        // Recovering the TOC can join the backward target and the page we
+        // left into the same body unit. Anchor the page before that boundary.
+        final map = previous.bodyMap;
+        pageStart = _processedLineStartAt(
+          text,
+          math.min(pageStart, map.processedForRaw(raw)),
+        );
+        bool beginsAfterTarget(int start) {
+          if (map.rawForProcessed(start) > raw) return true;
+          // The inserted indent can share an edit with deleted lines. Use
+          // the first visible character as well as the saved page anchor.
+          final visible = _firstVisibleOnLine.matchAsPrefix(text, start);
+          return visible != null && map.rawForProcessed(visible.end) > raw;
+        }
+
+        while (pageStart > 0 && beginsAfterTarget(pageStart)) {
+          pageStart = _processedLineStartAt(text, pageStart - 1);
+        }
+        if (beginsAfterTarget(pageStart)) {
+          // Every visible line in this unit begins after the target.
+          raw = previous.rawStart - 1;
+          continue;
+        }
+      }
+      await _showProcessedPage(previous, pageStart, _position!);
+      await _save();
+      return;
+    }
   }
 
   /// Writes the position the reader is at as its five-field record.
@@ -568,7 +597,12 @@ class LocalReader {
     final bodyStart = range.bodyStart;
     final body = range.discardedBlankBody
         ? ''
-        : range.blankBody ?? await _readRange(bodyStart, rawEnd);
+        : range.blankBody ??
+              await _readRange(
+                bodyStart,
+                rawEnd,
+                preserveSurrogates: _indexLacksToc,
+              );
     // A cached unit can run past a short title into another chapter. Recover
     // the directory before that line is passed to body rules or displayed.
     if (_indexLacksToc && _possibleHeading.hasMatch(body)) {
@@ -1024,6 +1058,8 @@ class LocalReader {
       cut < text.length &&
       _isHighSurrogate(text.codeUnitAt(cut - 1)) &&
       (text.codeUnitAt(cut) & 0xfc00) == 0xdc00;
+
+  static final _firstVisibleOnLine = RegExp(r'[^\S\r\n]*(?=[^\s])');
 
   /// The largest line start at or before [offset] in the processed text.
   int _processedLineStartAt(String text, int offset) {
