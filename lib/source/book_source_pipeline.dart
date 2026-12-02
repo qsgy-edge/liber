@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'book_source_service.dart';
 import 'html4_unescape.dart';
 import 'html_source_pipeline.dart';
@@ -516,6 +517,7 @@ BookSourcePipeline openBookSourcePipeline(
   String androidId = '',
   bool deferEntityVariables = false,
   void Function(SourceHostMessage message)? onHostMessage,
+  LinuxWebViewSourceLease? linuxWebViewLease,
 }) => isJsonRuleSource(source)
     ? JsonSourcePipeline(
         source,
@@ -524,6 +526,7 @@ BookSourcePipeline openBookSourcePipeline(
         androidId: androidId,
         deferEntityVariables: deferEntityVariables,
         onHostMessage: onHostMessage,
+        linuxWebViewLease: linuxWebViewLease,
       )
     : HtmlSourcePipeline(
         source,
@@ -532,4 +535,5 @@ BookSourcePipeline openBookSourcePipeline(
         androidId: androidId,
         deferEntityVariables: deferEntityVariables,
         onHostMessage: onHostMessage,
+        linuxWebViewLease: linuxWebViewLease,
       );

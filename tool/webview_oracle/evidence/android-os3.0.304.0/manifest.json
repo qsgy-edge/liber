@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "target": "frozen-legado-android-oracle",
+  "baselineCommit": "14dd24945b2914ce2708b8abaa4ee67ceef892af",
+  "device": {
+    "manufacturer": "Xiaomi",
+    "model": "22127RK46C",
+    "device": "socrates",
+    "androidRelease": "16",
+    "sdk": 36,
+    "fingerprint": "Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys",
+    "locale": "zh-CN",
+    "timezone": "Asia/Shanghai"
+  },
+  "runtime": {
+    "webViewPackage": "com.google.android.webview",
+    "webViewVersion": "159.0.8154.33",
+    "defaultUserAgent": "Mozilla/5.0 (Linux; Android 16; 22127RK46C Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.33 Mobile Safari/537.36",
+    "legadoUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+  },
+  "applicationApkSha256": "cc99040cc55e9a8b37134430c3ba38ff6ec2940b787e0235a19fa95692552cc6",
+  "instrumentationApkSha256": "10d382a75cbb98dd6d4f9f3b49e35777cbbc53c8809426e2aa5148465642afa6",
+  "installedApplicationApkSha256": "cc99040cc55e9a8b37134430c3ba38ff6ec2940b787e0235a19fa95692552cc6",
+  "installedInstrumentationApkSha256": "10d382a75cbb98dd6d4f9f3b49e35777cbbc53c8809426e2aa5148465642afa6",
+  "harnessSha256": {
+    "oracle/android/Ticket13OracleTest.kt": "3d8e4ff81096ef6fa2b05e4ea1b201a90fbb0eb4ec1d438afc7ed35fade08f05"
+  },
+  "fixtureSha256": {
+    "WV-01.json": "29c7a95ec7a8b47761d306198fb116d2afdd3b0637221727e47bb49110b38aec",
+    "WV-02.json": "c1b9dabfc9a5e0c59732f8121cfa4b228df35f5dddff9a7b64b334d730411da6",
+    "WV-03.json": "5dcf73eda93359ad787cfdbd7b4f9a97863d5192e65f04e79388262cca38c154",
+    "WV-04.json": "b049b549c4d104cf5f8cac19b47042eac5d0765217057253f7ddaa10bb044a67",
+    "WV-05.json": "6ffe8893dff29d0e2859f7be61a836cb1b34598821f4f0b32fb1eb4313d185e4",
+    "WV-06.json": "6903d9ad37ec1a9aae5f8f527d0656ab47b1341bb7791fa7cd8b1b30d98c5651",
+    "WV-07.json": "10ff7e54c1314adac35124e7ffdc0416ba5a458422eff71df9027c5ac277d99b",
+    "WV-08.json": "6942e9022b859031e238edd0fbad9afac87f4cc11c5aa36b06a9b1265948e143",
+    "WV-09.json": "c4044d8e012bf29f0e0a5c8944a5c467f99918e48afbeb49c6204b7ff487fddf",
+    "WV-10.json": "0446f3e4661e1ebeeec5aeccbb76eed1d5aa64846aed94396e38905f25b7c4b3",
+    "WV-11.json": "6d507cc15418fa8048d9c270d4520ee08fa6c8e8b8e980c231111cc6be6377be",
+    "WV-12.json": "c05f766b1d1d57ab9c83c19974f07c227c7634b3d0d2ce9abc378aead0b3364b",
+    "WV-13.json": "6385814046fa99fff64f1fdf278f1f55988be9c50129886ae73173ba0b1b2bda",
+    "WV-14.json": "92b072e7d36616a6104e51387f745966c47cb31c23a5a4d6345aa5202c0f69db"
+  },
+  "evidenceSha256": {
+    "WV-01.json": "d588589999c15c1c8b2d24b84c9d6fc8e99f73c9836186bedd43a25fcbb20f88",
+    "WV-02.json": "3ad4d39fee94364717907d62609acc1870f1dbae140cab7afc1e9b75e9995095",
+    "WV-03.json": "ad0d450740954691aa7d47349a8ee1a413e1c41fe4378c7cb450489eea6d9311",
+    "WV-04.json": "2eef90ba33c5beeb5778421b188bf0a8c66d2c4e91f456f12b93a1e6d6cf7ec4",
+    "WV-05.json": "f8e9c1f3a89af2cf72c5d2a0352173c629ca30d7f4c847ff153669cb05a35ac7",
+    "WV-06.json": "c9df3f3d3381a23da7a74a6b536398fb6480c400852c62527c68db727bdde64d",
+    "WV-07.json": "f858641bce3837b83667af40532ac916d05001ea5ca3e5875f08fc234d804e81",
+    "WV-08.json": "b163580b57a04d16c9d336af544a43ae04e95a56a6b7cc14b0e8187c6d45d345",
+    "WV-09.json": "a9ed8f695a8a583905056f3f316c6a0495bb01049b21e16beda468f39c4667f7",
+    "WV-10.json": "752b9d8847b411e53bed0947b301dcac261a8682475cc839eeeff2c71ab08f73",
+    "WV-11.json": "10983bbd5ca3311923523b92ee4473fadca194c04f56692da0628032b4ec8a57",
+    "WV-12.json": "98e42b282ae5640e55d6c63db9efc97dea930d5550bd807d8e884d9e78cb3a72",
+    "WV-13.json": "5408dfa74210f229bc9c2c2947a0a5c32eb440a00472d00753971d960cca98b9",
+    "WV-14.json": "eac92d40a322bdbb5dbc8074e158155343a84357a88c7e17f913640f963b29cd"
+  },
+  "run": {
+    "startedAtUtc": "2026-12-02T04:15:03.344Z",
+    "completedAtUtc": "2026-12-02T04:18:12.362Z",
+    "logSha256": "dd2167f0022e4fa516db4cc6c9efd73e1cdb6639c2bd3e8ba5710b22cf9d919e"
+  },
+  "verdicts": {
+    "WV-01": "pass",
+    "WV-02": "pass",
+    "WV-03": "pass",
+    "WV-04": "pass",
+    "WV-05": "pass",
+    "WV-06": "pass",
+    "WV-07": "pass",
+    "WV-08": "pass",
+    "WV-09": "pass",
+    "WV-10": "pass",
+    "WV-11": "pass",
+    "WV-12": "pass",
+    "WV-13": "pass",
+    "WV-14": "policy-rejected"
+  }
+}

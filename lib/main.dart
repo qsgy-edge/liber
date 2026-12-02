@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'domain/contracts.dart';
@@ -25,6 +26,8 @@ import 'source/content_processing.dart';
 import 'source/http_source_transport.dart';
 import 'source/inappwebview_book_source_adapter.dart';
 import 'source/inappwebview_source_hatch.dart';
+import 'source/linux_book_source_webview_adapter.dart';
+import 'source/linux_source_hatch.dart';
 import 'source/source_login.dart';
 import 'source/source_login_dialog.dart';
 import 'source/source_trial_page.dart';
@@ -40,13 +43,7 @@ import 'store/workspace.dart';
 
 void main() {
   installApplicationBindings();
-  // `--dart-define=LIBER_WORKSPACE_ROOT=<path>` opens a different installation
-  // directory instead of the platform's application-data directory: a review
-  // run drives the real app without the operator's own library underneath it.
-  const workspace = String.fromEnvironment('LIBER_WORKSPACE_ROOT');
-  runApp(
-    LiberApp(workspaceRoot: workspace.isEmpty ? null : Directory(workspace)),
-  );
+  runApp(LiberApp.forLaunch());
 }
 
 /// The process-wide bindings the application's composition root owns.
@@ -60,8 +57,13 @@ void main() {
 /// Dart VM, and keeps the install single-sourced instead of copied per
 /// entry point.
 void installApplicationBindings() {
-  installInAppWebViewBookSourceAdapter();
-  installInAppWebViewSourceHatch();
+  if (!kIsWeb && Platform.isLinux) {
+    installLinuxBookSourceWebViewAdapter();
+    installLinuxSourceHatch();
+  } else {
+    installInAppWebViewBookSourceAdapter();
+    installInAppWebViewSourceHatch();
+  }
 }
 
 class LiberApp extends StatefulWidget {
@@ -70,7 +72,23 @@ class LiberApp extends StatefulWidget {
     this.workspaceRoot,
     this.interfaceLanguage,
     this.libraryAccess,
-  });
+  }) : _claimInstallation = false;
+
+  const LiberApp._launch({this.workspaceRoot})
+    : interfaceLanguage = null,
+      libraryAccess = null,
+      _claimInstallation = true;
+
+  /// The shipping and driven entries use the same installation bootstrap.
+  /// A scratch `LIBER_WORKSPACE_ROOT` takes precedence over platform lookup.
+  factory LiberApp.forLaunch() {
+    const workspace = String.fromEnvironment('LIBER_WORKSPACE_ROOT');
+    return LiberApp._launch(
+      workspaceRoot: workspace.isEmpty ? null : Directory(workspace),
+    );
+  }
+
+  final bool _claimInstallation;
 
   /// The installation directory (`manifest.json` and `spaces/`). When null,
   /// Windows keeps `%APPDATA%\Liber`; other platforms use path_provider's
@@ -131,6 +149,7 @@ class _LiberAppState extends State<LiberApp> {
       home: LiberHomePage(
         workspaceRoot: widget.workspaceRoot,
         libraryAccess: widget.libraryAccess,
+        claimInstallation: widget._claimInstallation,
         onInterfaceLocale: (locale) => setState(() => _resolved = locale),
       ),
     );
@@ -143,10 +162,12 @@ class LiberHomePage extends StatefulWidget {
     this.workspaceRoot,
     this.libraryAccess,
     this.onInterfaceLocale,
+    this.claimInstallation = false,
   });
 
   final Directory? workspaceRoot;
   final PlatformLibraryAccess? libraryAccess;
+  final bool claimInstallation;
 
   /// Reports the interface language the space store resolved (#28), so the
   /// application above rebuilds its `MaterialApp` in it. Null when nothing owns
@@ -205,8 +226,27 @@ class _LiberHomePageState extends State<LiberHomePage> {
                 ? Workspace.defaultRoot()
                 : getApplicationSupportDirectory(),
           );
-      final workspace = await Workspace.open(root: root);
+      final ownsLinuxInstallation =
+          widget.claimInstallation && Platform.isLinux;
+      final installation = ownsLinuxInstallation
+          ? await _holdLinuxInstallation(root)
+          : root;
+      final workspace = await Workspace.open(
+        root: installation,
+        linuxWebViewProfiles: ownsLinuxInstallation,
+        retireLinuxWebViewProfile: ownsLinuxInstallation
+            ? LinuxBookSourceWebViewAdapter.retireProfile
+            : null,
+      );
       final store = await workspace.openSpace(Workspace.defaultSpaceId);
+      if (ownsLinuxInstallation) {
+        try {
+          await LinuxBookSourceWebViewAdapter.reclaimRetiredProfiles(store);
+        } on Object catch (error) {
+          // Reclamation is deferred to another launch; the space can open.
+          debugPrint('Linux WebView profile reclamation: $error');
+        }
+      }
       final shelf = ShelfService(store, androidId: await workspace.androidId());
       final library = LocalLibrary(store, access: _libraryAccess);
       // Importing is best effort: the space is open whether or not the retired
@@ -247,13 +287,28 @@ class _LiberHomePageState extends State<LiberHomePage> {
       await _resolveInterfaceLanguage(store);
     } on Object catch (error) {
       if (mounted) {
-        setState(
-          () => _spaceMessage = AppLocalizations.of(
-            context,
-          ).spaceStoreUnavailable('$error'),
-        );
+        final strings = AppLocalizations.of(context);
+        setState(() {
+          _spaceMessage =
+              error is PlatformException &&
+                  error.code == 'installationAlreadyOpen'
+              ? strings.installationAlreadyOpen
+              : strings.spaceStoreUnavailable('$error');
+        });
       }
     }
+  }
+
+  Future<Directory> _holdLinuxInstallation(Directory root) async {
+    final absolute = root.absolute;
+    await absolute.create(recursive: true);
+    final path = await const MethodChannel(
+      'liber/linux_workspace',
+    ).invokeMethod<String>('hold', absolute.path);
+    if (path == null || path.isEmpty) {
+      throw StateError('The Linux runner did not claim the installation');
+    }
+    return Directory(path);
   }
 
   /// Reads the interface language once the space is open and hands it to the
@@ -519,12 +574,8 @@ class _LiberHomePageState extends State<LiberHomePage> {
   Future<void> _loginSource(String sourceRef, String sourceName) async {
     final shelf = _shelf;
     if (shelf == null) return;
-    Map<String, dynamic>? source;
-    for (final item in _sources) {
-      if (item.id == sourceRef) source = item.data;
-    }
-    final data = source;
-    if (data == null) {
+    final source = _sources.where((item) => item.id == sourceRef).firstOrNull;
+    if (source == null) {
       setState(
         () => _migrationMessage = AppLocalizations.of(
           context,
@@ -536,7 +587,8 @@ class _LiberHomePageState extends State<LiberHomePage> {
       context: context,
       builder: (_) => SourceLoginDialog(
         session: SourceLoginSession(
-          source: data,
+          source: source.data,
+          linuxWebViewLease: source.linuxWebViewLease,
           hostState: shelf.hostState,
           androidId: shelf.androidId,
           transport: HttpSourceTransport(store: shelf.store),

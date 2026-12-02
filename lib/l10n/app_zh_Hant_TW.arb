@@ -327,6 +327,7 @@
   "sourceUrlTaken": "已存在 URL 相同的書源：{url}",
   "sourcesLoaded": "已載入 {count} 個書源，僅用於本次試讀",
   "spaceStoreTitle": "空間儲存",
+  "installationAlreadyOpen": "這套 Liber 資料已在另一個執行個體中開啟。",
   "spaceStoreUnavailable": "空間儲存不可用：{error}",
   "stageBookInfo": "書籍資訊",
   "stageContent": "正文",

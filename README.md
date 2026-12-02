@@ -13,55 +13,17 @@ compatibility contracts are in [`docs/compatibility/`](docs/compatibility/).
 
 ## Status
 
-Early and Windows-first. What runs on `master` today:
+Current capabilities on `master`:
 
-- **Windows application** (`flutter run -d windows`) with four entries: 书源试读
-  (import a Book Source JSON and read search → details → chapters → content),
-  在线书架 (shelf with per-book progress and cached tables of contents),
-  本地书库 (pick a folder, add TXT/Markdown books, read them), and a Legado
-  backup importer with a loss report. The reader draws a chapter's images through
-  the source's own session in the four `imageStyle` shapes, converts between
-  Simplified and Traditional on demand (follow the system locale, or a manual or
-  per-book choice, with `java.t2s`/`java.s2t` staying character-only for Book
-  Sources), searches several sources at once for an exact name+author match and
-  switches a book onto another source while keeping its reading position, and
-  shows its own interface in four languages independently of the content's
-  script. All five platforms build their app in CI; Windows and the Linux ARM64
-  shell have driven evidence (#112, synthetic scratch data).
-- **Source execution** for the bounded slice that the sample sources need:
-  legacy and `@CSS:` selectors with `@` chains, index/exclusion/slice syntax and
-  `##` replacement; a `$.`-style JSON adapter; `,{...}` request options
-  (`method`, `headers`, `body`, `js`, `retry`); static, `@js:` and `<js>` header
-  rules; four stages with directory and content page chaining; session cookies.
-- **A synchronous JavaScript runtime** built on a vendored `fjs`/QuickJS native
-  library (`packages/fjs`), with a cancellable host bridge, byte and heap caps,
-  and an allowlisted host surface. See
-  [`packages/fjs/LIBER.md`](packages/fjs/LIBER.md).
-- **A Rust text engine** (`packages/fjs/liber_text`, same native library as the
-  runtime and the HTML adapter) for local files: encoding detection (GBK, GB18030,
-  Big5 — the encodings `dart:convert` cannot read), one-pass indexing into sparse
-  byte ↔ code-unit anchors and chapter boundaries, bounded window reads, and the
-  reader's `t2s`/`s2t` conversion, which the Book Source host surface's
-  `java.t2s`/`java.s2t` share. Measured on a 500 MB TXT: 609 ms and 5.7 MB peak
-  RSS, against 11.6 s for a pure-Dart pass and 2.8 s / 817 MB for the whole-file
-  read it replaces. See [`tool/text_engine_prototype/`](tool/text_engine_prototype/README.md)
-  and [ADR 0010](docs/adr/0010-convert-chinese-with-hanlp-tables.md).
-- **Automated gates** for that slice, including frozen differentials against an
-  Android-generated golden (see below).
+- **Flutter reader (`lib/`)**: four main flows — 书源试读 (Book Source trial reading), 在线书架 (shelf with per-book progress and cached TOCs), 本地书库 (managed TXT/Markdown library), and a Legado backup importer with loss reporting — alongside session-backed chapter images, on-demand Simplified/Traditional conversion, multi-source search and source switching, and four UI languages.
+- **Source runtime (`packages/fjs`)**: synchronous QuickJS runtime (`libfjs` / `rquickjs` with a cancellable host bridge, byte/heap caps, and an allowlisted host surface; see [`packages/fjs/LIBER.md`](packages/fjs/LIBER.md)) and shared HTML, JSON, request-option, header-script, and session-cookie execution for the implemented slice.
+- **Rust text engine (`packages/fjs/liber_text`)**: encoding detection (GBK, GB18030, Big5), one-pass sparse byte ↔ code-unit anchor and chapter indexing, bounded window reads, and HanLP `t2s`/`s2t` conversion ([ADR 0010](docs/adr/0010-convert-chinese-with-hanlp-tables.md), [`tool/text_engine_prototype/`](tool/text_engine_prototype/README.md)).
+- **Automated gates and CI builds**: [`tool/ci_runtime.py`](tool/ci_runtime.py) runs shared runtime and frozen-golden differential checks, and CI builds apps for Windows, Linux, macOS, Android, and iOS.
 
-Not covered yet, and deliberately visible rather than implied:
+Live status, gates, and remaining scope:
 
-- Windows has the P1a/P2 and batch 13 product flows. Linux ARM64 has a launch
-  smoke and shelf → reader run on synthetic scratch data (#112), not a real-library
-  or WebView compatibility claim. Default startup now resolves the platform's
-  application support directory, with a real-host Linux startup and reopening
-  row (#120). The other P4 Tier B rows remain separately gated;
-  app builds alone are not device or simulator runtime evidence.
-- The frozen four-stage differential corpus, the security boundary for
-  untrusted sources, and the request/JS capabilities listed in
-  [`docs/compatibility/book-source-capability-matrix.md`](docs/compatibility/book-source-capability-matrix.md)
-  are still open. A Book Source is only compatible when every stage it reaches
-  passes the differential contract on that platform.
+- Live route, active tickets, and platform delivery order live in the [`wayfinder:map` issue (`#1`)](https://github.com/qsgy-edge/liber/issues/1).
+- Phase and per-platform claim gates live in [`docs/compatibility/delivery-phases.md`](docs/compatibility/delivery-phases.md), and remaining capability gaps are tracked in [`docs/compatibility/book-source-capability-matrix.md`](docs/compatibility/book-source-capability-matrix.md). App builds alone are not runtime or compatibility claims; a Book Source is compatible on a platform only when every stage it reaches passes the differential contract there.
 
 ## Layout
 
@@ -83,8 +45,9 @@ executed evidence is not published here), and the CI artifacts older notes cite.
 ## Build and run
 
 Requirements: Flutter 3.44.6 (Dart SDK `^3.12.2`), a Rust toolchain
-(`1.97.0` in CI) for the native library, Python 3 for the gate runner, and the
-WebView2 Runtime on Windows. On Linux, the operator-run
+(`1.97.0` in CI) for the native library, Python 3 for the gate runner, and on
+Windows both LLVM (`LIBCLANG_PATH`, `C:\Program Files\LLVM\bin` in CI) for
+`libfjs` `bindgen` and the WebView2 Runtime. On Linux, the operator-run
 [`tool/bootstrap_linux.sh`](tool/bootstrap_linux.sh) installs the Linux CI
 build packages, including `fonts-noto-cjk`, and prepares those pinned Flutter
 and Rust toolchains. The Linux theme explicitly falls back to `Noto Sans CJK SC`;
@@ -106,6 +69,53 @@ export PATH="$HOME/.local/share/liber/flutter-3.44.6/bin:$HOME/.cargo/bin:$PATH"
 This affects only that shell; it does not edit shell startup files. The script is
 not run by CI or as part of a lane.
 
+The Linux runner can build the hidden Book Source WebView when pkg-config
+finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
+`libwebkit2gtk-4.1-dev` on Ubuntu). A build with the adapter requires the system
+WebKitGTK runtime; it is not bundled. Without the development package, the app
+shell still builds, rendered requests and browser verification hatches
+(`startBrowser`, `startBrowserAwait`, `openUrl`) report
+`SourceWebViewUnavailable` without minting a profile, and
+`getVerificationCode` stays available.
+Saved sources keep separate WebKit state within each space. On the qualified
+native Ubuntu 26.04 ARM64 runtime (WebKitGTK `2.52.6-0ubuntu0.26.04.2` and its
+verified launch helpers), Liber can reuse that state after restart if its
+systemd user scope is verified. An older active scope blocks opening the same
+installation. When using persistent WebKit state, quit Liber and wait for its
+WebKit background processes to exit before upgrading WebKitGTK, including through
+automatic updates. Unqualified runtimes use memory only and leave existing
+on-disk WebKit profiles untouched, including after an upgrade.
+
+Unsaved trials use a separate ephemeral context. Both hidden loads and visible
+GTK browser verification pages reject invalid TLS certificates by default and
+honor per-source, per-host exceptions confirmed through the shared Flutter
+dialog (ADR 0011 §5; headless loads remain fail-closed without prompting UI).
+Visible Linux verification pages (`startBrowser`, `startBrowserAwait`,
+`openUrl`) open in an independent top-level GTK WebKitGTK window sharing the
+source's profile rather than launching an external browser (ADR 0011 §4).
+Non-UTF-8 inline HTML remains unsupported on Linux.
+
+With system `libpcre2-8` 10.42 or newer at build time, Linux also supports one
+nonblank `sourceRegex` or `overrideUrlRegex` on a direct HTTP(S) GET without
+inline HTML or supplied sniffer JavaScript. Without PCRE2, sniffers fail with
+`snifferUnavailable`; DOM and JavaScript rendering still work. A sniffer matches
+the whole callback URL, including any query, using non-JIT PCRE2 syntax (not
+Kotlin regex parity). Resource matching observes resource starts without
+intercepting or refetching requests. Override matching vetoes eligible link and
+script navigation actions synchronously after the initial document commits;
+redirect, form, history, and reload actions are not matched. A match returns the
+input URL and a synthetic 200 with the matched URL as its body, without a prior
+response. A load without a match never falls back to DOM; it retains the existing
+deadline, cancellation, and load failures.
+
+The sniffer caps patterns at 4096 UTF-8 bytes and 32 nested groups, candidate
+URLs at 8192 UTF-8 bytes, and each operation at 256 eligible match attempts.
+Each match uses PCRE2's 10,000 match-limit units, a depth limit of 128 backtracking
+frames, and a 256 KiB match-heap limit; these are not wall-clock guarantees.
+An exhausted matching budget fails with `snifferLimit`; in override mode that
+candidate is vetoed before the wire rather than allowed as a nonmatch. Linux
+native compatibility still requires independent execution.
+
 ```bash
 flutter pub get --enforce-lockfile
 flutter run -d windows          # the application
@@ -115,46 +125,36 @@ cargo test --locked --manifest-path packages/fjs/liber_text/Cargo.toml
 ```
 
 On first launch, Liber creates its installation data (`manifest.json` and
-`spaces/<spaceId>/data.db`) automatically. Windows keeps `%APPDATA%\Liber`.
-Linux, macOS, Android and iOS use the app-specific directory returned by
-Flutter's `path_provider.getApplicationSupportDirectory()` directly: Linux's
-XDG data directory with the application ID, macOS's Application Support with
-the bundle ID, and private application storage on Android and iOS.
-`--dart-define=LIBER_WORKSPACE_ROOT=<path>` overrides this on every platform;
-standalone Dart fixture tools must pass their own scratch directory on
-non-Windows platforms. This installation data is separate from the folders
-selected for local books. At the first local-book import, choose a library folder
-on **Local library**. Imports copy and verify TXT/Markdown files into it and keep
-the external originals; files already in the library can be added directly.
-Same-name different content offers update, keep both or cancel. **Change library
-folder** automatically copies and verifies managed books from a reachable folder
-before switching; old-copy deletion asks separately. If the old filesystem folder is unavailable,
-selecting its new location re-associates the recorded files only when every
-book's exact relative key, canonical membership and saved SHA-256 match. This
-updates access paths together while keeping IDs, shelf membership, indexes and
-progress. Files without a saved hash, missing files or different bytes keep the
-old association; restore the original location first. Direct member admissions
-also record their bytes without creating another copy.
+`spaces/<spaceId>/data.db`) automatically: `%APPDATA%\Liber` on Windows, and
+`path_provider.getApplicationSupportDirectory()` on Linux, macOS, Android, and
+iOS. `--dart-define=LIBER_WORKSPACE_ROOT=<path>` overrides this location on every
+platform (standalone Dart tools on non-Windows platforms must supply their own
+scratch directory). This installation directory is separate from user-selected
+local book folders: local-library imports copy and verify TXT/Markdown files into
+a user-chosen managed folder while preserving originals, and folder switches,
+relocations, conflict choices, and explicit external/backup book relinking keep
+book IDs, shelf membership, and progress under
+[`docs/user-data-contract.md`](docs/user-data-contract.md) and
+[ADR 0006](docs/adr/0006-own-user-data-through-versioned-contracts.md).
+
 If the old Android library tree is unavailable and you select a different tree,
 choose the corresponding file for each managed book. Every file must be a
 verified member of the new tree, match the recorded SHA-256 and be distinct and
 unowned. The library only switches after all books pass; it does not copy or
 remove any book files. Cancelling or failing verification keeps the previous
-library associations and settings. Android's folder grant is confirmed separately
-in the system picker; cancelling the reconnect does not revoke it.
-Existing external-reference books are shown
-for explicit selected-book adoption. A book a Legado backup import left without a
-file — the backup carries no bytes — shows **Select this book's file** on
-**Local library**: the picked TXT/Markdown file is copied into the managed library
-and that same book keeps its id, groups, settings and reading progress, so
-re-importing the backup finds it instead of adding a second book. A file another
-book already owns is refused. See ADR 0006's #121 amendment for identity,
-progress and the recorded original-association collision limitation.
+library associations and settings. Cancelling the reconnect does not revoke the
+folder grant made in the system picker.
+
+On Linux, quit Liber and wait for its WebKit background processes to exit before
+manually moving, renaming, or replacing the installation data directory or any
+of its parent directories. The app's single-instance lock does not prevent these
+filesystem operations. In **Migration**, you can select a Legado backup ZIP from
+another folder and import it into the current space without restarting Liber.
 
 `pubspec.lock` records the host each package came from. This project resolves
 against the mirror `https://pub.flutter-io.cn`, and CI sets the same
 `PUB_HOSTED_URL`. A `flutter pub get` in a shell without that variable rewrites
-all 105 `url:` lines to another host, and the enforced get above then fails;
+every hosted `url:` line to another host, and the enforced get above then fails;
 export it when it is missing.
 
 The desktop gates run against the built native library:
@@ -210,6 +210,20 @@ dart run tool/source_triage.dart <path-to-fjs.dll> <exported-sources.json>
   and every claim is per platform (ADR 0002/0009).
 - The delivery notes in [`book_sources/README.md`](book_sources/README.md)
   record what each Windows run measured, and which rows were never executed.
+
+### Development checks
+
+During development, run the tests and checks for the affected modules, and
+reuse receipts while their tested inputs, dependencies, and runtime still match.
+Before accepting a runnable product batch, verify the integrated tree against
+the delivery-phase matrix and drive the changed Windows flows once through Dart
+MCP against scratch installation data (repeating affected flows only when later
+changes invalidate them, without blocking unrelated slices). Independent work can
+continue while CI runs; co-verified tickets share one valid integrated-SHA
+receipt, child tickets close on their own approved scope and acceptance when the
+parent Spec's closure clause retains unexecuted platform rows on the parent
+matrix, and parent Specs and platform claims wait for all required platform
+rows.
 
 ### Driving the UI
 

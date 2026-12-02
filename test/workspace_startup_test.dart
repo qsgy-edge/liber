@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/main.dart' as application;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -226,22 +227,34 @@ void main() {
           reason: 'This row requires a fresh scratch directory.',
         );
         addTearDown(() => deleteTempDirectory(explicit));
+        final manifest = File('${explicit.path}/manifest.json');
+        final database = File('${explicit.path}/spaces/default/data.db');
+        var holdRequests = 0;
+        if (Platform.isLinux) {
+          // The widget test has no Linux runner. Verify the admission request,
+          // not the runner's installation lock.
+          const channel = MethodChannel('liber/linux_workspace');
+          final messenger = tester.binding.defaultBinaryMessenger;
+          final expectedPath = explicit.absolute.path;
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            holdRequests++;
+            expect(call.method, 'hold');
+            expect(call.arguments, expectedPath);
+            expect(manifest.existsSync(), isFalse);
+            expect(database.existsSync(), isFalse);
+            return expectedPath;
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        }
         provider.resolve = () async =>
             throw StateError('must not look up support');
         application.main();
         await tester.pump();
         await _waitForStartup(tester);
+        if (Platform.isLinux) expect(holdRequests, 1);
         expect(provider.calls, 0);
-        expect(
-          jsonDecode(
-            await File('${explicit.path}/manifest.json').readAsString(),
-          ),
-          isMap,
-        );
-        expect(
-          await File('${explicit.path}/spaces/default/data.db').exists(),
-          isTrue,
-        );
+        expect(jsonDecode(await manifest.readAsString()), isMap);
+        expect(await database.exists(), isTrue);
         expect(await support.exists(), isFalse);
         expect(await windows.exists(), isFalse);
         await tester.pumpWidget(const SizedBox.shrink());

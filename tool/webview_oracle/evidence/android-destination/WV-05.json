@@ -9,37 +9,37 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T10:57:20.879824Z",
-  "completedAtUtc": "2026-09-24T10:57:21.424887Z",
+  "startedAtUtc": "2026-12-02T05:31:17.515737Z",
+  "completedAtUtc": "2026-12-02T05:31:17.980390Z",
   "device": {
     "manufacturer": "Xiaomi",
-    "model": "25102RKBEC",
-    "device": "myron",
-    "androidRelease": "17",
-    "sdk": 37,
-    "fingerprint": "Redmi/myron/myron:17/CP2A.260605.016/OS4.0.0.31.XPMCNXM:user/release-keys"
+    "model": "22127RK46C",
+    "device": "socrates",
+    "androidRelease": "16",
+    "sdk": 36,
+    "fingerprint": "Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys"
   },
   "runtime": {
     "webViewPackage": "com.google.android.webview",
-    "webViewVersion": "155.0.8059.4",
-    "defaultUserAgent": "Mozilla/5.0 (Linux; Android 17; 25102RKBEC Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/155.0.8059.4 Mobile Safari/537.36",
+    "webViewVersion": "159.0.8154.33",
+    "defaultUserAgent": "Mozilla/5.0 (Linux; Android 16; 22127RK46C Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.33 Mobile Safari/537.36",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": {
-    "responseUrl": "http://127.0.0.1:41441/sniff",
+    "responseUrl": "http://127.0.0.1:42991/sniff",
     "responseCode": 200,
-    "responseBody": "http://127.0.0.1:41441/asset/target?token=abc",
+    "responseBody": "http://127.0.0.1:42991/asset/target?token=abc",
     "priorResponseCode": null,
-    "durationMs": 491
+    "durationMs": 414
   },
   "requests": [
     {
       "method": "GET",
       "target": "/sniff",
       "headers": {
-        "host": "127.0.0.1:41441",
+        "host": "127.0.0.1:42991",
         "connection": "keep-alive",
-        "sec-ch-ua": "\"Android WebView\";v=\"155\", \"Chromium\";v=\"155\", \"Not(A:Brand\";v=\"24\"",
+        "sec-ch-ua": "\"Android WebView\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
         "sec-ch-ua-mobile": "?1",
         "sec-ch-ua-platform": "\"Android\"",
         "upgrade-insecure-requests": "1",
@@ -54,29 +54,29 @@
         "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
       },
       "body": "",
-      "startedAtElapsedMs": 395
+      "startedAtElapsedMs": 333
     },
     {
       "method": "GET",
       "target": "/asset/target?token=abc",
       "headers": {
-        "host": "127.0.0.1:41441",
+        "host": "127.0.0.1:42991",
         "connection": "keep-alive",
         "sec-ch-ua-platform": "\"Android\"",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "sec-ch-ua": "\"Android WebView\";v=\"155\", \"Chromium\";v=\"155\", \"Not(A:Brand\";v=\"24\"",
+        "sec-ch-ua": "\"Android WebView\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\"",
         "sec-ch-ua-mobile": "?1",
         "accept": "*/*",
         "x-requested-with": "io.legado.ticket13.ticket13_adapter",
         "sec-fetch-site": "same-origin",
         "sec-fetch-mode": "no-cors",
         "sec-fetch-dest": "script",
-        "referer": "http://127.0.0.1:41441/sniff",
+        "referer": "http://127.0.0.1:42991/sniff",
         "accept-encoding": "gzip, deflate, br, zstd",
         "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7"
       },
       "body": "",
-      "startedAtElapsedMs": 446
+      "startedAtElapsedMs": 370
     }
   ],
   "checks": {

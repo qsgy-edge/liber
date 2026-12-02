@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "workspace_admission.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -24,3 +25,23 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
+
+# The existing app shell also builds without the system browser development
+# package. Without this channel Dart reports SourceWebViewUnavailable on use.
+pkg_check_modules(WEBKITGTK QUIET IMPORTED_TARGET webkit2gtk-4.1>=2.40)
+if(WEBKITGTK_FOUND)
+  target_sources(${BINARY_NAME} PRIVATE
+    "book_source_webview_channel.cc"
+    "webkit_profile_storage.cc"
+    "workspace_scope.cc"
+  )
+  target_compile_definitions(${BINARY_NAME} PRIVATE LIBER_HAS_WEBKITGTK)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WEBKITGTK)
+
+  # PCRE2 enables only the bounded URL sniffers, not DOM/JS rendering.
+  pkg_check_modules(PCRE2 QUIET IMPORTED_TARGET libpcre2-8>=10.42)
+  if(PCRE2_FOUND)
+    target_compile_definitions(${BINARY_NAME} PRIVATE LIBER_HAS_PCRE2)
+    target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::PCRE2)
+  endif()
+endif()

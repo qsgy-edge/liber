@@ -18,9 +18,14 @@ import 'space_store.dart';
 /// imported from, because the rule pipeline takes the original JSON, not the
 /// columns this build reads (D7).
 class ImportedBookSource {
-  const ImportedBookSource({required this.id, required this.data});
+  const ImportedBookSource({
+    required this.id,
+    required this.data,
+    this.linuxWebViewLease,
+  });
   final String id;
   final Map<String, dynamic> data;
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 }
 
 /// The imported object a source row came from; the typed columns are the
@@ -50,6 +55,7 @@ class ShelfEntry {
     this.chapters = const <BookChapter>[],
     this.progress,
     this.chapterCatalogRevision,
+    this.linuxWebViewLease,
   });
 
   final ShelfBook book;
@@ -57,6 +63,7 @@ class ShelfEntry {
   /// Null for a book nothing can open: a legacy import left it behind without
   /// a source, and the shelf shows it as the record it is.
   final BookSource? source;
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   final List<BookChapter> chapters;
   final ReadingProgress? progress;
@@ -150,10 +157,11 @@ class ShelfService {
 
   /// Every source in the space, as the trial and migration pages list them.
   Future<List<ImportedBookSource>> sources() async => [
-    for (final source in await store.allSources())
+    for (final snapshot in await store.sourceSnapshots())
       ImportedBookSource(
-        id: source.bookSourceUrl,
-        data: bookSourceJson(source),
+        id: snapshot.row.bookSourceUrl,
+        data: bookSourceJson(snapshot.row),
+        linuxWebViewLease: snapshot.webViewLease,
       ),
   ];
 
@@ -588,10 +596,10 @@ class ShelfService {
   /// source with that URL exists again. Removing them instead would cost the
   /// user those positions, and the baseline keeps them too.
   Future<void> deleteSource(String sourceRef) async {
-    if (await store.sourceByUrl(sourceRef) == null) {
-      throw StateError('书源不存在：$sourceRef');
-    }
     await store.transaction(() async {
+      if (await store.sourceByUrl(sourceRef) == null) {
+        throw StateError('书源不存在：$sourceRef');
+      }
       await hostState.deleteSource(sourceRef);
       await store.deleteSource(sourceRef);
     });
@@ -621,13 +629,13 @@ class ShelfService {
       throw ArgumentError.value(newUrl, 'newUrl', '书源 URL 不能为空');
     }
     if (target == sourceRef) return;
-    final source = await store.sourceByUrl(sourceRef);
-    if (source == null) throw StateError('书源不存在：$sourceRef');
-    if (await store.sourceByUrl(target) != null) {
-      throw StateError('已存在同一 URL 的书源：$target');
-    }
-    final data = {...bookSourceJson(source), 'bookSourceUrl': target};
     await store.transaction(() async {
+      final source = await store.sourceByUrl(sourceRef);
+      if (source == null) throw StateError('书源不存在：$sourceRef');
+      if (await store.sourceByUrl(target) != null) {
+        throw StateError('已存在同一 URL 的书源：$target');
+      }
+      final data = {...bookSourceJson(source), 'bookSourceUrl': target};
       await hostState.deleteSource(sourceRef);
       // `fallbackId` keeps a source that arrived without a URL of its own keyed
       // by the URL the user just gave it. `putSourceJson` derives the typed
@@ -716,6 +724,9 @@ class ShelfService {
     return ShelfEntry(
       book: book,
       source: source,
+      linuxWebViewLease: source == null
+          ? null
+          : await store.linuxWebViewLease(source.bookSourceUrl),
       chapters: await store.chaptersOf(book.id),
       progress: await store.progressOf(book.id),
       chapterCatalogRevision: store.chapterCatalogRevision,

@@ -9,20 +9,20 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T07:02:14.392378Z",
-  "completedAtUtc": "2026-09-24T07:02:21.674908Z",
+  "startedAtUtc": "2026-12-02T05:09:19.228465Z",
+  "completedAtUtc": "2026-12-02T05:09:27.385458Z",
   "device": {
     "manufacturer": "Microsoft",
     "model": "Windows 11 Pro",
     "device": "LAPTOP-KB55HTI0",
-    "windowsBuild": "10.0.28020",
+    "windowsBuild": "10.0.28120",
     "displayVersion": "26H1",
-    "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+    "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
   },
   "runtime": {
     "webViewPackage": "Microsoft.Web.WebView2",
-    "webViewVersion": "155.0.0.0",
-    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+    "webViewVersion": "158.0.0.0",
+    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": {
@@ -35,9 +35,9 @@
       "method": "GET",
       "target": "/flight-cancel",
       "headers": {
-        "host": "127.0.0.1:49733",
+        "host": "127.0.0.1:55646",
         "connection": "keep-alive",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": "\"Windows\"",
         "upgrade-insecure-requests": "1",
@@ -51,7 +51,7 @@
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
       },
       "body": "",
-      "startedAtElapsedMs": 749
+      "startedAtElapsedMs": 1270
     }
   ],
   "checks": {

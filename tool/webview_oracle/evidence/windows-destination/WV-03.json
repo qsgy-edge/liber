@@ -9,20 +9,20 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T06:54:52.221393Z",
-  "completedAtUtc": "2026-09-24T06:54:54.412531Z",
+  "startedAtUtc": "2026-12-02T04:45:24.910080Z",
+  "completedAtUtc": "2026-12-02T04:45:26.846373Z",
   "device": {
     "manufacturer": "Microsoft",
     "model": "Windows 11 Pro",
     "device": "LAPTOP-KB55HTI0",
-    "windowsBuild": "10.0.28020",
+    "windowsBuild": "10.0.28120",
     "displayVersion": "26H1",
-    "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+    "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
   },
   "runtime": {
     "webViewPackage": "Microsoft.Web.WebView2",
-    "webViewVersion": "155.0.0.0",
-    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+    "webViewVersion": "158.0.0.0",
+    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": {
@@ -30,7 +30,7 @@
     "responseCode": 200,
     "responseBody": "<html><head></head><body><main id=\"oracle\">inline-no-base</main><script>window.inlineValue='ok'</script></body></html>|INLINE=ok",
     "priorResponseCode": null,
-    "durationMs": 1742
+    "durationMs": 1642
   },
   "requests": [],
   "checks": {

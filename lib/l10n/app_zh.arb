@@ -36,6 +36,7 @@
   "stageTableOfContents": "目录",
   "stageContent": "正文",
   "openingSpaceStore": "正在打开空间存储…",
+  "installationAlreadyOpen": "这套 Liber 数据已在另一个实例中打开。",
   "spaceStoreUnavailable": "空间存储不可用：{error}",
   "@spaceStoreUnavailable": {
     "placeholders": {

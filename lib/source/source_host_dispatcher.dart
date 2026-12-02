@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../domain/contracts.dart';
+import '../store/space_store.dart' show LinuxWebViewSourceLease;
 import 'source_host_state.dart';
 import 'source_http_uri.dart';
 import 'source_login.dart';
@@ -30,6 +31,7 @@ class SourceHostDispatcher {
     String concurrentRate = '',
     bool enabledCookieJar = true,
     SourceRateLimiter? rateLimiter,
+    LinuxWebViewSourceLease? linuxWebViewLease,
   }) {
     final state = hostState ?? SourceHostState();
     return SourceHostDispatcher._(
@@ -43,6 +45,7 @@ class SourceHostDispatcher {
       concurrentRate,
       enabledCookieJar,
       rateLimiter ?? SourceRateLimiter.shared,
+      linuxWebViewLease,
     );
   }
 
@@ -57,6 +60,7 @@ class SourceHostDispatcher {
     this._concurrentRate,
     this._enabledCookieJar,
     this._rateLimiter,
+    this.linuxWebViewLease,
   );
 
   SourceHostDispatcher._execution(
@@ -70,7 +74,8 @@ class SourceHostDispatcher {
       _cookies = session._cookies,
       _concurrentRate = session._concurrentRate,
       _enabledCookieJar = session._enabledCookieJar,
-      _rateLimiter = session._rateLimiter;
+      _rateLimiter = session._rateLimiter,
+      linuxWebViewLease = session.linuxWebViewLease;
 
   /// Share source state, but never reuse another execution's one-shot token.
   SourceHostDispatcher forExecution(SourceCancellation cancellation) =>
@@ -103,6 +108,8 @@ class SourceHostDispatcher {
 
   /// The source the requests and their cookies belong to.
   String get sourceRef => _sourceRef;
+
+  final LinuxWebViewSourceLease? linuxWebViewLease;
 
   /// The session jar, seen by this source — shared with a script runtime that
   /// has no transport.

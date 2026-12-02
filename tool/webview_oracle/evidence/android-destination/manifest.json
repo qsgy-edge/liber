@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "target": "android-destination-adapter",
   "baselineCommit": "14dd24945b2914ce2708b8abaa4ee67ceef892af",
-  "goldenEvidence": "evidence/android-destination",
+  "goldenEvidence": "evidence/android-os3.0.304.0",
   "adapter": {
     "implementation": "flutter_inappwebview",
-    "applicationApkSha256": "1cad4cd7f2bcf418a9a8cce9cd01ae4cc656a73ef4641fb9a45de8ae4679b50d",
+    "applicationApkSha256": "19c67cbd16cdc06bfe00f343d67920cb49ffd4c7eb69f1a5f42c6121b6eb5cdb",
     "applicationApkUnchangedAcrossSweep": true,
     "applicationApkHashSamples": 30
   },
   "device": {
     "manufacturer": "Xiaomi",
-    "model": "25102RKBEC",
-    "device": "myron",
-    "androidRelease": "17",
-    "sdk": 37,
-    "fingerprint": "Redmi/myron/myron:17/CP2A.260605.016/OS4.0.0.31.XPMCNXM:user/release-keys"
+    "model": "22127RK46C",
+    "device": "socrates",
+    "androidRelease": "16",
+    "sdk": 36,
+    "fingerprint": "Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys"
   },
   "runtime": {
     "webViewPackage": "com.google.android.webview",
-    "webViewVersion": "155.0.8059.4",
-    "defaultUserAgent": "Mozilla/5.0 (Linux; Android 17; 25102RKBEC Build/CP2A.260605.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/155.0.8059.4 Mobile Safari/537.36",
+    "webViewVersion": "159.0.8154.33",
+    "defaultUserAgent": "Mozilla/5.0 (Linux; Android 16; 22127RK46C Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.33 Mobile Safari/537.36",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "run": {
-    "startedAtUtc": "2026-09-24T10:54:12.049290Z",
-    "completedAtUtc": "2026-09-24T11:07:46.553379Z",
-    "logSha256": "53ad8dd880f17df1b64c921feeb224cc16b1e4eb525fe44b4d4f6a7a597349a9"
+    "startedAtUtc": "2026-12-02T05:28:24.325036Z",
+    "completedAtUtc": "2026-12-02T05:40:37.533356Z",
+    "logSha256": "d72087ea1eeeca2f1944de9c2ee1b7a63c5ca61e4e0bc875dc5e0cbd61e083e0"
   },
   "verdicts": {
     "WV-01": "pass",
@@ -85,7 +85,7 @@
     "product_webview.dart": "6b4aab0cfd99b00e2f742db6a473992954db1508b20fd58481be1850f75ff32d",
     "rate_limiter.dart": "20484fc5c26cc45ba7f8513204b2b515ae81431e3363ae736571a9393b95b03f",
     "replay_server.dart": "f753042e386ff97d9fdc8666be6dbcfe45eaee4393b8e724394aff7087d14fa4",
-    "liber:lib/source/book_source_webview_adapter.dart": "e33dea6c6f24d4430898753882206cc7032c7dca8242a9711f3ea7c060d60540",
+    "liber:lib/source/book_source_webview_adapter.dart": "0ed388af2eaaf7104fce6a5f6f584016b5394e1b070b9bba0e34818bea197227",
     "liber:lib/source/inappwebview_book_source_adapter.dart": "70e040103eb9a16cbe3b93552cb655d0f2c620d7f9fb5d58ec1090e990b89dd8"
   },
   "harnessSha256": {
@@ -98,8 +98,8 @@
     "tools/write_destination_manifest.js": "cbd0fa0d20f8215f9e7e867825e2e2e5eb5bd6f482572d2aae9b8937b68f944f",
     "adapter/tool/sync_fixtures.sh": "87dc9e0b0783afb178f4aac7e0ef49379ae8381a4715170bc59eedee6feeb978",
     "adapter/pubspec.yaml": "eeb1a31baed59630979069853927df4e1027c3fcbe1461cce232b52ae38669e7",
-    "adapter/pubspec.lock": "0adb597c011da00e83435e75bbccf6abb6bfcf50d5ea07abd05538d3b766136d",
-    "evidence/android-destination/manifest.json": "de8c82d9893ac933b2ad790303a75895cf3842c6dccb0d025f956f120728398f"
+    "adapter/pubspec.lock": "eafe2e83686d5a0b4371d7d682a88374b8e052f0f96f5340c681c34105a5265c",
+    "evidence/android-os3.0.304.0/manifest.json": "79b82f0c455ebab222849cea6a4a4f8d95346bce7db49cd7fdc5c5adbae502c0"
   },
   "toolchain": {
     "flutterVersion": {
@@ -125,35 +125,35 @@
     "WV-14.json": "92b072e7d36616a6104e51387f745966c47cb31c23a5a4d6345aa5202c0f69db"
   },
   "evidenceSha256": {
-    "WV-01.json": "d146efebf356d6b6a19115a0448e666934c2f79ad7742960006189da1912c16c",
-    "WV-02.json": "1f34e38512d14d8ef7c13e28b0262025adbb4a910bc07c8e796ff2e18ea89698",
-    "WV-03.json": "4b2d48ba1fc01b6dc5a1aa0caca69533065ff9b5c78d96696fca1992ae398231",
-    "WV-04.json": "f9e59f4ae0ea237d387645746aa45c0923cbf19b3552d72d89d7b6ef5d335312",
-    "WV-05.json": "3a050c6395d9468d0bfdee624546f6b55d01f8b245e4467a95fb09361c011394",
-    "WV-06.json": "8360885dd280120183dc18b0b70df45fe1b753b8dbdc36fe84fb51e651b93a07",
-    "WV-07.json": "5b8e4faae7e09477d3d49c541614172276f181045c0009af541f9d14bc687897",
-    "WV-08.json": "601ebec3a521f82d1de67bb046dd958c812ffc2660e7c5d7be2e84f0e9a26845",
-    "WV-09.json": "e900d987049d353b723a83cad4e98262b381b7857015327c874ecd5e56a60a80",
-    "WV-10.json": "ac797432c016fa54d4a106c25f279831ecf2855bc340461b106b36238f1e2636",
-    "WV-11.json": "52498cc027cee272c77957306804ad1d930e3247dd19a97da3d1c20f67fa7bb4",
-    "WV-12.json": "09361a6f0e38b4e90d619f5ef7795ef7b8a0b11923e249cbdcf4c79922456fa8",
-    "WV-13.json": "2c7efb78eb849a668d1e815f27a53ad4825f05049a99780f59eccb056b60512e",
-    "WV-14.json": "610a6728fdafea2636b1ae71b0e796906fe7d633ff6141866573ec44d8646233"
+    "WV-01.json": "a46957a9f3e4e5f250c09b5d7b09cc0a72806f8659ef51b5d33f46a56b134283",
+    "WV-02.json": "fc547031bb042cfb1c04b6fd4f0b12a80734e887d76d82428b340ff53ce669d8",
+    "WV-03.json": "1fb355c754f2e51a308613134b22f4cf4093e0d502b261e659f34b93b7320421",
+    "WV-04.json": "d9062fc58c117fc2e3091e5f982747a9c1d24643999f51a283b3f87f5ecc7ff5",
+    "WV-05.json": "5a21f7867d8af13e6af8f037f200faeb25901def1eb82452573b6971690b4e8e",
+    "WV-06.json": "03ab354e93e04b87c9159d88255f2946295c98a41cf46c56a79e49e63fd3a2d2",
+    "WV-07.json": "f3d83f2b7de08a0eda321a671a7633d86d676d3ee320b2f04461292cd6fef2a2",
+    "WV-08.json": "87afe4a0d38362bbc98931fac1db753f88f36464909d55326e74dada400f63c8",
+    "WV-09.json": "b244c44a1ed78c2b8fc650f9b0f4b6d4aa2a760d02283921dd510103cd68459b",
+    "WV-10.json": "560b48bce44516d017549872d1a8862c4a9c339297f058518cb8b224a04f2910",
+    "WV-11.json": "ccdf3eda1d7fa53ef6a4aafd93189cf5b1d774327879bd603f1797964c909a2f",
+    "WV-12.json": "a360ee08fcf02bac6186eab085c7d6496e34c6218af26c459590145e4a3d2c10",
+    "WV-13.json": "ca12313f24f450e72fd90e107db9afc72d3dda5f5159a071fd14eb425d647bba",
+    "WV-14.json": "d94237b8a325e72bfdcf30ebb9e0e76cfd493046db04012f598cb5b9c239c3d9"
   },
   "reportSha256": {
-    "WV-01.json": "260b200dd534bfbe95bf3ff04a5c9a45d37c8dec10904291d38a1a3864526906",
-    "WV-02.json": "a6549250536654e4013a33bc27662cc9b54b924ec2624ed13b3cee925b7a83ee",
-    "WV-03.json": "45020ffa4030304b647ab538a542c580933323222bbefee51b219e3c8bca8de5",
-    "WV-04.json": "665b8c1c86598106ca16423b3e64d1a1b2f23176ab675f52cc6764ba295572e1",
-    "WV-05.json": "1bb386fe6e7545f284fcf7c3734d6c93d59a4f2f41d07e09b46aa2d7c45bc2f8",
-    "WV-06.json": "46648ef118124cfa1848b7a717d9c093c5d09819a3c407e64465abfbc7937bf0",
-    "WV-07.json": "7b75c2143f27dbc4dc46b009f05a276f7715a9f8e024cb790175c699fb48473f",
-    "WV-08.json": "4310ead2b3091e484bae71fe9b7f7a5b8cf4737dda7b26202e5ac66b54bbe6a2",
-    "WV-09.json": "6b9f0ac4a8b09bd477f16c958e83da4232c24d03caae6c2b228e4e420133ff15",
-    "WV-10.json": "e8a45b05f2b40afea235c92312b224c60c1fd7a325c7ab7ff43ccbd7fc6b9767",
-    "WV-11.json": "287dfee73e823c48161c21511ab3152a97604fb4c804d64b1c7e0ccaeb3dbd43",
-    "WV-12.json": "ef836a18c34d3be1977cf5a1effc845e7b0678065f8d4c6d0083d00f726a0584",
-    "WV-13.json": "c20a6ed8f7d08a7ab6571b9809f43a4f9552c206f42eb408e813f2fbdb33b383",
-    "WV-14.json": "7510665f6ce091987ca946a4aea619ed622224bfb46105668dd30477fa281b29"
+    "WV-01.json": "9617e5574298f8372959de154740d027cf56c5568268c30b8364a5e489e8204e",
+    "WV-02.json": "84ba6151b88040bd1bec8b9517360e403ad31e91ba1659ceb40f2f2b3a394f72",
+    "WV-03.json": "46957513006ad39f7345cb2294d11d1d6a40f8a0cf29fba7ff3c76f419f80746",
+    "WV-04.json": "24eee1b1ab8f2abacf1ea28ebd5541af7243d27a364d03ceb81aa5fb7a3f0e5c",
+    "WV-05.json": "d96f245e7e07a68a092ab1f7026d0849d677cb3253fa100094cfe70af9cdd59b",
+    "WV-06.json": "d472ba677e14900e214be29faf72270abae99358c0a1bb43dbc96818e599df44",
+    "WV-07.json": "c21660a2d66b6d3b8995f47505c22a27343f27a7b72594a96f7c0f2cd70f5612",
+    "WV-08.json": "f0ce6f51e20e89e428fac3bac818f023031fc4a9cd01900369645f7921bd9763",
+    "WV-09.json": "f539b34abd6e61f7d8c3e484d0df61f1db34ad6b1ca3998f024086afb8d6e3a3",
+    "WV-10.json": "d8621d358a675bd73dd27d7c1c0c1ea19b373ed616553574fc2939c05aba9d3c",
+    "WV-11.json": "a516267df6c47b1079aacfefa5f749e0ed76239d225fd5ba140a27e18bdd51f9",
+    "WV-12.json": "24e570afcfff9f24456330f0a973b1c19a4746eb7632733c5418b6c55aa1f609",
+    "WV-13.json": "52b6dac183a67ab345967b9deaec2599eb4aa669532e27b5fba86e13e233b196",
+    "WV-14.json": "876ef7059dbce12c8d7077fa4e2567eb33fc62fecdb79bccdc10f4a8ce913538"
   }
 }
