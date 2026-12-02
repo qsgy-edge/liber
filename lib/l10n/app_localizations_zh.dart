@@ -1196,6 +1196,14 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get libraryReconnectMovedFolder => '重新关联书库';
+
+  @override
+  String libraryReconnectMovedBook(String title) {
+    return '旧目录无法读取。请选择新目录中《$title》的文件，所有文件验证通过后才会更改书库。';
+  }
+
+  @override
   String get libraryRelink => '选择此书文件';
 
   @override
@@ -2468,6 +2476,14 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
   }
 
   @override
+  String get libraryReconnectMovedFolder => '重新關聯書庫';
+
+  @override
+  String libraryReconnectMovedBook(String title) {
+    return '舊目錄無法讀取。請選擇新目錄中《$title》的文件，所有文件驗證通過後才會更改書庫。';
+  }
+
+  @override
   String get libraryRelink => '選擇此書文件';
 
   @override
@@ -3737,6 +3753,14 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
   @override
   String libraryAdopted(int count) {
     return '已複製 $count 本到書庫，無法讀取的檔案仍待關聯。';
+  }
+
+  @override
+  String get libraryReconnectMovedFolder => '重新關聯書庫';
+
+  @override
+  String libraryReconnectMovedBook(String title) {
+    return '舊目錄無法讀取。請選擇新目錄中《$title》的檔案，所有檔案驗證通過後才會更改書庫。';
   }
 
   @override

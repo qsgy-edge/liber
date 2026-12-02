@@ -29,14 +29,26 @@ avoids relying on provider-specific in-place replacement. Reading positions use
 the existing bounded restore and report approximate/fallback results. Old update
 copies may remain; retaining them does not attach them to the new current file.
 
-Selecting a different library folder automatically prepares verified copies of
-all managed books, then publishes the new access metadata and current file keys
-in one transaction. The managed root ID, book IDs and progress do not change.
+When the old library folder is reachable, selecting a different folder
+prepares verified copies of all managed books, then publishes the new access
+metadata and current file keys in one transaction. The managed root ID, book
+IDs and progress do not change.
 Failure or cancellation leaves the old library active. After success, cleanup
 requires a separate choice and is limited to the exact transferred old files,
 their verified bytes and the absence of current references. It never recursively
 clears the old folder. Removing a book from the shelf keeps its file; deleting a
 managed file is a separate explicit action.
+
+For a different Android tree when the old tree is unavailable, the user must
+select a file for every current managed book, including unshelved books. Each
+file must have native membership in the new tree, match the book's recorded
+SHA-256, and be distinct and unowned. Only after all files are verified does one
+transaction switch the managed root and re-key the current files and books. The
+old root and historical associations remain, the file index is rebuilt on
+access, and all book IDs and progress are retained. No book files are copied or
+deleted, and a cancelled or failed attempt does not change library associations
+or settings. The system picker handles folder grants separately from this
+transaction.
 
 File access is authorized independently of book identity. Android document keys
 and URIs remain opaque; Apple roots retain scoped bookmarks. Original import

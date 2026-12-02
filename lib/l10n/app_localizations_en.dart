@@ -1234,6 +1234,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get libraryReconnectMovedFolder => 'Reconnect the library';
+
+  @override
+  String libraryReconnectMovedBook(String title) {
+    return 'The old folder is unavailable. Select the file for “$title” in the new folder. The library changes only after all files are verified.';
+  }
+
+  @override
   String get libraryRelink => 'Select this book\'s file';
 
   @override

@@ -1173,6 +1173,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
   LibraryFileReference? _directory;
   LibraryTransfer? _transfer;
   String? _message;
+  Object? _listingError;
   bool _busy = false;
   int _bytes = 0;
   int? _total;
@@ -1209,12 +1210,17 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
             ? -1
             : 1,
       );
-      if (mounted) setState(() => _entries = entries);
+      if (mounted) {
+        setState(() {
+          _entries = entries;
+          _listingError = null;
+        });
+      }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _entries = const [];
-          _message = _failureText(error);
+          _listingError = error;
         });
       }
     }
@@ -1244,6 +1250,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
   Future<void> _run(
     Future<void> Function(LibraryTransfer) operation, {
     bool refreshEntries = true,
+    bool Function()? refreshWhen,
   }) async {
     if (_busy || widget.service == null) return;
     final transfer = LibraryTransfer(
@@ -1271,12 +1278,14 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
       if (mounted) setState(() => _message = _failureText(error));
     } finally {
       // A batch import can publish earlier books before a later file fails.
-      // Always refresh the actual store, including that partial-success case.
-      try {
-        await widget.onChanged();
-        if (refreshEntries) await _refreshEntries();
-      } on Object catch (error) {
-        if (mounted) setState(() => _message = _failureText(error));
+      // Change Location is atomic and must not refresh unmodified access facts.
+      if (refreshWhen?.call() ?? true) {
+        try {
+          await widget.onChanged();
+          if (refreshEntries) await _refreshEntries();
+        } on Object catch (error) {
+          if (mounted) setState(() => _message = _failureText(error));
+        }
       }
       widget.onBusyChanged(false);
       if (mounted) {
@@ -1316,6 +1325,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
     if (mounted) {
       setState(() {
         _entries = files;
+        _listingError = null;
         _message = AppLocalizations.of(context).scanFinished(files.length);
       });
     }
@@ -1395,52 +1405,97 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
     }
   });
 
-  Future<void> _changeLocation() => _run((transfer) async {
-    final selected = await widget.access.pickDirectory();
-    if (selected == null) return;
-    final migration = await widget.service!.selectLocation(
-      selected,
-      transfer: transfer,
-      resolveConflict: _resolveConflict,
-    );
-    _directory = null;
-    _parents.clear();
-    if (!mounted) return;
+  Future<LibraryFileReference?> _resolveAndroidFile(
+    String title,
+    LibraryTransfer transfer,
+  ) async {
+    if (!mounted || transfer.cancelled) return null;
     final l10n = AppLocalizations.of(context);
-    setState(() => _message = l10n.libraryDirectoryChanged);
-    if (migration.previousFiles.isEmpty) return;
-    final cleanup = await showDialog<bool>(
+    final choose = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text(l10n.libraryCleanupTitle),
-        content: Text(
-          l10n.libraryCleanupDescription(migration.previousFiles.length),
-        ),
+        title: Text(l10n.libraryReconnectMovedFolder),
+        content: Text(l10n.libraryReconnectMovedBook(title)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.libraryKeepOld),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(l10n.libraryDeleteOld),
+            child: Text(l10n.libraryRelink),
           ),
         ],
       ),
     );
-    if (cleanup != true) return;
-    try {
-      await widget.service!.deletePreviousCopies(migration);
-      if (mounted) setState(() => _message = l10n.libraryCleanupDone);
-    } on Object catch (error) {
-      if (mounted) {
-        setState(
-          () => _message = l10n.libraryCleanupFailed(_failureText(error)),
-        );
-      }
+    if (choose != true || !mounted || transfer.cancelled) return null;
+    final files = await widget.access.pickFiles();
+    if (files == null || files.isEmpty) return null;
+    if (files.length != 1) {
+      throw const LibraryAccessFailure(
+        LibraryAccessError.unsupported,
+        'A book reconnects to one file',
+      );
     }
-  });
+    return files.single;
+  }
+
+  Future<void> _changeLocation() {
+    var published = false;
+    final previousMessage = _message;
+    return _run((transfer) async {
+      final selected = await widget.access.pickDirectory();
+      if (selected == null) {
+        if (mounted) setState(() => _message = previousMessage);
+        return;
+      }
+      final migration = await widget.service!.selectLocation(
+        selected,
+        transfer: transfer,
+        resolveConflict: _resolveConflict,
+        resolveAndroidFile: (book) => _resolveAndroidFile(book.title, transfer),
+      );
+      published = true;
+      _directory = null;
+      _parents.clear();
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      setState(() => _message = l10n.libraryDirectoryChanged);
+      if (migration.previousFiles.isEmpty) return;
+      final cleanup = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(l10n.libraryCleanupTitle),
+          content: Text(
+            l10n.libraryCleanupDescription(migration.previousFiles.length),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.libraryKeepOld),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.libraryDeleteOld),
+            ),
+          ],
+        ),
+      );
+      if (cleanup != true) return;
+      try {
+        await widget.service!.deletePreviousCopies(migration);
+        if (mounted) setState(() => _message = l10n.libraryCleanupDone);
+      } on Object catch (error) {
+        if (mounted) {
+          setState(
+            () => _message = l10n.libraryCleanupFailed(_failureText(error)),
+          );
+        }
+      }
+    }, refreshWhen: () => published);
+  }
 
   Future<void> _adoptSelected() => _run((transfer) async {
     if (!await _ensureLocation(transfer)) return;
@@ -1631,6 +1686,10 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
                     ],
                   ),
                 ],
+                if (_listingError case final error?) ...[
+                  const SizedBox(height: 16),
+                  Text(_failureText(error)),
+                ],
                 if (_message != null) ...[
                   const SizedBox(height: 16),
                   Text(_message!, key: const ValueKey('library-status')),
@@ -1692,7 +1751,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
             },
           ),
         ),
-        if (root != null && _entries.isEmpty)
+        if (root != null && _entries.isEmpty && _listingError == null)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             sliver: SliverToBoxAdapter(child: Text(l10n.libraryEmpty)),

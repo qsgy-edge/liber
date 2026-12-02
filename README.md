@@ -127,14 +127,21 @@ selected for local books. At the first local-book import, choose a library folde
 on **Local library**. Imports copy and verify TXT/Markdown files into it and keep
 the external originals; files already in the library can be added directly.
 Same-name different content offers update, keep both or cancel. **Change library
-folder** automatically copies and verifies the managed books before switching;
-old-copy deletion asks separately. If the old filesystem folder is unavailable,
+folder** automatically copies and verifies managed books from a reachable folder
+before switching; old-copy deletion asks separately. If the old filesystem folder is unavailable,
 selecting its new location re-associates the recorded files only when every
 book's exact relative key, canonical membership and saved SHA-256 match. This
 updates access paths together while keeping IDs, shelf membership, indexes and
 progress. Files without a saved hash, missing files or different bytes keep the
 old association; restore the original location first. Direct member admissions
 also record their bytes without creating another copy.
+If the old Android library tree is unavailable and you select a different tree,
+choose the corresponding file for each managed book. Every file must be a
+verified member of the new tree, match the recorded SHA-256 and be distinct and
+unowned. The library only switches after all books pass; it does not copy or
+remove any book files. Cancelling or failing verification keeps the previous
+library associations and settings. Android's folder grant is confirmed separately
+in the system picker; cancelling the reconnect does not revoke it.
 Existing external-reference books are shown
 for explicit selected-book adoption. A book a Legado backup import left without a
 file — the backup carries no bytes — shows **Select this book's file** on

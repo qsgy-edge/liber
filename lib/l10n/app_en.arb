@@ -330,6 +330,8 @@
   "libraryCleanupFailed": "Library updated, but some old copies could not be deleted: {message}",
   "libraryAdopt": "Move selected books into library",
   "libraryAdopted": "{count} books copied into the library. Unavailable files still need relinking.",
+  "libraryReconnectMovedFolder": "Reconnect the library",
+  "libraryReconnectMovedBook": "The old folder is unavailable. Select the file for “{title}” in the new folder. The library changes only after all files are verified.",
   "libraryRelink": "Select this book's file",
   "libraryRelinked": "Reconnected {title} to the selected file; its record, groups and reading progress are kept.",
   "libraryOwnedFile": "The selected file or the same-named library file is already associated with another book, so nothing was connected. Choose a different file.",
@@ -385,6 +387,13 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "@libraryReconnectMovedBook": {
+    "placeholders": {
+      "title": {
+        "type": "String"
       }
     }
   },

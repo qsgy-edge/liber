@@ -177,6 +177,8 @@
   "libraryPermissionLost": "檔案或目錄授權已失效，請重新選擇以恢復存取。",
   "libraryProgress": "目前檔案已複製 {bytes} 位元組",
   "libraryRead": "閱讀此書",
+  "libraryReconnectMovedBook": "舊目錄無法讀取。請選擇新目錄中《{title}》的檔案，所有檔案驗證通過後才會更改書庫。",
+  "libraryReconnectMovedFolder": "重新關聯書庫",
   "libraryRelink": "選擇此書檔案",
   "libraryRelinked": "已將 {title} 關聯到所選檔案，書籍記錄、分組和閱讀進度均已保留。",
   "libraryUnsupported": "所選位置不支援此操作，請選擇其他目錄或檔案。",
