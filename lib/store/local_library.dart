@@ -628,6 +628,36 @@ class LocalLibrary {
     final roots = await _rootsById();
     final old = roots[await store.setting(managedRootKey)];
     final oldLocation = _location(old);
+    if (old != null &&
+        oldLocation?.kind == LibraryLocationKind.android &&
+        actual.kind == LibraryLocationKind.android &&
+        oldLocation!.locator != actual.locator &&
+        !roots.values.any(
+          (root) =>
+              root.id != old.id &&
+              _location(root)?.sameLocation(actual) == true,
+        )) {
+      // A different SAF tree needs no proof about the old provider when there
+      // are no stored associations to move. Do not reinterpret an old I/O
+      // error as a missing document or infer that the two trees are identical.
+      final selected = await store.transaction(() async {
+        if (await store.hasLocalRootAssociations(old.id)) return null;
+        transfer.checkCancelled();
+        final root = await _saveRoot(old.id, actual);
+        await store.putSetting(managedRootKey, root.id);
+        await store.putSetting(activeRootKey, root.id);
+        transfer.checkCancelled();
+        return root;
+      });
+      if (selected != null) {
+        await _refresh();
+        return LibraryMigrationResult._(
+          this,
+          root: selected,
+          previousFiles: const [],
+        );
+      }
+    }
     LibraryLocation? inspectedOld;
     if (oldLocation != null) {
       try {
