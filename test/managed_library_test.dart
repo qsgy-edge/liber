@@ -703,6 +703,34 @@ void main() {
     },
   );
 
+  test(
+    'a different locator for the same Android tree still uses renewal',
+    () async {
+      final old = library.managedRoot!;
+      final alias = access.addRoot(
+        first.identity,
+        locator: 'tree:First-alias',
+        authorization: 'renewed',
+      );
+      access.rootFailures[first.locator] = LibraryAccessError.io;
+      access.inspectedRoots.clear();
+
+      await expectLater(
+        select(alias),
+        throwsA(accessError(LibraryAccessError.io)),
+      );
+
+      expect(access.inspectedRoots, [alias.locator, first.locator]);
+      expect(await store.allLocalRoots(), [old]);
+      access.rootFailures.remove(first.locator);
+      final migration = await select(alias);
+      expect(migration.root.id, old.id);
+      expect(migration.root.locator, alias.locator);
+      expect(migration.root.authorization, alias.authorization);
+      expect(migration.previousFiles, isEmpty);
+    },
+  );
+
   test('claimed same identity for another directory still migrates', () async {
     final book = await import(access.addFile('a', 'a.txt', 'a'));
     final claimed = LibraryLocation(

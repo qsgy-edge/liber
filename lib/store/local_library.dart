@@ -634,6 +634,7 @@ class LocalLibrary {
     if (old != null &&
         selectingAndroidTree &&
         oldLocation!.locator != actual.locator &&
+        !oldLocation.sameLocation(actual) &&
         !roots.values.any(
           (root) =>
               root.id != old.id &&
