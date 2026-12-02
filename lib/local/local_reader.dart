@@ -333,7 +333,10 @@ class LocalReader {
       await library.setNeedsRelink(book, restored != null && restored.changed);
       if (_processed) {
         final lineStart = position.lineStart;
-        final unit = await _materialise(await _unitStartFor(lineStart));
+        final unit = await _materialise(
+          await _unitStartFor(lineStart),
+          containing: lineStart,
+        );
         final heading = unit.heading;
         // A displayed heading survived, but separator lines still belong to
         // the body and its edit script determines whether they were deleted.
@@ -441,8 +444,11 @@ class LocalReader {
       await _save();
       return;
     }
-    final previousStart = await _unitStartFor(unit.rawStart - 1);
-    final previous = await _materialise(previousStart);
+    final raw = unit.rawStart - 1;
+    final previous = await _materialise(
+      await _unitStartFor(raw),
+      containing: raw,
+    );
     final heading = previous.heading;
     final rawLength = heading?.rawLength;
     final pageStart = rawLength != null
@@ -550,19 +556,25 @@ class LocalReader {
   ///
   /// A unit that begins at a chapter boundary strips the heading line before
   /// the body reaches the entry, as the frozen `TextFile.getContent` does.
-  Future<_ReaderUnit> _materialise(int rawStart) async {
+  Future<_ReaderUnit> _materialise(int rawStart, {int? containing}) async {
     final index = _index!;
     final region = _regionAt(rawStart);
     final range = await _unitRange(rawStart, region);
     // The boundary lookup can recover the missing TOC. Recompute the region
     // before concatenating text so a giant heading never becomes body input.
-    if (index != _index) return _materialise(rawStart);
+    if (index != _index) return _materialiseAfterToc(rawStart, containing);
     final chapter = region.headingAt(rawStart, index);
     final rawEnd = range.end;
     final bodyStart = range.bodyStart;
     final body = range.discardedBlankBody
         ? ''
         : range.blankBody ?? await _readRange(bodyStart, rawEnd);
+    // A cached unit can run past a short title into another chapter. Recover
+    // the directory before that line is passed to body rules or displayed.
+    if (_indexLacksToc && _possibleHeading.hasMatch(body)) {
+      await _recoverCachedToc();
+      return _materialiseAfterToc(rawStart, containing);
+    }
     final processed = range.discardedBlankBody
         ? ProcessedContent(
             text: '',
@@ -612,6 +624,16 @@ class LocalReader {
       processedText: processed.text,
       bodyMap: map,
     );
+  }
+
+  Future<_ReaderUnit> _materialiseAfterToc(
+    int rawStart,
+    int? containing,
+  ) async {
+    final start = containing == null
+        ? rawStart
+        : await _unitStartFor(containing);
+    return _materialise(start);
   }
 
   Future<_UnitRange> _unitRange(int start, _Region region) async {
@@ -1076,7 +1098,11 @@ class LocalReader {
   // This only selects when to recover the cached TOC. Classification still
   // uses the native scanner's default TXT rules, including its lookbehind.
   static final _possibleHeading = RegExp(
-    r'(?:^|[\s\u0085])(?:序章|楔子|正文|终章|后记|尾声|番外|第[^\n]*[章节卷集部篇])',
+    r'(?:^|\p{White_Space})(?:序章|楔子|正文(?!完|结)|终章|后记|尾声|番外|'
+    r'第(?:(?!\n)\p{White_Space}){0,4}[\p{Nd}〇零一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]+'
+    r'(?:(?!\n)\p{White_Space}){0,4}(?:章|节(?!课)|卷|集(?![合和])|部(?![分赛游])|篇(?!张)))',
+    multiLine: true,
+    unicode: true,
   );
 
   Future<bool> _mightBeShortHeading(int offset) async {
@@ -1087,9 +1113,15 @@ class LocalReader {
       maxCodeUnits: math.min(unitCodeUnits, remaining),
     );
     final newline = window.text.indexOf('\n');
-    if (newline == -1 && remaining > window.text.length) return false;
     final line = newline < 0 ? window.text : window.text.substring(0, newline);
-    return _possibleHeading.hasMatch(line);
+    if (!_possibleHeading.hasMatch(line)) return false;
+    if (newline >= 0 || remaining <= window.text.length) return true;
+    final terminator = await _lines!.read(
+      offset + window.text.length,
+      maxCodeUnits: math.min(2, remaining - window.text.length),
+    );
+    return terminator.text.startsWith('\n') ||
+        terminator.text.startsWith('\r\n');
   }
 
   Future<ReaderIndex> _recoverCachedToc() async {

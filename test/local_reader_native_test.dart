@@ -9,6 +9,7 @@ import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
 import 'package:liber/source/content_processing.dart';
 import 'package:liber/source/native_library.dart';
+import 'package:liber/store/database.dart' show ReplaceRule;
 import 'package:liber/store/legado_full_backup.dart';
 import 'package:liber/store/local_library.dart';
 import 'package:liber/store/progress.dart';
@@ -45,8 +46,9 @@ void main() {
     for (final (raw, expected, titleOnly) in [
       ('第1章 标题\n', '第1章 标题', true),
       ('普通正文\n', '　　普通正文', false),
+      ('正文结束\n', '　　正文结束', false),
     ]) {
-      final bookFile = File('${root.path}/$titleOnly.txt');
+      final bookFile = File('${root.path}/$expected.txt');
       await bookFile.writeAsString(raw);
       final space = await admittedBook(bookFile);
       addTearDown(space.store.close);
@@ -79,6 +81,68 @@ void main() {
       expect(engine.indexPasses, titleOnly ? 2 : 1);
     }
   });
+
+  test('真引擎：缓存重开后从前言双向跨越仅有标题的章节', () async {
+    const heading = '第1章 标题';
+    await file.writeAsString('甲行\n$heading\n');
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    LocalReader reader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([(pattern: '标题', replacement: '正文替换')]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+    await reader().open();
+    final warm = reader();
+    await warm.open();
+    expect(warm.error, isNull);
+    expect(warm.text, '　　甲行');
+    await warm.next();
+    expect(warm.text, heading);
+    expect(warm.position!.textOffset, 3);
+    await warm.previous();
+    expect(warm.text, '　　甲行');
+    expect(warm.position!.textOffset, 0);
+    expect(engine.indexPasses, 2);
+  });
+
+  for (final (ending, headingLength) in [('\n', 64), ('\r\n', 63)]) {
+    test('真引擎：缓存重开识别跨单元边界的 ${ending.length} 字符标题换行', () async {
+      const suffix = ' 第1章 标题';
+      final heading = '${'甲' * (headingLength - suffix.length)}$suffix';
+      await file.writeAsString('$heading${ending}第2章 正文${ending}丙行$ending');
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader reader(ContentProcessing processing) => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: processing,
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+        readChunkCodeUnits: 32,
+      );
+      final coldRules = _RecordingTitleProcessing();
+      final cold = reader(coldRules);
+      await cold.open();
+      expect(cold.error, isNull);
+      expect(cold.text, '甲' * 32);
+      expect(coldRules.titleInputCodeUnits, isNotEmpty);
+      final warmRules = _RecordingTitleProcessing();
+      final warm = reader(warmRules);
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.text, cold.text);
+      expect(warmRules.titleInputCodeUnits, coldRules.titleInputCodeUnits);
+      expect(warm.position!.textOffset, 0);
+      expect(engine.largestRead, lessThanOrEqualTo(64));
+    });
+  }
 
   test('真引擎：超长标题后的跨窗口空行不会遮住标题或改写存档', () async {
     final heading = '${'甲' * 65} 第1章 标题';
@@ -120,26 +184,46 @@ void main() {
     expect(reader.text, '甲 第1章 标题');
   });
 
-  test('真引擎：大段分隔后的正文与替换规则仍分段运行', () async {
+  test('真引擎：大段分隔必须按正文分段运行空白替换规则', () async {
     final heading = '${'甲' * 65} 第1章 标题';
-    await file.writeAsString('$heading\n${' \n' * 97}丙行\n');
+    await file.writeAsString('$heading\n${' \n' * 97}');
     final space = await admittedBook(file);
     addTearDown(space.store.close);
+    const rule = ReplaceRule(
+      id: 'blank-segment',
+      name: '空白分段',
+      groupName: '',
+      pattern: r'^\n{32}$',
+      replacement: '分隔替换',
+      scope: null,
+      excludeScope: null,
+      scopeTitle: false,
+      scopeContent: true,
+      isEnabled: true,
+      isRegex: true,
+      timeoutMillisecond: 0,
+      ruleOrder: 0,
+    );
+    final engine = RecordingEngine(const NativeReaderEngine());
     final reader = LocalReader(
-      engine: const NativeReaderEngine(),
+      engine: engine,
       library: space.library,
       book: space.book,
-      processing: literalProcessing([(pattern: '丙行', replacement: '丁行')]),
+      processing: ContentProcessing(
+        rules: const ReplaceRuleSet(titleRules: [], contentRules: [rule]),
+        bookName: '本地书',
+      ),
       pageCodeUnits: 32,
       unitCodeUnits: 64,
+      readChunkCodeUnits: 32,
     );
     await reader.open();
     expect(reader.error, isNull);
-    for (var turns = 0; turns < 8 && reader.hasNext; turns++) {
-      await reader.next();
-    }
+    expect(reader.hasNext, isTrue);
+    await reader.next();
     expect(reader.error, isNull);
-    expect(reader.text, '　　丁行');
+    expect(reader.text, '　　分隔替换');
+    expect(engine.largestRead, lessThanOrEqualTo(64));
   });
 
   test('真引擎：同一 TXT 冷重索引后仍显示被识别为标题的原行', () async {
