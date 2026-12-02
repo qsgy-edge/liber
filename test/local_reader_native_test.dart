@@ -1,13 +1,16 @@
 import 'dart:io';
 
+import 'package:fjs/fjs.dart' show ConvertTarget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/filesystem_library_access.dart';
 import 'package:liber/local/library_access.dart';
 import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
+import 'package:liber/source/content_processing.dart';
 import 'package:liber/source/native_library.dart';
 import 'package:liber/store/legado_full_backup.dart';
 import 'package:liber/store/local_library.dart';
+import 'package:liber/store/progress.dart';
 
 import 'legado_full_backup_test.dart' show backupZip, localBook;
 import 'local_reader_support.dart';
@@ -278,6 +281,139 @@ void main() {
     expect(saved.anchor, '甲' * 32);
   });
 
+  test('真引擎：超长单行标题的首屏不物化整行', () async {
+    final firstPage = '甲' * 4095;
+    // The default TOC rule matches only the suffix, but the reader displays
+    // the original line. The emoji straddles the default 4096-unit page cut.
+    final text = '$firstPage📚${'乙' * 204800} 第1章 标题';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final stored = recordAt(text, 4100);
+    await space.library.saveProgressRecord(space.book.id, stored);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    final processing = _RecordingTitleProcessing();
+    LocalReader openReader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: processing,
+    );
+    final reader = openReader();
+    expect(text.length, greaterThan(reader.unitCodeUnits));
+
+    await reader.open();
+
+    void expectRawPosition(ProgressRecord position) {
+      expect((position.chapterKey, position.chapterIndex), ('0', 0));
+      expect(
+        (position.textOffset, position.lineIndex, position.offsetInLine),
+        (stored.textOffset, stored.lineIndex, stored.offsetInLine),
+      );
+      expect(position.textLength, stored.textLength);
+      expect(position.anchor, stored.anchor);
+    }
+
+    expect(reader.error, isNull);
+    expect(reader.notices, isEmpty);
+    expect(reader.text, firstPage);
+    expect(reader.hasNext, isTrue);
+    expectRawPosition(reader.position!);
+    // Individually bounded engine windows used to be concatenated and the
+    // entire document passed to the title entry as a single input.
+    expect(processing.titleInputCodeUnits, isEmpty);
+    expect(engine.largestRead, lessThanOrEqualTo(reader.pageCodeUnits + 2));
+
+    final readsBeforeNext = engine.reads.length;
+    await reader.next();
+    expect(engine.reads.length - readsBeforeNext, 1);
+    final secondPage = reader.text;
+    expect(secondPage, startsWith('📚'));
+    final readsBeforePrevious = engine.reads.length;
+    await reader.previous();
+    expect(engine.reads.length - readsBeforePrevious, 1);
+    expect(reader.text, firstPage);
+    await reader.next();
+    expect(reader.text, secondPage);
+
+    final rendered = StringBuffer(firstPage)..write(secondPage);
+    while (reader.hasNext && rendered.length < text.length) {
+      await reader.next();
+      expect(reader.text, isNotEmpty);
+      expect(reader.text, isNot(contains('\uFFFD')));
+      expect(reader.text.length, lessThanOrEqualTo(reader.pageCodeUnits + 1));
+      rendered.write(reader.text);
+    }
+    expect(rendered.toString(), text);
+    expect(reader.text, endsWith(' 第1章 标题'));
+    expect(reader.hasNext, isFalse);
+    expectRawPosition(reader.position!);
+    expect(processing.titleInputCodeUnits, isEmpty);
+    await reader.save();
+    expectRawPosition((await space.library.progressRecordOf(space.book.id))!);
+    final stat = (await space.library.statBook(space.book))!;
+    final index = await space.library.fileIndex(space.book);
+    expect(index.describes(stat.modifiedAt), isTrue);
+
+    final reopened = openReader();
+    await reopened.open(); // Same mtime; the stored anchors contain no TOC.
+    expect(engine.indexPasses, 2);
+    expect(reopened.error, isNull);
+    expect(reopened.notices, isEmpty);
+    expect(reopened.text, firstPage);
+    expectRawPosition(reopened.position!);
+    expect(processing.titleInputCodeUnits, isEmpty);
+  });
+
+  test('真引擎：超长标题的原页与后续正文可以往返', () async {
+    final firstPage = '甲' * 31;
+    const suffix = ' 第1章 标题';
+    final heading = '$firstPage📚${'乙' * 40}�$suffix';
+    await file.writeAsString(
+      '$heading\r\n第2章 正文\r\n书行\n第3章 后续\n${'普通正文\n' * 20}',
+    );
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    final processing = _RecordingTitleProcessing();
+    LocalReader makeReader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: processing,
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+
+    final reader = makeReader();
+    await reader.open();
+    expect(reader.error, isNull);
+    expect(reader.text, firstPage);
+    expect(reader.position!.anchor, firstPage);
+    final beforeScript = engine.reads.length;
+    await reader.applyScript(ConvertTarget.traditionalTaiwan);
+    expect(engine.reads.length, beforeScript);
+    expect(reader.text, firstPage);
+
+    await reader.next();
+    expect(reader.text, '📚${'乙' * 31}');
+    await reader.next();
+    final lastPage = '${'乙' * 9}�$suffix';
+    expect(reader.text, lastPage);
+    await reader.next();
+    expect(reader.text, '　　書行');
+    await reader.previous();
+    expect(reader.text, lastPage);
+    await reader.next();
+    expect(reader.text, '　　書行');
+    expect(processing.titleInputCodeUnits, isEmpty);
+
+    final reopened = makeReader();
+    await reopened.open();
+    expect(reopened.error, isNull);
+    expect(engine.indexPasses, 1, reason: '普通短行继续使用缓存索引');
+  });
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);
@@ -352,4 +488,20 @@ void main() {
     expect(afterEdit.hasPrevious, isTrue);
     expect((await space.store.bookById(space.book.id))!.needsRelink, isTrue);
   });
+}
+
+class _RecordingTitleProcessing extends ContentProcessing {
+  _RecordingTitleProcessing()
+    : super(
+        rules: const ReplaceRuleSet(titleRules: [], contentRules: []),
+        bookName: '本地书',
+      );
+
+  final titleInputCodeUnits = <int>[];
+
+  @override
+  Future<String> displayTitle(String title) {
+    titleInputCodeUnits.add(title.length);
+    return super.displayTitle(title);
+  }
 }

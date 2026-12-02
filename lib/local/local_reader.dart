@@ -105,8 +105,9 @@ LocalReaderNotice? restoreNotice(RestoreTier tier) => switch (tier) {
 /// a capped slice of one), and shows a window of the body produced by
 /// [ContentProcessing.content]. If a chapter has only a heading and processing
 /// yields no body, it shows [ContentProcessing.displayTitle], anchored to that
-/// same raw line. For a body, the unit's [ReaderOffsetMap] translates the raw
-/// file's position to and from the processed text, so a record written before
+/// same raw line. An oversized title-only line bypasses whole-title processing
+/// and is paged verbatim. For a body, the unit's [ReaderOffsetMap] translates
+/// the raw file's position to and from processed text, so a record written before
 /// the rules ran stays valid when the rules change.
 /// That translation is exact: it reads the edit script the entry returns for the
 /// unit, so a rule that inserts or deletes lines moves the lines after it by
@@ -153,10 +154,9 @@ class LocalReader {
   /// D4's "±N lines" for the near restore tier.
   final int relocateLines;
 
-  /// The materialisation cap: a unit is at most this many code units, snapped
-  /// down to a line start. It matches the frozen reader's `maxLengthWithToc`
-  /// (102400) whose unit is measured in bytes, so a code-unit cap this size
-  /// never splits a chapter the frozen reader keeps whole.
+  /// The materialisation target, snapped to a line start. A single body line
+  /// can exceed it; an oversized title-only line is paged instead. It matches
+  /// the frozen reader's `maxLengthWithToc` (102400) measured in bytes.
   final int unitCodeUnits;
 
   /// How much raw text one materialisation read asks the engine for. A unit is
@@ -180,6 +180,7 @@ class LocalReader {
   bool _opening = false;
 
   _ReaderUnit? _unit;
+  // For raw headings this is the grid cut before surrogate adjustment.
   int _pageStart = 0;
   String _page = '';
   final Map<int, List<int>> _unitBoundaries = {};
@@ -224,14 +225,17 @@ class LocalReader {
     if (_processed) {
       final unit = _unit;
       if (unit == null) return false;
-      return _pageStart + _page.length < unit.processedText.length ||
-          unit.rawEnd < index.codeUnitLength;
+      return _hasMorePages(unit) || unit.rawEnd < index.codeUnitLength;
     }
     final window = _window;
     if (window == null) return false;
     return !window.atEnd &&
         window.textOffset + window.text.length < index.codeUnitLength;
   }
+
+  bool _hasMorePages(_ReaderUnit unit) => unit.heading?.rawLength != null
+      ? _window?.atEnd == false
+      : _pageStart + _page.length < unit.processedText.length;
 
   /// Opens the book at its stored position, through D4's tiers.
   ///
@@ -265,6 +269,19 @@ class LocalReader {
         // timestamp moving, and the anchors, the length and the encoding have to
         // be re-derived before the position can be trusted again.
         index = null;
+      }
+      if (index != null &&
+          _processed &&
+          await _cachedLineExceedsCap(index, restored)) {
+        // The cached anchors lack the TOC. Recover it only when this line
+        // might need the oversized heading fallback, not on normal warm opens.
+        final pass = await engine.index(book.path);
+        final lineStart = restored?.line.start ?? 0;
+        if (pass.chapters.any(
+          (chapter) => chapter.codeUnitOffset == lineStart,
+        )) {
+          index = pass;
+        }
       }
       if (index == null) {
         final pass = await engine.index(book.path);
@@ -366,16 +383,18 @@ class LocalReader {
     final unit = _unit;
     final index = _index;
     if (unit == null || index == null || !hasNext) return;
-    final sliceEnd = _pageStart + _page.length;
-    if (sliceEnd < unit.processedText.length) {
-      var start = sliceEnd;
-      if (unit.heading == null) {
-        start = _processedLineStartAt(unit.processedText, sliceEnd);
-        if (start <= _pageStart) {
-          start = _nextProcessedLineStart(unit.processedText, _pageStart);
-        }
+    if (_hasMorePages(unit)) {
+      final sliceEnd = _pageStart + _page.length;
+      if (unit.heading?.rawLength != null) {
+        _pageStart += _rawHeadingPageStride;
+      } else if (unit.heading == null) {
+        final start = _processedLineStartAt(unit.processedText, sliceEnd);
+        _pageStart = start > _pageStart
+            ? start
+            : _nextProcessedLineStart(unit.processedText, _pageStart);
+      } else {
+        _pageStart = sliceEnd;
       }
-      _pageStart = start;
       await _readProcessedPage();
       await save();
       return;
@@ -401,7 +420,9 @@ class LocalReader {
     if (unit == null || !hasPrevious) return;
     if (_pageStart > 0) {
       final heading = unit.heading;
-      _pageStart = heading != null
+      _pageStart = heading?.rawLength != null
+          ? _pageStart - _rawHeadingPageStride
+          : heading != null
           ? heading.pageStarts.lastWhere((start) => start < _pageStart)
           : _processedLineStartAt(
               unit.processedText,
@@ -414,12 +435,15 @@ class LocalReader {
     final previousStart = await _unitStartFor(unit.rawStart - 1);
     final previous = await _materialise(previousStart);
     _unit = previous;
-    _pageStart =
-        previous.heading?.pageStarts.last ??
-        _processedLineStartAt(
-          previous.processedText,
-          math.max(0, previous.processedText.length - pageCodeUnits),
-        );
+    final heading = previous.heading;
+    final rawLength = heading?.rawLength;
+    _pageStart = rawLength != null
+        ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
+        : heading?.pageStarts.last ??
+              _processedLineStartAt(
+                previous.processedText,
+                math.max(0, previous.processedText.length - pageCodeUnits),
+              );
     await _readProcessedPage();
     await save();
   }
@@ -449,7 +473,11 @@ class LocalReader {
     script = target;
     final unit = _unit;
     final position = _position;
-    if (!_processed || _index == null || unit == null || position == null) {
+    if (!_processed ||
+        _index == null ||
+        unit == null ||
+        position == null ||
+        unit.heading?.rawLength != null) {
       return;
     }
     _busy = true;
@@ -512,21 +540,21 @@ class LocalReader {
   /// Materialises the unit [rawStart] begins and processes it through the one
   /// text entry.
   ///
-  /// The unit is bounded: its raw range ends at the region's end or at the first
-  /// line start not past the cap, whichever comes first, and a chapter longer
-  /// than the cap becomes consecutive units. A unit that begins at a chapter
-  /// boundary has that heading line removed before the body reaches the entry,
-  /// the way the frozen reader's `TextFile.getContent` strips the title.
+  /// A unit that begins at a chapter boundary strips the heading line before
+  /// the body reaches the entry, as the frozen `TextFile.getContent` does.
   Future<_ReaderUnit> _materialise(int rawStart) async {
     final region = _regionAt(rawStart);
-    final rawEnd = await _nextBoundary(rawStart, region.end);
-    var bodyStart = rawStart;
-    final startsAtHeading = rawStart == region.chapterStart;
-    if (startsAtHeading) {
-      final heading = await _lines!.lineAt(rawStart);
-      final next = await _lines!.offsetOfLine(heading.line.lineIndex + 1);
-      bodyStart = math.min(next?.start ?? rawEnd, rawEnd);
-    }
+    final chapter = rawStart == region.chapterStart
+        ? _index!.chapters[region.chapterIndex!]
+        : null;
+    final headingEnd = chapter == null
+        ? rawStart
+        : await _endOfHeading(chapter, region.end);
+    // A heading beyond the cap already tells us where the first unit ends.
+    final rawEnd = headingEnd >= rawStart + unitCodeUnits
+        ? math.min(headingEnd, region.end)
+        : await _nextBoundary(rawStart, region.end);
+    final bodyStart = math.min(headingEnd, rawEnd);
     final body = await _readRange(bodyStart, rawEnd);
     final processed = await processing!.content(
       body,
@@ -538,27 +566,35 @@ class LocalReader {
     // The frozen TXT reader considers separator whitespace after a heading
     // blank. Require the whole raw chapter and still let body rules produce
     // text before falling back to the heading.
-    if (startsAtHeading &&
+    if (chapter != null &&
         rawEnd == region.end &&
         processed.text.isEmpty &&
         body.trim().isEmpty) {
-      // A TOC title can be just a regex match within the line. Read the
-      // original heading here without changing the TOC or the body input.
-      final heading = await _readRange(
-        rawStart,
-        bodyStart,
-        preserveSurrogates: true,
-      );
-      final title = await processing!.displayTitle(heading);
+      // A TOC title can be just a regex match. Use the original line, but do
+      // not concatenate an oversized one for whole-title processing.
+      final length = bodyStart - rawStart > unitCodeUnits
+          ? await _headingTextLength(rawStart, bodyStart)
+          : 0;
+      final oversized = length > unitCodeUnits;
+      final heading = oversized
+          ? (await _lines!.read(
+              rawStart,
+              maxCodeUnits: math.min(_anchorCodeUnits + 1, length),
+            )).text
+          : await _readRange(rawStart, bodyStart, preserveSurrogates: true);
+      final title = oversized ? '' : await processing!.displayTitle(heading);
       return _ReaderUnit(
         rawStart: rawStart,
         rawEnd: rawEnd,
         processedText: title,
         bodyMap: map,
-        heading: (
+        heading: _ReaderHeading(
           rawEnd: bodyStart,
           anchor: _headingAnchorOf(heading),
-          pageStarts: _titlePageStarts(title),
+          lineIndex: chapter.lineIndex,
+          chapterIndex: region.chapterIndex!,
+          rawLength: oversized ? length : null,
+          pageStarts: oversized ? const [] : _titlePageStarts(title),
         ),
       );
     }
@@ -570,8 +606,33 @@ class LocalReader {
     );
   }
 
-  /// A heading anchor comes from the complete raw line, not the display title
-  /// or a native prefix already cut inside a surrogate pair.
+  Future<int> _endOfHeading(ReaderChapter chapter, int regionEnd) async {
+    final lines = _lines!;
+    if (regionEnd - chapter.codeUnitOffset > unitCodeUnits &&
+        lines.anchorBefore(regionEnd - 1)?.lineIndex == chapter.lineIndex) {
+      // A giant last line has no next line anchor. Use the tail's line index
+      // rather than walking every page just to find that there is no body.
+      final tail = await lines.read(regionEnd - 1, maxCodeUnits: 1);
+      if (tail.lineIndex == chapter.lineIndex) return regionEnd;
+    }
+    return (await lines.offsetOfLine(chapter.lineIndex + 1))?.start ??
+        regionEnd;
+  }
+
+  /// The heading's raw length without its line terminator.
+  Future<int> _headingTextLength(int start, int end) async {
+    final tailStart = math.max(start, end - 2);
+    final tail = await _lines!.read(tailStart, maxCodeUnits: end - tailStart);
+    final terminator = tail.text.endsWith('\r\n')
+        ? 2
+        : tail.text.endsWith('\n') || tail.text.endsWith('\r')
+        ? 1
+        : 0;
+    return end - start - terminator;
+  }
+
+  /// A heading anchor comes from the raw line. Read at least one unit beyond
+  /// the anchor when available so the native window does not split its pair.
   String? _headingAnchorOf(String heading) {
     final prefix = anchorOf(heading);
     if (prefix == null ||
@@ -583,8 +644,8 @@ class LocalReader {
 
   static bool _isHighSurrogate(int codeUnit) => (codeUnit & 0xfc00) == 0xd800;
 
-  /// Reads the raw code units `[start, end)` from the file in bounded windows.
-  /// The range is already capped, so this never reads a document.
+  /// Reads the raw code units `[start, end)` in bounded windows. Oversized
+  /// headings are paged separately; a single body line can exceed the cap.
   Future<String> _readRange(
     int start,
     int end, {
@@ -623,6 +684,11 @@ class LocalReader {
     final unit = _unit;
     final index = _index;
     if (unit == null || index == null) return;
+    final heading = unit.heading;
+    if (heading?.rawLength case final rawLength?) {
+      await _readRawHeadingPage(unit, heading!, rawLength);
+      return;
+    }
     final length = unit.processedText.length;
     var start = _pageStart.clamp(0, length);
     if (start == length && length > 0) {
@@ -632,40 +698,81 @@ class LocalReader {
       start = _processedLineStartAt(unit.processedText, length);
     }
     _pageStart = start;
-    final heading = unit.heading;
     final end = heading == null
         ? math.min(length, start + pageCodeUnits)
         : _titlePageEnd(unit.processedText, start);
     _page = unit.processedText.substring(start, end);
-    final raw = heading == null
-        ? unit.bodyMap.rawForProcessed(start)
-        : unit.rawStart;
-    final line = await _lines!.lineAt(raw);
-    final chapter = chapterAt(index.chapters, line.line.start);
-    final position = _position;
-    // A title-only page shows the same raw line even if title rules rewrote
-    // it. Keep an already restored offset on that line, not in its separator.
-    final offsetInLine =
-        heading != null &&
-            position != null &&
-            position.lineStart == raw &&
-            position.textOffset < heading.rawEnd
-        ? position.offsetInLine
-        : 0;
-    _position = ProgressRecord(
-      textOffset: line.line.start + offsetInLine,
-      lineIndex: line.line.lineIndex,
-      offsetInLine: offsetInLine,
-      textLength: index.codeUnitLength,
-      chapterKey: chapter?.key ?? position?.chapterKey,
-      chapterIndex: chapter?.index ?? position?.chapterIndex,
-      anchor: heading == null ? anchorOf(line.text) : heading.anchor,
-    );
+    if (heading == null) {
+      final line = await _lines!.lineAt(unit.bodyMap.rawForProcessed(start));
+      _position = _recordAt(
+        index,
+        stored: _position!,
+        line: line.line,
+        offsetInLine: 0,
+      ).withAnchor(anchorOf(line.text));
+    } else {
+      _setHeadingPosition(unit, heading);
+    }
     _window = ReaderWindow(
       text: _page,
       textOffset: start,
       lineIndex: _processedLineIndex(unit.processedText, start),
       atEnd: end >= length,
+    );
+  }
+
+  int get _rawHeadingPageStride => math.max(2, pageCodeUnits);
+
+  /// Use a fixed grid so previous and next agree without storing page starts.
+  /// Snap a cut between surrogates back one unit, which can make the next page
+  /// one unit longer than the stride. Read both cuts with the page in one seek.
+  Future<void> _readRawHeadingPage(
+    _ReaderUnit unit,
+    _ReaderHeading heading,
+    int length,
+  ) async {
+    final start = _pageStart;
+    final end = math.min(length, start + _rawHeadingPageStride);
+    final probeStart = math.max(0, start - 1);
+    final probeEnd = math.min(length, end + 1);
+    final window = await _lines!.read(
+      unit.rawStart + probeStart,
+      maxCodeUnits: probeEnd - probeStart,
+    );
+    int cutAt(int offset) {
+      final cut = offset - probeStart;
+      return _splitsSurrogatePair(window.text, cut) ? cut - 1 : cut;
+    }
+
+    final pageStart = cutAt(start);
+    _page = window.text.substring(pageStart, cutAt(end));
+    _window = ReaderWindow(
+      text: _page,
+      textOffset: probeStart + pageStart,
+      lineIndex: 0,
+      atEnd: end == length,
+    );
+    _setHeadingPosition(unit, heading);
+  }
+
+  void _setHeadingPosition(_ReaderUnit unit, _ReaderHeading heading) {
+    final position = _position;
+    // Every title page belongs to the same raw line. A restored separator
+    // position belongs to the body instead, even when it is blank.
+    final offsetInLine =
+        position != null &&
+            position.lineStart == unit.rawStart &&
+            position.textOffset < heading.rawEnd
+        ? position.offsetInLine
+        : 0;
+    _position = ProgressRecord(
+      textOffset: unit.rawStart + offsetInLine,
+      lineIndex: heading.lineIndex,
+      offsetInLine: offsetInLine,
+      textLength: _index!.codeUnitLength,
+      chapterKey: '${unit.rawStart}',
+      chapterIndex: heading.chapterIndex,
+      anchor: heading.anchor,
     );
   }
 
@@ -775,14 +882,18 @@ class LocalReader {
   int _titlePageEnd(String title, int start) {
     final pageBudget = math.max(1, pageCodeUnits);
     final end = math.min(title.length, start + pageBudget);
-    if (end < title.length &&
-        _isHighSurrogate(title.codeUnitAt(end - 1)) &&
-        (title.codeUnitAt(end) & 0xfc00) == 0xdc00) {
+    if (_splitsSurrogatePair(title, end)) {
       // Keep a valid pair on one page, even if the configured budget is 1.
       return end - start == 1 ? end + 1 : end - 1;
     }
     return end;
   }
+
+  static bool _splitsSurrogatePair(String text, int cut) =>
+      cut > 0 &&
+      cut < text.length &&
+      _isHighSurrogate(text.codeUnitAt(cut - 1)) &&
+      (text.codeUnitAt(cut) & 0xfc00) == 0xdc00;
 
   /// The largest line start at or before [offset] in the processed text.
   int _processedLineStartAt(String text, int offset) {
@@ -854,6 +965,25 @@ class LocalReader {
         relocateLines: relocateLines,
       ).resolve();
 
+  Future<bool> _cachedLineExceedsCap(
+    ReaderIndex index,
+    RestoredPosition? restored,
+  ) async {
+    final lineIndex = restored?.line.lineIndex ?? 0;
+    final probe = (restored?.line.start ?? 0) + unitCodeUnits;
+    if (probe >= index.codeUnitLength) return false;
+    final lines = ReaderLines(engine: engine, path: book.path, index: index);
+    if ((lines.anchorBefore(probe)?.lineIndex ?? 0) > lineIndex) return false;
+    final window = await lines.read(
+      probe,
+      maxCodeUnits: math.min(2, index.codeUnitLength - probe),
+    );
+    return window.lineIndex == lineIndex &&
+        !window.text.startsWith('\n') &&
+        !window.text.startsWith('\r\n') &&
+        window.text != '\r';
+  }
+
   static ReaderIndex _asIndex(LocalFileIndex facts) => ReaderIndex(
     encoding: facts.encoding,
     codeUnitLength: facts.textLength!,
@@ -893,5 +1023,23 @@ class _ReaderUnit {
   final int rawEnd;
   final String processedText;
   final ReaderOffsetMap bodyMap;
-  final ({int rawEnd, String? anchor, List<int> pageStarts})? heading;
+  final _ReaderHeading? heading;
+}
+
+class _ReaderHeading {
+  const _ReaderHeading({
+    required this.rawEnd,
+    required this.anchor,
+    required this.lineIndex,
+    required this.chapterIndex,
+    required this.rawLength,
+    required this.pageStarts,
+  });
+
+  final int rawEnd;
+  final String? anchor;
+  final int lineIndex;
+  final int chapterIndex;
+  final int? rawLength;
+  final List<int> pageStarts;
 }
