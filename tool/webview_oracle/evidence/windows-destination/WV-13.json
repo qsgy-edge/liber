@@ -9,35 +9,35 @@
     "headlessWebView": true
   },
   "phase": "main",
-  "startedAtUtc": "2026-09-24T07:03:25.046205Z",
-  "completedAtUtc": "2026-09-24T07:03:27.200749Z",
+  "startedAtUtc": "2026-12-02T05:11:41.552720Z",
+  "completedAtUtc": "2026-12-02T05:11:43.642540Z",
   "device": {
     "manufacturer": "Microsoft",
     "model": "Windows 11 Pro",
     "device": "LAPTOP-KB55HTI0",
-    "windowsBuild": "10.0.28020",
+    "windowsBuild": "10.0.28120",
     "displayVersion": "26H1",
-    "fingerprint": "windows/Windows 11 Pro/10.0.28020/26H1"
+    "fingerprint": "windows/Windows 11 Pro/10.0.28120/26H1"
   },
   "runtime": {
     "webViewPackage": "Microsoft.Web.WebView2",
-    "webViewVersion": "155.0.0.0",
-    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+    "webViewVersion": "158.0.0.0",
+    "defaultUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
     "configuredUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
   },
   "operation": {
     "http500": {
-      "responseUrl": "http://127.0.0.1:49887/http-500",
+      "responseUrl": "http://127.0.0.1:58905/http-500",
       "responseCode": 500,
       "responseBody": "http-500",
       "priorResponseCode": null
     },
     "abortError": {
       "type": "HttpException",
-      "message": "HttpException: Connection closed before full header was received, uri = http://127.0.0.1:49887/abort"
+      "message": "HttpException: Connection closed before full header was received, uri = http://127.0.0.1:58905/abort"
     },
     "webView500": {
-      "responseUrl": "http://127.0.0.1:49887/webview-500",
+      "responseUrl": "http://127.0.0.1:58905/webview-500",
       "responseCode": 200,
       "responseBody": "webview-500",
       "priorResponseCode": null
@@ -53,10 +53,10 @@
         "keep-alive": "300",
         "cache-control": "no-cache",
         "accept-encoding": "gzip",
-        "host": "127.0.0.1:49887"
+        "host": "127.0.0.1:58905"
       },
       "body": "",
-      "startedAtElapsedMs": 78
+      "startedAtElapsedMs": 56
     },
     {
       "method": "GET",
@@ -67,18 +67,18 @@
         "keep-alive": "300",
         "cache-control": "no-cache",
         "accept-encoding": "gzip",
-        "host": "127.0.0.1:49887"
+        "host": "127.0.0.1:58905"
       },
       "body": "",
-      "startedAtElapsedMs": 110
+      "startedAtElapsedMs": 76
     },
     {
       "method": "GET",
       "target": "/webview-500",
       "headers": {
-        "host": "127.0.0.1:49887",
+        "host": "127.0.0.1:58905",
         "connection": "keep-alive",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": "\"Windows\"",
         "upgrade-insecure-requests": "1",
@@ -92,28 +92,28 @@
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
       },
       "body": "",
-      "startedAtElapsedMs": 710
+      "startedAtElapsedMs": 737
     },
     {
       "method": "GET",
       "target": "/favicon.ico",
       "headers": {
-        "host": "127.0.0.1:49887",
+        "host": "127.0.0.1:58905",
         "connection": "keep-alive",
         "sec-ch-ua-platform": "\"Windows\"",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-        "sec-ch-ua": "\"Microsoft Edge WebView2\";v=\"155\", \"Not(A:Brand\";v=\"24\", \"Microsoft Edge\";v=\"155\", \"Chromium\";v=\"155\"",
+        "sec-ch-ua": "\"Microsoft Edge\";v=\"158\", \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Microsoft Edge WebView2\";v=\"158\"",
         "sec-ch-ua-mobile": "?0",
         "accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
         "sec-fetch-site": "same-origin",
         "sec-fetch-mode": "no-cors",
         "sec-fetch-dest": "image",
-        "referer": "http://127.0.0.1:49887/webview-500",
+        "referer": "http://127.0.0.1:58905/webview-500",
         "accept-encoding": "gzip, deflate, br, zstd",
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6"
       },
       "body": "",
-      "startedAtElapsedMs": 753
+      "startedAtElapsedMs": 804
     }
   ],
   "checks": {
