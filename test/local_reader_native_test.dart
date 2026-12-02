@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fjs/fjs.dart' show ConvertTarget;
@@ -497,6 +498,93 @@ void main() {
     expect(engine.largestRead, lessThanOrEqualTo(reader.unitCodeUnits));
   });
 
+  test('真引擎：超长标题倒数第二页连按两次只到末页', () async {
+    const suffix = ' 第1章 标题';
+    final heading = '${'甲' * 31}📚${'乙' * 40}$suffix';
+    await file.writeAsString(heading);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final stored = recordAt(heading, 35).withAnchor('甲' * 31);
+    await space.library.saveProgressRecord(space.book.id, stored);
+    final engine = _GatedNativeReaderEngine();
+    final reader = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+    await reader.open();
+    await reader.next();
+    final penultimate = '📚${'乙' * 31}';
+    expect(reader.text, penultimate);
+
+    final gate = engine.holdNextRead();
+    final next = reader.next();
+    await gate.entered.future;
+    final extraNext = reader.next();
+    gate.release.complete();
+    await Future.wait([next, extraNext]);
+
+    expect(reader.text, '${'乙' * 9}$suffix');
+    expect(reader.hasNext, isFalse);
+    expect(reader.position!.textOffset, stored.textOffset);
+    expect(reader.position!.anchor, stored.anchor);
+    final saved = (await space.library.progressRecordOf(space.book.id))!;
+    expect(saved.textOffset, stored.textOffset);
+    expect(saved.offsetInLine, stored.offsetInLine);
+    expect(saved.anchor, stored.anchor);
+    await reader.previous();
+    expect(reader.text, penultimate);
+    expect(reader.position!.textOffset, stored.textOffset);
+  });
+
+  test('真引擎：从缓存连按两次进入超长标题只补读一次目录', () async {
+    const before = '甲行\n';
+    final heading = '${'甲' * 31}📚${'乙' * 40} 第1章 标题';
+    await file.writeAsString('$before$heading');
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = _GatedNativeReaderEngine();
+    LocalReader makeReader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+
+    await makeReader().open();
+    final reader = makeReader();
+    await reader.open();
+    expect(reader.text, '　　甲行');
+    expect(engine.indexPasses, 1);
+
+    final gate = engine.holdNextIndex();
+    final first = reader.next();
+    final second = reader.next();
+    await gate.entered.future;
+    gate.release.complete();
+    await Future.wait([first, second]);
+
+    expect(engine.indexPasses, 2);
+    final secondPage = '📚${'乙' * 31}';
+    expect(reader.text, secondPage);
+    expect(reader.position!.textOffset, before.length);
+
+    final readGate = engine.holdNextRead();
+    final next = reader.next();
+    await readGate.entered.future;
+    final previous = reader.previous();
+    readGate.release.complete();
+    await Future.wait([next, previous]);
+    expect(reader.text, secondPage);
+    expect(reader.position!.textOffset, before.length);
+    expect(engine.indexPasses, 2);
+  });
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);
@@ -571,6 +659,54 @@ void main() {
     expect(afterEdit.hasPrevious, isTrue);
     expect((await space.store.bookById(space.book.id))!.needsRelink, isTrue);
   });
+}
+
+class _NativeReadGate {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  Future<void> wait() {
+    entered.complete();
+    return release.future;
+  }
+}
+
+class _GatedNativeReaderEngine extends RecordingEngine {
+  _GatedNativeReaderEngine() : super(const NativeReaderEngine());
+
+  _NativeReadGate? _readGate;
+  _NativeReadGate? _indexGate;
+
+  _NativeReadGate holdNextRead() => _readGate = _NativeReadGate();
+  _NativeReadGate holdNextIndex() => _indexGate = _NativeReadGate();
+
+  @override
+  Future<ReaderIndex> index(String path) async {
+    final gate = _indexGate;
+    _indexGate = null;
+    if (gate != null) await gate.wait();
+    return super.index(path);
+  }
+
+  @override
+  Future<ReaderWindow> readWindow({
+    required String path,
+    required String encoding,
+    required int textOffset,
+    required int maxCodeUnits,
+    ReaderAnchor? anchor,
+  }) async {
+    final gate = _readGate;
+    _readGate = null;
+    if (gate != null) await gate.wait();
+    return super.readWindow(
+      path: path,
+      encoding: encoding,
+      textOffset: textOffset,
+      maxCodeUnits: maxCodeUnits,
+      anchor: anchor,
+    );
+  }
 }
 
 class _RecordingTitleProcessing extends ContentProcessing {

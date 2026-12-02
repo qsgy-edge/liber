@@ -171,14 +171,11 @@ class LocalReader {
   List<LocalReaderNotice> _notices = const <LocalReaderNotice>[];
   String? _error;
   bool _busy = true;
+  Future<void> _operations = Future.value();
 
-  /// True from [open]'s first line until it settles, so [applyScript] never
-  /// starts a second materialisation under an open that is still running.
-  ///
-  /// It is its own flag rather than a guard on [_busy]: that field starts `true`,
-  /// and the page's legitimate call *before* [open] (it resolves the script and
-  /// hands it over first) has to get through.
-  bool _opening = false;
+  // Keep ignoring script changes requested during an open, even if the open
+  // is still queued. The initial script setting before open must get through.
+  int _pendingOpens = 0;
 
   _ReaderUnit? _unit;
   // For raw headings this is the grid cut before surrogate adjustment.
@@ -209,7 +206,7 @@ class LocalReader {
   /// Why the book could not be opened, or null.
   String? get error => _error;
 
-  bool get busy => _busy;
+  bool get busy => _busy || _pendingOpens != 0;
 
   bool get hasPrevious {
     if (_processed) {
@@ -238,14 +235,29 @@ class LocalReader {
       ? _window?.atEnd == false
       : _pageStart + _page.length < unit.processedText.length;
 
+  // A turn reads the current boundary, updates the page and saves progress as
+  // one operation. Check availability after earlier turns, not when queued.
+  Future<void> _serialize(Future<void> Function() action) {
+    final result = _operations.then((_) => action());
+    _operations = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
   /// Opens the book at its stored position, through D4's tiers.
   ///
   /// The stored index is trusted only while the file's modification time still
   /// matches; when it does not — or when the anchor is not where the record
   /// says it is — the file is indexed again, and the record is restored against
   /// the file as it is now.
-  Future<void> open() async {
-    _opening = true;
+  Future<void> open() {
+    _pendingOpens += 1;
+    return _serialize(_open);
+  }
+
+  Future<void> _open() async {
     _busy = true;
     _error = null;
     try {
@@ -333,7 +345,7 @@ class LocalReader {
       } else {
         await _readRawPage();
       }
-      if (restored != null && restored.changed) await save();
+      if (restored != null && restored.changed) await _save();
     } on LibraryAccessFailure catch (error) {
       if (error.code == LibraryAccessError.permission ||
           error.code == LibraryAccessError.missing) {
@@ -344,7 +356,7 @@ class LocalReader {
       _error = '$error';
     } finally {
       _busy = false;
-      _opening = false;
+      _pendingOpens -= 1;
     }
   }
 
@@ -354,7 +366,9 @@ class LocalReader {
   /// reader advances by whole lines while the offset stays a code-unit index. In
   /// processed mode it is the next window of the unit's processed text, and past
   /// the unit it materialises the next unit.
-  Future<void> next() async {
+  Future<void> next() => _serialize(_next);
+
+  Future<void> _next() async {
     if (!_processed) {
       final window = _window;
       final lines = _lines;
@@ -379,18 +393,20 @@ class LocalReader {
         _pageStart = sliceEnd;
       }
       await _readProcessedPage();
-      await save();
+      await _save();
       return;
     }
     if (unit.rawEnd >= index.codeUnitLength) return;
     _unit = await _materialise(unit.rawEnd);
     _pageStart = 0;
     await _readProcessedPage();
-    await save();
+    await _save();
   }
 
   /// The previous page.
-  Future<void> previous() async {
+  Future<void> previous() => _serialize(_previous);
+
+  Future<void> _previous() async {
     if (!_processed) {
       final position = _position;
       final lines = _lines;
@@ -412,7 +428,7 @@ class LocalReader {
               math.max(0, _pageStart - pageCodeUnits),
             );
       await _readProcessedPage();
-      await save();
+      await _save();
       return;
     }
     final previousStart = await _unitStartFor(unit.rawStart - 1);
@@ -428,11 +444,13 @@ class LocalReader {
                 math.max(0, previous.processedText.length - pageCodeUnits),
               );
     await _readProcessedPage();
-    await save();
+    await _save();
   }
 
   /// Writes the position the reader is at as its five-field record.
-  Future<void> save() async {
+  Future<void> save() => _serialize(_save);
+
+  Future<void> _save() async {
     final position = _position;
     if (position == null) return;
     await library.saveProgressRecord(book.id, position);
@@ -444,13 +462,14 @@ class LocalReader {
   ///
   /// In the file's own text the page is re-rendered from the window the reader
   /// already holds; in processed mode the unit is materialised again to convert
-  /// its body or title. A book that is still opening ignores the call
-  /// ([_opening]): two materialisations would interleave `_unit` and
-  /// `_pageStart`, and this
-  /// method's `finally` would clear `_busy` under the open. The book opens with
-  /// the script it was already given.
+  /// its body or title. A book that is still opening ignores the call and
+  /// opens with the script it was already given.
   Future<void> applyScript(ConvertTarget? target) async {
-    if (_opening) return;
+    if (_pendingOpens != 0) return;
+    await _serialize(() => _applyScript(target));
+  }
+
+  Future<void> _applyScript(ConvertTarget? target) async {
     processing?.script = target;
     if (script == target) return;
     script = target;
@@ -501,7 +520,7 @@ class LocalReader {
       offsetInLine: raw - target.line.start,
     );
     await _readRawPage();
-    await save();
+    await _save();
   }
 
   /// Reads the window that shows the reader's line and keeps the anchor the
