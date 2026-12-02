@@ -242,13 +242,21 @@ class ContentEdit {
 /// exact, and inside one — where the run replaced or removed the text — the
 /// offset resolves to the range's own boundary.
 class ProcessedContent {
-  const ProcessedContent({required this.text, required this.edits});
+  const ProcessedContent({
+    required this.text,
+    required this.edits,
+    this.processedPrefixEnd,
+  });
 
   /// The processed text, exactly what the frozen pipeline produces.
   final String text;
 
   /// The ranges of the input the run rewrote, in the input's offsets.
   final List<ContentEdit> edits;
+
+  /// End of the output known to come entirely from before the requested raw
+  /// boundary, or null if no boundary was requested.
+  final int? processedPrefixEnd;
 }
 
 /// Applies a [ReplaceRuleSet] to one book's titles and content.
@@ -382,24 +390,33 @@ class ContentProcessing {
   /// puts it before the reader splits the body into paragraphs, and the shaping
   /// then leaves that first paragraph unindented. The title is not part of [raw],
   /// so the script carries it as an insertion at the run's start.
+  ///
+  /// [rawPrefixEnd] optionally tracks the earlier side of a page boundary
+  /// through each stage, independently of the merged progress edit script.
   Future<ProcessedContent> content(
     String raw, {
     required String chapterTitle,
     bool includeTitle = false,
+    int? rawPrefixEnd,
   }) async {
     // The frozen guard: a source stage that produced nothing hands over the
     // literal text "null", which is not content and is not processed.
     if (raw == 'null') {
-      return ProcessedContent(text: raw, edits: const <ContentEdit>[]);
+      return ProcessedContent(
+        text: raw,
+        edits: const <ContentEdit>[],
+        processedPrefixEnd: rawPrefixEnd,
+      );
     }
     final deduped = await _removeDuplicatedTitle(raw, chapterTitle);
     var text = deduped.text;
-    var trace = _OffsetTrace.identity(raw.length).after(
-      deduped.dropped == 0
-          ? const <ContentEdit>[]
-          : [ContentEdit(start: 0, end: deduped.dropped, length: 0)],
-      text,
-    );
+    var trace = _OffsetTrace.identity(raw.length, prefixEnd: rawPrefixEnd)
+        .after(
+          deduped.dropped == 0
+              ? const <ContentEdit>[]
+              : [ContentEdit(start: 0, end: deduped.dropped, length: 0)],
+          text,
+        );
     // The frozen `if (reSegment && book.getReSegment())`
     // (`ContentProcessor.kt:131-133`): after the duplicate-title removal, before
     // the conversion and the replace rules. It re-segments on the *raw* chapter
@@ -444,7 +461,11 @@ class ContentProcessing {
     }
     final shaped = _shapeParagraphs(text, includeTitle: includeTitle);
     trace = trace.after(shaped.edits, shaped.text);
-    return ProcessedContent(text: shaped.text, edits: trace.script());
+    return ProcessedContent(
+      text: shaped.text,
+      edits: trace.script(),
+      processedPrefixEnd: trace.prefixEnd,
+    );
   }
 
   Future<String> _titleWithRules(
@@ -874,11 +895,13 @@ List<ContentEdit> _conversionEdits(String before, String after) {
 /// the text it was given; nothing here compares texts to guess at a
 /// correspondence, so the map carries only what the stages actually did.
 class _OffsetTrace {
-  _OffsetTrace._(this._text, this._input);
+  _OffsetTrace._(this._text, this._input, this.prefixEnd);
 
   /// The identity over a text of [length] code units.
-  factory _OffsetTrace.identity(int length) =>
-      _OffsetTrace._([0, length], [0, length]);
+  factory _OffsetTrace.identity(int length, {int? prefixEnd}) =>
+      _OffsetTrace._([0, length], [0, length], prefixEnd);
+
+  final int? prefixEnd;
 
   /// The cuts' offsets in the text the current stage is working on, ascending,
   /// from `0` to that text's length.
@@ -988,7 +1011,20 @@ class _OffsetTrace {
       text.add(textOffset);
       input.add(inputOffset);
     }
-    return _OffsetTrace._(text, input);
+    var nextPrefixEnd = prefixEnd;
+    if (nextPrefixEnd != null) {
+      // An edit ending at the boundary belongs to the earlier prefix. An
+      // insertion starting at it does not, even when the final script merges
+      // them. If a replacement straddles the boundary, none of its output has
+      // a provably earlier source.
+      final at = indexAt(nextPrefixEnd - 1, (middle) => edits[middle].start);
+      if (at >= 0) {
+        nextPrefixEnd = edits[at].end > nextPrefixEnd
+            ? starts[at]
+            : nextPrefixEnd + shifts[at];
+      }
+    }
+    return _OffsetTrace._(text, input, nextPrefixEnd);
   }
 
   /// The run's script: one [ContentEdit] per rewritten range, in the offsets of
