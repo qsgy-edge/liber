@@ -411,7 +411,90 @@ void main() {
     final reopened = makeReader();
     await reopened.open();
     expect(reopened.error, isNull);
-    expect(engine.indexPasses, 1, reason: '普通短行继续使用缓存索引');
+    expect(engine.indexPasses, 2, reason: '定位后续正文时经过超长行，补读一次目录');
+  });
+
+  test('真引擎：缓存打开后双向进入超长标题及其分隔行', () async {
+    final before = '甲行\n';
+    final firstPage = '甲' * 31;
+    const suffix = ' 第1章 标题';
+    final heading = '$firstPage📚${'乙' * 40}$suffix';
+    const separator = ' \n';
+    final text = '$before$heading\n$separator第2章 正文\n丙行\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    final processing = _RecordingTitleProcessing();
+    LocalReader makeReader() => LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: processing,
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+
+    // The first open writes only the anchors, not the TOC.
+    await makeReader().open();
+    final reader = makeReader();
+    await reader.open();
+    expect(reader.error, isNull);
+    expect(reader.text, '　　甲行');
+    expect(engine.indexPasses, 1);
+    await reader.next();
+    expect(reader.text, firstPage);
+    expect(reader.position!.textOffset, before.length);
+    expect(engine.indexPasses, 2);
+    await reader.previous();
+    expect(reader.text, '　　甲行');
+    await reader.next();
+    expect(reader.text, firstPage);
+    expect(engine.indexPasses, 2);
+
+    final lastPage = '${'乙' * 9}$suffix';
+    await reader.next();
+    expect(reader.text, '📚${'乙' * 31}');
+    await reader.next();
+    expect(reader.text, lastPage);
+    await reader.next();
+    expect(reader.text, '　　丙行');
+    await reader.previous();
+    expect(reader.text, lastPage);
+    expect(engine.indexPasses, 2);
+
+    // A cached open after the giant line must classify it before going back.
+    final after = text.indexOf('丙行');
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, after),
+    );
+    final backwards = makeReader();
+    await backwards.open();
+    expect(backwards.text, '　　丙行');
+    expect(engine.indexPasses, 3);
+    await backwards.previous();
+    expect(backwards.text, lastPage);
+    expect(backwards.position!.textOffset, before.length);
+    expect(engine.indexPasses, 3);
+
+    final separatorStart = before.length + heading.length + 1;
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, separatorStart),
+    );
+    final fromSeparator = makeReader();
+    await fromSeparator.open();
+    expect(fromSeparator.error, isNull);
+    expect(fromSeparator.text, firstPage);
+    expect(fromSeparator.notices, [LocalReaderNotice.readerDeletedPosition]);
+    expect(fromSeparator.position!.textOffset, before.length);
+    expect(
+      (await space.library.progressRecordOf(space.book.id))!.textOffset,
+      separatorStart,
+    );
+    expect(processing.titleInputCodeUnits, isEmpty);
+    expect(engine.largestRead, lessThanOrEqualTo(reader.unitCodeUnits));
   });
 
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {

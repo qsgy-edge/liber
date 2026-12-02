@@ -191,15 +191,20 @@ void main() {
         useReplaceRule: true,
         useReSegment: false,
       );
-      final opened = await openBook(
-        text: '第1章 标题\n$body第2章 正文\n甲行\n',
-        processing: processing,
-      );
-      addTearDown(opened.store.close);
+      for (final heading in ['第1章 标题', '第1章 ${'甲' * 64}']) {
+        final opened = await openBook(
+          text: '$heading\n$body第2章 正文\n甲行\n',
+          processing: processing,
+          unitCodeUnits: 64,
+        );
+        addTearDown(opened.store.close);
 
-      expect(opened.reader.error, isNull);
-      expect(opened.reader.text, '　　占位正文');
-      expect(opened.reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+        expect(opened.reader.error, isNull);
+        expect(opened.reader.text, '　　占位正文');
+        expect(opened.reader.notices, [
+          LocalReaderNotice.readerDeletedPosition,
+        ]);
+      }
     });
   }
 
