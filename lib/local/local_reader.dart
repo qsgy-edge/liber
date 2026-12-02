@@ -444,7 +444,8 @@ class LocalReader {
       await _save();
       return;
     }
-    var raw = unit.rawStart - 1;
+    final boundary = unit.rawStart;
+    var raw = boundary - 1;
     while (raw >= 0) {
       final previous = await _materialise(
         await _unitStartFor(raw),
@@ -453,6 +454,10 @@ class LocalReader {
       final heading = previous.heading;
       final rawLength = heading?.rawLength;
       final text = previous.processedText;
+      if (raw < boundary - 1 && heading == null && text.isEmpty) {
+        raw = previous.rawStart - 1;
+        continue;
+      }
       var pageStart = rawLength != null
           ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
           : heading?.pageStarts.last ??
@@ -460,7 +465,7 @@ class LocalReader {
                   text,
                   math.max(0, text.length - pageCodeUnits),
                 );
-      if (heading == null && previous.rawEnd > unit.rawStart) {
+      if (heading == null && previous.rawEnd > boundary) {
         // Recovering the TOC can join the backward target and the page we
         // left into the same body unit. Anchor the page before that boundary.
         final map = previous.bodyMap;
@@ -468,19 +473,17 @@ class LocalReader {
           text,
           math.min(pageStart, map.processedForRaw(raw)),
         );
-        bool beginsAfterTarget(int start) {
-          if (map.rawForProcessed(start) > raw) return true;
-          // The inserted indent can share an edit with deleted lines. Use
-          // the first visible character as well as the saved page anchor.
+        bool beginsBeforeBoundary(int start) {
+          // Neither indentation nor the left edge of a replacement spanning
+          // the boundary proves that any visible text precedes this page.
           final visible = _firstVisibleOnLine.matchAsPrefix(text, start);
-          return visible != null && map.rawForProcessed(visible.end) > raw;
+          return visible != null && map.originatesBefore(visible.end, boundary);
         }
 
-        while (pageStart > 0 && beginsAfterTarget(pageStart)) {
+        while (pageStart > 0 && !beginsBeforeBoundary(pageStart)) {
           pageStart = _processedLineStartAt(text, pageStart - 1);
         }
-        if (beginsAfterTarget(pageStart)) {
-          // Every visible line in this unit begins after the target.
+        if (!beginsBeforeBoundary(pageStart)) {
           raw = previous.rawStart - 1;
           continue;
         }

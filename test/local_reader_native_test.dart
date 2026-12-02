@@ -144,49 +144,69 @@ void main() {
     });
   }
 
-  for (final deleteTargetLine in [false, true]) {
-    test('真引擎：上一页重建目录后保持向后跳转，删除前行=$deleteTargetLine', () async {
-      final preface = '甲' * 29;
-      final prior = '乙' * 15;
-      final text =
-          '$preface\n第1章 标题\n$prior\n${'丙' * 15}\n${'丁' * 15}\n${'戊' * 15}\n';
-      await file.writeAsString(text);
-      final space = await admittedBook(file);
-      addTearDown(space.store.close);
-      final engine = RecordingEngine(const NativeReaderEngine());
-      LocalReader reader() => LocalReader(
-        engine: engine,
-        library: space.library,
-        book: space.book,
-        processing: literalProcessing([
-          if (deleteTargetLine) (pattern: prior, replacement: ''),
-        ]),
-        pageCodeUnits: 17,
-        unitCodeUnits: 64,
-      );
-      await reader().open();
-      final savedOffset = text.indexOf('丙');
-      expect(savedOffset, 53);
-      await space.library.saveProgressRecord(
-        space.book.id,
-        recordAt(text, savedOffset),
-      );
-      final warm = reader();
-      await warm.open();
-      expect(warm.error, isNull);
-      expect(warm.position!.textOffset, savedOffset);
-      expect(engine.indexPasses, 1);
-      await warm.previous();
-      expect(warm.error, isNull);
-      final expectedOffset = deleteTargetLine ? 0 : text.indexOf(prior);
-      expect(warm.text, '　　${deleteTargetLine ? '甲' * 15 : prior}');
-      expect(warm.position!.textOffset, expectedOffset);
-      expect(
-        (await space.store.progressOf(space.book.id))!.textOffset,
-        expectedOffset,
-      );
-      expect(engine.indexPasses, 2);
-    });
+  for (final (deletePrior, replaceCurrent, deletePreface) in [
+    (false, false, false),
+    (false, true, false),
+    (true, false, false),
+    (true, true, false),
+    (true, true, true),
+  ]) {
+    test(
+      '真引擎：重建目录后翻回上一页，删除前行=$deletePrior 替换当前行=$replaceCurrent 删除前言=$deletePreface',
+      () async {
+        final preface = '甲' * 29;
+        final prior = '乙' * 15;
+        final text =
+            '$preface\n第1章 标题\n$prior\n${'丙' * 15}\n${'丁' * 15}\n${'戊' * 15}\n';
+        await file.writeAsString(text);
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final engine = RecordingEngine(const NativeReaderEngine());
+        LocalReader reader() => LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          processing: literalProcessing([
+            if (deletePrior) (pattern: prior, replacement: ''),
+            if (replaceCurrent) (pattern: '丙丙', replacement: '己'),
+            if (deletePreface) (pattern: preface, replacement: ''),
+          ]),
+          pageCodeUnits: 17,
+          unitCodeUnits: 64,
+        );
+        await reader().open();
+        final savedOffset = text.indexOf('丙');
+        expect(savedOffset, 53);
+        await space.library.saveProgressRecord(
+          space.book.id,
+          recordAt(text, savedOffset),
+        );
+        final warm = reader();
+        await warm.open();
+        expect(warm.error, isNull);
+        expect(warm.position!.textOffset, savedOffset);
+        expect(engine.indexPasses, 1);
+        final currentPage = warm.text;
+        final saved = await space.store.progressOf(space.book.id);
+        expect(currentPage, startsWith(replaceCurrent ? '　　己' : '　　丙'));
+        await warm.previous();
+        expect(warm.error, isNull);
+        expect(engine.indexPasses, 2);
+        if (deletePreface) {
+          expect(warm.text, currentPage);
+          expect(warm.position!.textOffset, savedOffset);
+          expect(await space.store.progressOf(space.book.id), saved);
+          return;
+        }
+        final expectedOffset = deletePrior ? 0 : text.indexOf(prior);
+        expect(warm.text, '　　${deletePrior ? '甲' * 15 : prior}');
+        expect(warm.position!.textOffset, expectedOffset);
+        expect(
+          (await space.store.progressOf(space.book.id))!.textOffset,
+          expectedOffset,
+        );
+      },
+    );
   }
 
   for (final (ending, headingLength) in [('\n', 64), ('\r\n', 63)]) {
