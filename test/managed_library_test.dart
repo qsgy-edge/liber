@@ -1011,9 +1011,295 @@ void main() {
         );
         expect(await store.allLocalRoots(), contains(old));
         expect(access.inspectedRoots, isNot(contains(oldTree.locator)));
+        await library.deletePreviousCopies(moved);
+        expect(
+          access.deleted.map((file) => file.locator),
+          unorderedEquals(members.map((file) => file.locator)),
+        );
+        expect(access.inspectedRoots, isNot(contains(oldTree.locator)));
         expect(access.bytes[retained.locator], 'unassociated bytes');
       },
     );
+
+    for (final knownAlias in [true, false]) {
+      test(
+        'previous-copy cleanup refuses a stale ${knownAlias ? 'matching' : 'unknown'} retained document',
+        () async {
+          access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+          await reconnect(
+            (book) async => picks[books.indexWhere((row) => row.id == book.id)],
+          );
+          final third = access.addRoot(
+            'provider:primary:Third',
+            locator: 'content://provider/tree/primary%3AThird',
+          );
+          final moved = await select(third);
+          final file = members.first;
+          await store.putLocalFile(
+            LocalFilesCompanion.insert(
+              rootId: old.id,
+              relativePath: knownAlias ? file.key : 'unproven',
+              locator: Value(
+                knownAlias
+                    ? '${oldTree.locator}/document/${Uri.encodeComponent(file.key)}'
+                    : 'content://provider/unfamiliar',
+              ),
+            ),
+          );
+          final before = Map.of(access.bytes);
+          await expectLater(
+            library.deletePreviousCopies(moved),
+            throwsA(accessError(LibraryAccessError.io)),
+          );
+          expect(access.deleted, isEmpty);
+          expect(access.bytes, before);
+        },
+      );
+    }
+
+    for (final change in ['overwritten', 'removed']) {
+      test(
+        'a first choice $change while the next picker is open is not published',
+        () async {
+          final before = await snapshot();
+          final bytesBefore = Map.of(access.bytes);
+          access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+          final chosen = <String>[];
+          await expectLater(
+            reconnect((book) async {
+              chosen.add(book.id);
+              if (book.id == books.first.id) return picks.first;
+              for (final file in [members.first, picks.first]) {
+                if (change == 'removed') {
+                  access.bytes.remove(file.locator);
+                  bytesBefore.remove(file.locator);
+                } else {
+                  access.bytes[file.locator] = 'edited by provider user';
+                  bytesBefore[file.locator] = 'edited by provider user';
+                }
+              }
+              return picks.last;
+            }),
+            throwsA(accessError(LibraryAccessError.verification)),
+          );
+          expect(chosen, books.map((book) => book.id));
+          expect(await snapshot(), before);
+          expect(access.bytes, bytesBefore);
+          expect(access.copyCount, 0);
+          expect(access.deleted, isEmpty);
+        },
+      );
+    }
+
+    for (final alias in [false, true]) {
+      for (final state in [
+        'unrelated current book',
+        'another book original key',
+        'dormant file',
+      ]) {
+        test(
+          'registered ${alias ? 'alias' : 'destination'} refuses $state without changing files or SQL',
+          () async {
+            final registered = alias
+                ? access.addRoot(
+                    renamed.identity,
+                    locator: 'content://provider/tree/primary:Renamed',
+                  )
+                : renamed;
+            await store.putLocalRoot(
+              LocalRootsCompanion.insert(
+                id: 'registered-destination',
+                displayName: registered.displayName,
+                kind: const Value('android'),
+                locator: Value(registered.locator),
+                identity: Value(alias ? 'stale-cache' : registered.identity),
+              ),
+            );
+            switch (state) {
+              case 'unrelated current book':
+                final other = access.addFile(
+                  'provider-opaque:Renamed/other.txt',
+                  'other.txt',
+                  'other text',
+                  root: registered,
+                );
+                await store.putBook(
+                  BooksCompanion.insert(
+                    id: 'external-on-target',
+                    title: 'Do not adopt',
+                    kind: const Value('local'),
+                    rootId: const Value('registered-destination'),
+                    relativePath: Value(other.key),
+                  ),
+                );
+                break;
+              case 'another book original key':
+                await store.putBook(
+                  BooksCompanion(
+                    id: Value(books.last.id),
+                    title: Value(books.last.title),
+                    originalRootId: const Value('registered-destination'),
+                    originalRelativePath: Value(members.first.key),
+                  ),
+                );
+                break;
+              case 'dormant file':
+                await store.putLocalFile(
+                  LocalFilesCompanion.insert(
+                    rootId: 'registered-destination',
+                    relativePath: members.first.key,
+                    locator: Value(
+                      '${registered.locator}/document/${Uri.encodeComponent(members.first.key)}',
+                    ),
+                  ),
+                );
+            }
+            final before = await snapshot();
+            final bytesBefore = Map.of(access.bytes);
+            access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+            await expectLater(
+              reconnect(
+                (book) async =>
+                    picks[books.indexWhere((row) => row.id == book.id)],
+              ),
+              throwsA(accessError(LibraryAccessError.collision)),
+            );
+            expect(await snapshot(), before);
+            expect(access.bytes, bytesBefore);
+            expect(access.copyCount, 0);
+            expect(access.deleted, isEmpty);
+          },
+        );
+      }
+    }
+
+    test(
+      'a safe registered alias keeps its own ID and unrelated historic references',
+      () async {
+        final alias = access.addRoot(
+          renamed.identity,
+          locator: 'content://provider/tree/primary:Renamed',
+        );
+        const id = 'registered-destination';
+        await store.putLocalRoot(
+          LocalRootsCompanion.insert(
+            id: id,
+            displayName: alias.displayName,
+            kind: const Value('android'),
+            locator: Value(alias.locator),
+            identity: const Value('stale-cache'),
+          ),
+        );
+        final dormant = access.addFile(
+          'provider-opaque:Renamed/other.txt',
+          'other.txt',
+          'other text',
+          root: alias,
+        );
+        final retainedRow = await store.putLocalFile(
+          LocalFilesCompanion.insert(
+            rootId: id,
+            relativePath: dormant.key,
+            locator: Value(dormant.locator),
+          ),
+        );
+        for (final (book, key) in [
+          (books.first, members.first.key),
+          (books.last, dormant.key),
+        ]) {
+          await store.putBook(
+            BooksCompanion(
+              id: Value(book.id),
+              title: Value(book.title),
+              originalRootId: const Value(id),
+              originalRelativePath: Value(key),
+            ),
+          );
+        }
+        access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+
+        final recovered = await reconnect(
+          (book) async => picks[books.indexWhere((row) => row.id == book.id)],
+        );
+
+        expect(recovered.root.id, id);
+        expect(recovered.root.locator, renamed.locator);
+        expect(
+          await store.allLocalRoots(),
+          unorderedEquals([old, recovered.root]),
+        );
+        expect(await store.localFile(id, dormant.key), retainedRow);
+        expect(
+          (await store.localBookByOriginalKey(id, members.first.key))!.id,
+          books.first.id,
+        );
+        expect(
+          (await store.localBookByOriginalKey(id, dormant.key))!.id,
+          books.last.id,
+        );
+        expect(access.bytes[dormant.locator], 'other text');
+      },
+    );
+
+    for (final conflict in [
+      'two registrations',
+      'cross-tree dormant URI',
+      'provider-scoped dormant key',
+    ]) {
+      test('recovery refuses $conflict without creating an alias root', () async {
+        final file = members.first;
+        final alias = access.addRoot(
+          renamed.identity,
+          locator: 'content://provider/tree/primary:Renamed',
+        );
+        final parent = access.addRoot(
+          'provider:primary',
+          locator: 'content://provider/tree/primary',
+        );
+        for (final (id, location)
+            in (conflict == 'two registrations'
+                ? [('one', renamed), ('two', alias)]
+                : [('parent', parent)])) {
+          await store.putLocalRoot(
+            LocalRootsCompanion.insert(
+              id: id,
+              displayName: location.displayName,
+              kind: const Value('android'),
+              locator: Value(location.locator),
+              identity: Value(location.identity),
+            ),
+          );
+        }
+        if (conflict != 'two registrations') {
+          await store.putLocalFile(
+            LocalFilesCompanion.insert(
+              rootId: 'parent',
+              relativePath: file.key,
+              locator: conflict == 'cross-tree dormant URI'
+                  ? Value(
+                      '${parent.locator}/document/${Uri.encodeComponent(file.key)}',
+                    )
+                  : const Value.absent(),
+            ),
+          );
+        }
+        access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+        final before = await snapshot();
+        final bytesBefore = Map.of(access.bytes);
+
+        await expectLater(
+          reconnect(
+            (book) async => picks[books.indexWhere((row) => row.id == book.id)],
+          ),
+          throwsA(accessError(LibraryAccessError.collision)),
+        );
+
+        expect(await snapshot(), before);
+        expect(access.bytes, bytesBefore);
+        expect(access.copyCount, 0);
+        expect(access.deleted, isEmpty);
+      });
+    }
 
     test(
       'normal relocation still checks a same-tree URI alias despite a stale cached identity',

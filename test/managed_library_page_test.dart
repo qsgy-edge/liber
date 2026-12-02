@@ -461,8 +461,8 @@ void main() {
             await tester.pump();
             await waitFor(tester, () => idle(tester));
             expect(access.filePickerCalls, 1);
-            expect(listingError, findsNothing);
             if (outcome == 'success') {
+              expect(listingError, findsNothing);
               final current = (await store.bookById(admitted.id))!;
               expect(current.rootId, isNot(oldRoot.id));
               expect(current.relativePath, chosen.key);
@@ -474,6 +474,7 @@ void main() {
               );
               expect(find.text(chosen.name), findsWidgets);
             } else {
+              expect(listingError, findsOneWidget);
               expect(await store.bookById(admitted.id), before);
               expect(await store.localFile(oldRoot.id, source.key), fileBefore);
               expect(await store.allLocalRoots(), [oldRoot]);

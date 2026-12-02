@@ -1173,6 +1173,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
   LibraryFileReference? _directory;
   LibraryTransfer? _transfer;
   String? _message;
+  Object? _listingError;
   bool _busy = false;
   int _bytes = 0;
   int? _total;
@@ -1209,12 +1210,17 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
             ? -1
             : 1,
       );
-      if (mounted) setState(() => _entries = entries);
+      if (mounted) {
+        setState(() {
+          _entries = entries;
+          _listingError = null;
+        });
+      }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _entries = const [];
-          _message = _failureText(error);
+          _listingError = error;
         });
       }
     }
@@ -1319,6 +1325,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
     if (mounted) {
       setState(() {
         _entries = files;
+        _listingError = null;
         _message = AppLocalizations.of(context).scanFinished(files.length);
       });
     }
@@ -1679,6 +1686,10 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
                     ],
                   ),
                 ],
+                if (_listingError case final error?) ...[
+                  const SizedBox(height: 16),
+                  Text(_failureText(error)),
+                ],
                 if (_message != null) ...[
                   const SizedBox(height: 16),
                   Text(_message!, key: const ValueKey('library-status')),
@@ -1740,7 +1751,7 @@ class _LocalLibraryPageState extends State<_LocalLibraryPage> {
             },
           ),
         ),
-        if (root != null && _entries.isEmpty)
+        if (root != null && _entries.isEmpty && _listingError == null)
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
             sliver: SliverToBoxAdapter(child: Text(l10n.libraryEmpty)),

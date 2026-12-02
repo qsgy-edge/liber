@@ -140,7 +140,8 @@ choose the corresponding file for each managed book. Every file must be a
 verified member of the new tree, match the recorded SHA-256 and be distinct and
 unowned. The library only switches after all books pass; it does not copy or
 remove any book files. Cancelling or failing verification keeps the previous
-library, and original import associations are retained.
+library associations and settings. Android's folder grant is confirmed separately
+in the system picker; cancelling the reconnect does not revoke it.
 Existing external-reference books are shown
 for explicit selected-book adoption. A book a Legado backup import left without a
 file — the backup carries no bytes — shows **Select this book's file** on
