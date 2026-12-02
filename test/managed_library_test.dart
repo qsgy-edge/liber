@@ -578,73 +578,81 @@ void main() {
   );
 
   for (final association in ['current book', 'original book', 'unowned file']) {
-    test(
-      'an unreadable Android root with a $association is not replaced',
-      () async {
-        final old = library.managedRoot!;
-        final source = access.addFile(
-          'opaque-old-id',
-          'title.txt',
-          'same bytes',
-          root: first,
-        );
-        access.addFile(
-          'opaque-new-id',
-          'title.txt',
-          'same bytes',
-          root: second,
-        );
-        if (association == 'unowned file') {
-          await store.putLocalFile(
-            LocalFilesCompanion.insert(
-              rootId: old.id,
-              relativePath: source.key,
-              locator: Value(source.locator),
-              name: Value(source.name),
-            ),
+    for (final failure in [
+      LibraryAccessError.io,
+      LibraryAccessError.missing,
+      LibraryAccessError.permission,
+    ]) {
+      test(
+        'an Android root is not replaced with $association after ${failure.name}',
+        () async {
+          final old = library.managedRoot!;
+          final source = access.addFile(
+            'opaque-old-id',
+            'title.txt',
+            'same bytes',
+            root: first,
           );
-        } else {
-          await store.putBook(
-            BooksCompanion.insert(
-              id: 'attached',
-              title: 'Unrelated shelf title',
-              kind: const Value('local'),
-              shelved: const Value(false),
-              rootId: association == 'current book'
-                  ? Value(old.id)
-                  : const Value.absent(),
-              relativePath: association == 'current book'
-                  ? Value(source.key)
-                  : const Value.absent(),
-              originalRootId: association == 'original book'
-                  ? Value(old.id)
-                  : const Value.absent(),
-              originalRelativePath: association == 'original book'
-                  ? Value(source.key)
-                  : const Value.absent(),
-            ),
+          access.addFile(
+            'opaque-new-id',
+            'title.txt',
+            'same bytes',
+            root: second,
           );
-        }
-        final booksBefore = await store.db.select(store.db.books).get();
-        final filesBefore = await store.localFilesOf(old.id);
-        final bytesBefore = Map.of(access.bytes);
-        access.rootFailures[first.locator] = LibraryAccessError.io;
+          if (association == 'unowned file') {
+            await store.putLocalFile(
+              LocalFilesCompanion.insert(
+                rootId: old.id,
+                relativePath: source.key,
+                locator: Value(source.locator),
+                name: Value(source.name),
+              ),
+            );
+            await store.putTextIndex(old.id, source.key, [
+              (byteOffset: 0, codeUnitOffset: 0, lineIndex: 0),
+            ]);
+          } else {
+            await store.putBook(
+              BooksCompanion.insert(
+                id: 'attached',
+                title: 'Unrelated shelf title',
+                kind: const Value('local'),
+                shelved: const Value(false),
+                rootId: association == 'current book'
+                    ? Value(old.id)
+                    : const Value.absent(),
+                relativePath: association == 'current book'
+                    ? Value(source.key)
+                    : const Value.absent(),
+                originalRootId: association == 'original book'
+                    ? Value(old.id)
+                    : const Value.absent(),
+                originalRelativePath: association == 'original book'
+                    ? Value(source.key)
+                    : const Value.absent(),
+              ),
+            );
+          }
+          final booksBefore = await store.db.select(store.db.books).get();
+          final filesBefore = await store.localFilesOf(old.id);
+          final indexBefore = await store.textIndexOf(old.id, source.key);
+          final bytesBefore = Map.of(access.bytes);
+          access.rootFailures[first.locator] = failure;
 
-        await expectLater(
-          select(second),
-          throwsA(accessError(LibraryAccessError.io)),
-        );
+          await expectLater(select(second), throwsA(accessError(failure)));
 
-        expect(await store.allLocalRoots(), [old]);
-        expect(await store.setting(LocalLibrary.managedRootKey), old.id);
-        expect(await store.setting(LocalLibrary.activeRootKey), old.id);
-        expect(await store.db.select(store.db.books).get(), booksBefore);
-        expect(await store.localFilesOf(old.id), filesBefore);
-        expect(access.copyCount, 0);
-        expect(access.deleted, isEmpty);
-        expect(access.bytes, bytesBefore);
-      },
-    );
+          expect(await store.allLocalRoots(), [old]);
+          expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+          expect(await store.setting(LocalLibrary.activeRootKey), old.id);
+          expect(await store.db.select(store.db.books).get(), booksBefore);
+          expect(await store.localFilesOf(old.id), filesBefore);
+          expect(await store.textIndexOf(old.id, source.key), indexBefore);
+          expect(access.copyCount, 0);
+          expect(access.deleted, isEmpty);
+          expect(access.bytes, bytesBefore);
+        },
+      );
+    }
   }
 
   test(

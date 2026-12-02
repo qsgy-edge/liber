@@ -628,9 +628,11 @@ class LocalLibrary {
     final roots = await _rootsById();
     final old = roots[await store.setting(managedRootKey)];
     final oldLocation = _location(old);
-    if (old != null &&
+    final selectingAndroidTree =
         oldLocation?.kind == LibraryLocationKind.android &&
-        actual.kind == LibraryLocationKind.android &&
+        actual.kind == LibraryLocationKind.android;
+    if (old != null &&
+        selectingAndroidTree &&
         oldLocation!.locator != actual.locator &&
         !roots.values.any(
           (root) =>
@@ -664,6 +666,13 @@ class LocalLibrary {
         inspectedOld = await access.inspectRoot(oldLocation);
       } on LibraryAccessFailure catch (error) {
         if (!_unreachable(error)) rethrow;
+        // Renewing the same tree is valid. A different tree cannot take over
+        // stored references without verified access to their old location.
+        if (selectingAndroidTree &&
+            !oldLocation.sameLocation(actual) &&
+            await store.hasLocalRootAssociations(old!.id)) {
+          rethrow;
+        }
       }
     }
     final same =
