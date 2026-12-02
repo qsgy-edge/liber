@@ -628,12 +628,52 @@ class LocalLibrary {
     final roots = await _rootsById();
     final old = roots[await store.setting(managedRootKey)];
     final oldLocation = _location(old);
+    final selectingAndroidTree =
+        oldLocation?.kind == LibraryLocationKind.android &&
+        actual.kind == LibraryLocationKind.android;
+    if (old != null &&
+        selectingAndroidTree &&
+        oldLocation!.locator != actual.locator &&
+        !oldLocation.sameLocation(actual) &&
+        !roots.values.any(
+          (root) =>
+              root.id != old.id &&
+              _location(root)?.sameLocation(actual) == true,
+        )) {
+      // A different SAF tree needs no proof about the old provider when there
+      // are no stored associations to move. Do not reinterpret an old I/O
+      // error as a missing document or infer that the two trees are identical.
+      final selected = await store.transaction(() async {
+        if (await store.hasLocalRootAssociations(old.id)) return null;
+        transfer.checkCancelled();
+        final root = await _saveRoot(old.id, actual);
+        await store.putSetting(managedRootKey, root.id);
+        await store.putSetting(activeRootKey, root.id);
+        transfer.checkCancelled();
+        return root;
+      });
+      if (selected != null) {
+        await _refresh();
+        return LibraryMigrationResult._(
+          this,
+          root: selected,
+          previousFiles: const [],
+        );
+      }
+    }
     LibraryLocation? inspectedOld;
     if (oldLocation != null) {
       try {
         inspectedOld = await access.inspectRoot(oldLocation);
       } on LibraryAccessFailure catch (error) {
         if (!_unreachable(error)) rethrow;
+        // Renewing the same tree is valid. A different tree cannot take over
+        // stored references without verified access to their old location.
+        if (selectingAndroidTree &&
+            !oldLocation.sameLocation(actual) &&
+            await store.hasLocalRootAssociations(old!.id)) {
+          rethrow;
+        }
       }
     }
     final same =

@@ -526,6 +526,156 @@ void main() {
   });
 
   test(
+    'selecting a new Android tree does not read an unused old root',
+    () async {
+      final old = library.managedRoot!;
+      // Untracked bytes are not part of the managed library and must not move.
+      final unrelated = access.addFile(
+        'untracked',
+        'note.txt',
+        'old',
+        root: first,
+      );
+      final existing = access.addFile(
+        'existing',
+        'note.txt',
+        'new',
+        root: second,
+      );
+      final bytesBefore = Map.of(access.bytes);
+      access.rootFailures[first.locator] = LibraryAccessError.io;
+      final renamed = LibraryLocation(
+        kind: second.kind,
+        locator: second.locator,
+        identity: first.identity,
+        displayName: 'Untrusted picker identity',
+      );
+      access.inspectedRoots.clear();
+
+      final migration = await select(renamed);
+
+      expect(access.inspectedRoots, [second.locator]);
+      expect(migration.previousFiles, isEmpty);
+      expect(migration.root.id, old.id);
+      expect(migration.root.identity, second.identity);
+      expect(migration.root.locator, second.locator);
+      expect(migration.root.authorization, second.authorization);
+      expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+      expect(await store.setting(LocalLibrary.activeRootKey), old.id);
+      expect(await store.allLocalRoots(), [migration.root]);
+      expect(await store.localBooks(), isEmpty);
+      expect(await store.localFilesOf(old.id), isEmpty);
+      expect(access.copyCount, 0);
+      expect(access.deleted, isEmpty);
+      expect(access.bytes, bytesBefore);
+      expect(access.bytes[unrelated.locator], 'old');
+      expect(access.bytes[existing.locator], 'new');
+
+      final reopened = LocalLibrary(store, access: access);
+      await reopened.load();
+      expect(reopened.managedLocation!.locator, second.locator);
+    },
+  );
+
+  for (final association in ['current book', 'original book', 'unowned file']) {
+    for (final failure in [
+      LibraryAccessError.io,
+      LibraryAccessError.missing,
+      LibraryAccessError.permission,
+    ]) {
+      test(
+        'an Android root is not replaced with $association after ${failure.name}',
+        () async {
+          final old = library.managedRoot!;
+          final source = access.addFile(
+            'opaque-old-id',
+            'title.txt',
+            'same bytes',
+            root: first,
+          );
+          access.addFile(
+            'opaque-new-id',
+            'title.txt',
+            'same bytes',
+            root: second,
+          );
+          if (association == 'unowned file') {
+            await store.putLocalFile(
+              LocalFilesCompanion.insert(
+                rootId: old.id,
+                relativePath: source.key,
+                locator: Value(source.locator),
+                name: Value(source.name),
+              ),
+            );
+            await store.putTextIndex(old.id, source.key, [
+              (byteOffset: 0, codeUnitOffset: 0, lineIndex: 0),
+            ]);
+          } else {
+            await store.putBook(
+              BooksCompanion.insert(
+                id: 'attached',
+                title: 'Unrelated shelf title',
+                kind: const Value('local'),
+                shelved: const Value(false),
+                rootId: association == 'current book'
+                    ? Value(old.id)
+                    : const Value.absent(),
+                relativePath: association == 'current book'
+                    ? Value(source.key)
+                    : const Value.absent(),
+                originalRootId: association == 'original book'
+                    ? Value(old.id)
+                    : const Value.absent(),
+                originalRelativePath: association == 'original book'
+                    ? Value(source.key)
+                    : const Value.absent(),
+              ),
+            );
+          }
+          final booksBefore = await store.db.select(store.db.books).get();
+          final filesBefore = await store.localFilesOf(old.id);
+          final indexBefore = await store.textIndexOf(old.id, source.key);
+          final bytesBefore = Map.of(access.bytes);
+          access.rootFailures[first.locator] = failure;
+
+          await expectLater(select(second), throwsA(accessError(failure)));
+
+          expect(await store.allLocalRoots(), [old]);
+          expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+          expect(await store.setting(LocalLibrary.activeRootKey), old.id);
+          expect(await store.db.select(store.db.books).get(), booksBefore);
+          expect(await store.localFilesOf(old.id), filesBefore);
+          expect(await store.textIndexOf(old.id, source.key), indexBefore);
+          expect(access.copyCount, 0);
+          expect(access.deleted, isEmpty);
+          expect(access.bytes, bytesBefore);
+        },
+      );
+    }
+  }
+
+  test(
+    'an unused Android root survives a failed new-tree inspection',
+    () async {
+      final old = library.managedRoot!;
+      access.rootFailures[first.locator] = LibraryAccessError.io;
+      access.rootFailures[second.locator] = LibraryAccessError.permission;
+      access.inspectedRoots.clear();
+
+      await expectLater(
+        select(second),
+        throwsA(accessError(LibraryAccessError.permission)),
+      );
+
+      expect(access.inspectedRoots, [second.locator]);
+      expect(await store.allLocalRoots(), [old]);
+      expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+      expect(await store.setting(LocalLibrary.activeRootKey), old.id);
+    },
+  );
+
+  test(
     'same-root renewal uses inspected identity and persists refreshed authorization',
     () async {
       final book = await import(access.addFile('a', 'a.txt', 'a'));
@@ -550,6 +700,34 @@ void main() {
         'renewed',
       );
       expect(access.copyCount, 1);
+    },
+  );
+
+  test(
+    'a different locator for the same Android tree still uses renewal',
+    () async {
+      final old = library.managedRoot!;
+      final alias = access.addRoot(
+        first.identity,
+        locator: 'tree:First-alias',
+        authorization: 'renewed',
+      );
+      access.rootFailures[first.locator] = LibraryAccessError.io;
+      access.inspectedRoots.clear();
+
+      await expectLater(
+        select(alias),
+        throwsA(accessError(LibraryAccessError.io)),
+      );
+
+      expect(access.inspectedRoots, [alias.locator, first.locator]);
+      expect(await store.allLocalRoots(), [old]);
+      access.rootFailures.remove(first.locator);
+      final migration = await select(alias);
+      expect(migration.root.id, old.id);
+      expect(migration.root.locator, alias.locator);
+      expect(migration.root.authorization, alias.authorization);
+      expect(migration.previousFiles, isEmpty);
     },
   );
 
