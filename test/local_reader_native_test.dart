@@ -41,6 +41,107 @@ void main() {
     await deleteTempDirectory(root);
   });
 
+  test('真引擎：缓存重开恢复短标题规则，普通正文不重新建索引', () async {
+    for (final (raw, expected, titleOnly) in [
+      ('第1章 标题\n', '第1章 标题', true),
+      ('普通正文\n', '　　普通正文', false),
+    ]) {
+      final bookFile = File('${root.path}/$titleOnly.txt');
+      await bookFile.writeAsString(raw);
+      final space = await admittedBook(bookFile);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader reader(ContentProcessing processing) => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: processing,
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+      );
+      final coldRules = _RecordingTitleProcessing();
+      final cold = reader(coldRules);
+      await cold.open();
+      expect(cold.error, isNull);
+      expect(cold.text, expected);
+      expect(engine.indexPasses, 1);
+      await cold.save();
+      final saved = await space.store.progressOf(space.book.id);
+      final warmRules = _RecordingTitleProcessing();
+      final warm = reader(warmRules);
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.text, expected);
+      expect(warmRules.titleInputCodeUnits, coldRules.titleInputCodeUnits);
+      expect(warm.position!.textOffset, 0);
+      expect(warm.position!.chapterKey, cold.position!.chapterKey);
+      expect(await space.store.progressOf(space.book.id), saved);
+      expect(engine.indexPasses, titleOnly ? 2 : 1);
+    }
+  });
+
+  test('真引擎：超长标题后的跨窗口空行不会遮住标题或改写存档', () async {
+    final heading = '${'甲' * 65} 第1章 标题';
+    final next = '第2章 正文\n丙行\n';
+    final text = '$heading\n${' \n' * 97}$next';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final separator = heading.length + 1 + 66;
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, separator),
+    );
+    final saved = await space.store.progressOf(space.book.id);
+    final engine = RecordingEngine(const NativeReaderEngine());
+    final reader = LocalReader(
+      engine: engine,
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+      readChunkCodeUnits: 32,
+    );
+    await reader.open();
+    expect(reader.error, isNull);
+    expect(reader.text, '甲' * 32);
+    expect(reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+    expect(reader.position!.textOffset, 0);
+    expect(await space.store.progressOf(space.book.id), saved);
+    expect(engine.largestRead, lessThanOrEqualTo(reader.unitCodeUnits));
+    await reader.next();
+    await reader.next();
+    expect(reader.text, '甲 第1章 标题');
+    await reader.next();
+    expect(reader.text, '　　丙行');
+    expect(reader.position!.textOffset, text.indexOf('丙行'));
+    await reader.previous();
+    expect(reader.text, '甲 第1章 标题');
+  });
+
+  test('真引擎：大段分隔后的正文与替换规则仍分段运行', () async {
+    final heading = '${'甲' * 65} 第1章 标题';
+    await file.writeAsString('$heading\n${' \n' * 97}丙行\n');
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final reader = LocalReader(
+      engine: const NativeReaderEngine(),
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([(pattern: '丙行', replacement: '丁行')]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+    );
+    await reader.open();
+    expect(reader.error, isNull);
+    for (var turns = 0; turns < 8 && reader.hasNext; turns++) {
+      await reader.next();
+    }
+    expect(reader.error, isNull);
+    expect(reader.text, '　　丁行');
+  });
+
   test('真引擎：同一 TXT 冷重索引后仍显示被识别为标题的原行', () async {
     const heading = '第1章第2行，目标正文。';
     const text = '第1章 标题\n$heading\n第1章第3行，下一行。\n';

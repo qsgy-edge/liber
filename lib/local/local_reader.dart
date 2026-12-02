@@ -300,6 +300,19 @@ class LocalReader {
         return;
       }
       _useIndex(index);
+      if (_processed && _indexLacksToc) {
+        final lineStart = restored?.line.start ?? 0;
+        final savedChapter = int.tryParse(stored?.chapterKey ?? '');
+        // A saved chapter also determines the page's bounds and body rules
+        // when the restored line is not itself a title.
+        if (await _mightBeShortHeading(lineStart) ||
+            (savedChapter != null &&
+                savedChapter >= 0 &&
+                savedChapter < lineStart &&
+                await _mightBeShortHeading(savedChapter))) {
+          index = await _recoverCachedToc();
+        }
+      }
       final restoredNotice = restored == null
           ? null
           : restoreNotice(restored.tier);
@@ -547,11 +560,15 @@ class LocalReader {
     final chapter = region.headingAt(rawStart, index);
     final rawEnd = range.end;
     final bodyStart = range.bodyStart;
-    final body = range.blankBody ?? await _readRange(bodyStart, rawEnd);
-    final processed = await processing!.content(
-      body,
-      chapterTitle: region.title,
-    );
+    final body = range.discardedBlankBody
+        ? ''
+        : range.blankBody ?? await _readRange(bodyStart, rawEnd);
+    final processed = range.discardedBlankBody
+        ? ProcessedContent(
+            text: '',
+            edits: [ContentEdit(start: 0, end: rawEnd - bodyStart, length: 0)],
+          )
+        : await processing!.content(body, chapterTitle: region.title);
     // The entry's own edit script names the ranges the run rewrote, so no
     // text has to be compared to tell which raw positions were deleted.
     final map = ReaderOffsetMap.fromEdits(processed.edits, rawBase: bodyStart);
@@ -613,14 +630,23 @@ class LocalReader {
         // A giant heading can still own a bounded, separator-only body.
         // Keep it in this unit so the body rules and deleted-position map
         // see the separators before the reader falls back to the heading.
-        if (end < region.end && region.end - bodyStart <= unitCodeUnits) {
-          final tail = await _readRange(bodyStart, region.end);
-          if (tail.trim().isEmpty) {
+        if (end < region.end) {
+          if (region.end - bodyStart <= unitCodeUnits) {
+            final tail = await _readRange(bodyStart, region.end);
+            if (tail.trim().isEmpty) {
+              return _UnitRange(
+                end: region.end,
+                bodyStart: bodyStart,
+                oversizedHeadingLength: length,
+                blankBody: tail,
+              );
+            }
+          } else if (await _discardsBlankRange(bodyStart, region)) {
             return _UnitRange(
               end: region.end,
               bodyStart: bodyStart,
               oversizedHeadingLength: length,
-              blankBody: tail,
+              discardedBlankBody: true,
             );
           }
         }
@@ -632,6 +658,35 @@ class LocalReader {
       }
     }
     return _UnitRange(end: end, bodyStart: bodyStart);
+  }
+
+  // A whole-region rule may insert text into an empty body or depend on
+  // matches across chunks. Only recognize long whitespace as deleted when
+  // the active processing stages can discard it without running such a rule.
+  Future<bool> _discardsBlankRange(int start, _Region region) async {
+    final processor = processing!;
+    if (processor.useReSegment ||
+        (processor.useReplaceRule &&
+            processor.rules.contentRules.any(
+              (rule) => rule.pattern.isNotEmpty,
+            ))) {
+      return false;
+    }
+    final maxChunk = math.min(readChunkCodeUnits, unitCodeUnits);
+    for (var offset = start; offset < region.end;) {
+      final part = await _lines!.read(
+        offset,
+        maxCodeUnits: math.min(maxChunk, region.end - offset),
+      );
+      if (part.text.isEmpty || part.text.trim().isNotEmpty) return false;
+      final shaped = await processor.content(
+        part.text,
+        chapterTitle: region.title,
+      );
+      if (shaped.text.isNotEmpty) return false;
+      offset += part.text.length;
+    }
+    return true;
   }
 
   Future<int> _endOfHeading(ReaderChapter chapter, int regionEnd) async {
@@ -910,8 +965,7 @@ class LocalReader {
           probe.text != '\r') {
         // The cached index has only anchors. Recover the TOC once, when a
         // single oversized line would otherwise have to be processed as body.
-        _useIndex(await engine.index(book.path));
-        _indexLacksToc = false;
+        await _recoverCachedToc();
         return start;
       }
     }
@@ -1019,6 +1073,32 @@ class LocalReader {
         relocateLines: relocateLines,
       ).resolve();
 
+  // This only selects when to recover the cached TOC. Classification still
+  // uses the native scanner's default TXT rules, including its lookbehind.
+  static final _possibleHeading = RegExp(
+    r'(?:^|[\s\u0085])(?:序章|楔子|正文|终章|后记|尾声|番外|第[^\n]*[章节卷集部篇])',
+  );
+
+  Future<bool> _mightBeShortHeading(int offset) async {
+    final remaining = _index!.codeUnitLength - offset;
+    if (remaining <= 0) return false;
+    final window = await _lines!.read(
+      offset,
+      maxCodeUnits: math.min(unitCodeUnits, remaining),
+    );
+    final newline = window.text.indexOf('\n');
+    if (newline == -1 && remaining > window.text.length) return false;
+    final line = newline < 0 ? window.text : window.text.substring(0, newline);
+    return _possibleHeading.hasMatch(line);
+  }
+
+  Future<ReaderIndex> _recoverCachedToc() async {
+    final index = await engine.index(book.path);
+    _useIndex(index);
+    _indexLacksToc = false;
+    return index;
+  }
+
   void _useIndex(ReaderIndex index) {
     _index = index;
     _lines = ReaderLines(
@@ -1063,12 +1143,14 @@ class _UnitRange {
     required this.bodyStart,
     this.oversizedHeadingLength,
     this.blankBody,
+    this.discardedBlankBody = false,
   });
 
   final int end;
   final int bodyStart;
   final int? oversizedHeadingLength;
   final String? blankBody;
+  final bool discardedBlankBody;
 }
 
 /// One materialised unit: its raw range, body edits, and display text. A
