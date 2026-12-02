@@ -450,11 +450,12 @@ class LocalReader {
       final previous = await _materialise(
         await _unitStartFor(raw),
         containing: raw,
+        previousBoundary: boundary,
       );
       final heading = previous.heading;
       final rawLength = heading?.rawLength;
       final text = previous.processedText;
-      if (raw < boundary - 1 && heading == null && text.isEmpty) {
+      if (heading == null && text.isEmpty) {
         raw = previous.rawStart - 1;
         continue;
       }
@@ -465,19 +466,17 @@ class LocalReader {
                   text,
                   math.max(0, text.length - pageCodeUnits),
                 );
-      if (heading == null && previous.rawEnd > boundary) {
-        // Recovering the TOC can join the backward target and the page we
-        // left into the same body unit. Anchor the page before that boundary.
-        final map = previous.bodyMap;
+      final prefixEnd = previous.processedPrefixEnd;
+      if (prefixEnd != null) {
+        // TOC recovery can put the old page and its predecessor in one unit.
+        // Choose a line with actual content on the earlier side of the cut.
         pageStart = _processedLineStartAt(
           text,
-          math.min(pageStart, map.processedForRaw(raw)),
+          math.min(pageStart, prefixEnd - 1),
         );
         bool beginsBeforeBoundary(int start) {
-          // Neither indentation nor the left edge of a replacement spanning
-          // the boundary proves that any visible text precedes this page.
           final visible = _firstVisibleOnLine.matchAsPrefix(text, start);
-          return visible != null && map.originatesBefore(visible.end, boundary);
+          return visible != null && visible.end < prefixEnd;
         }
 
         while (pageStart > 0 && !beginsBeforeBoundary(pageStart)) {
@@ -588,13 +587,19 @@ class LocalReader {
   ///
   /// A unit that begins at a chapter boundary strips the heading line before
   /// the body reaches the entry, as the frozen `TextFile.getContent` does.
-  Future<_ReaderUnit> _materialise(int rawStart, {int? containing}) async {
+  Future<_ReaderUnit> _materialise(
+    int rawStart, {
+    int? containing,
+    int? previousBoundary,
+  }) async {
     final index = _index!;
     final region = _regionAt(rawStart);
     final range = await _unitRange(rawStart, region);
     // The boundary lookup can recover the missing TOC. Recompute the region
     // before concatenating text so a giant heading never becomes body input.
-    if (index != _index) return _materialiseAfterToc(rawStart, containing);
+    if (index != _index) {
+      return _materialiseAfterToc(rawStart, containing, previousBoundary);
+    }
     final chapter = region.headingAt(rawStart, index);
     final rawEnd = range.end;
     final bodyStart = range.bodyStart;
@@ -610,14 +615,21 @@ class LocalReader {
     // the directory before that line is passed to body rules or displayed.
     if (_indexLacksToc && _possibleHeading.hasMatch(body)) {
       await _recoverCachedToc();
-      return _materialiseAfterToc(rawStart, containing);
+      return _materialiseAfterToc(rawStart, containing, previousBoundary);
     }
+    final rawPrefixEnd = previousBoundary != null && previousBoundary < rawEnd
+        ? (previousBoundary - bodyStart).clamp(0, body.length)
+        : null;
     final processed = range.discardedBlankBody
         ? ProcessedContent(
             text: '',
             edits: [ContentEdit(start: 0, end: rawEnd - bodyStart, length: 0)],
           )
-        : await processing!.content(body, chapterTitle: region.title);
+        : await processing!.content(
+            body,
+            chapterTitle: region.title,
+            rawPrefixEnd: rawPrefixEnd,
+          );
     // The entry's own edit script names the ranges the run rewrote, so no
     // text has to be compared to tell which raw positions were deleted.
     final map = ReaderOffsetMap.fromEdits(processed.edits, rawBase: bodyStart);
@@ -660,17 +672,19 @@ class LocalReader {
       rawEnd: rawEnd,
       processedText: processed.text,
       bodyMap: map,
+      processedPrefixEnd: processed.processedPrefixEnd,
     );
   }
 
   Future<_ReaderUnit> _materialiseAfterToc(
     int rawStart,
     int? containing,
+    int? previousBoundary,
   ) async {
     final start = containing == null
         ? rawStart
         : await _unitStartFor(containing);
-    return _materialise(start);
+    return _materialise(start, previousBoundary: previousBoundary);
   }
 
   Future<_UnitRange> _unitRange(int start, _Region region) async {
@@ -1233,8 +1247,10 @@ class _ReaderUnit {
     required this.processedText,
     required this.bodyMap,
     this.heading,
+    this.processedPrefixEnd,
   });
 
+  final int? processedPrefixEnd;
   final int rawStart;
   final int rawEnd;
   final String processedText;

@@ -144,20 +144,24 @@ void main() {
     });
   }
 
-  for (final (deletePrior, replaceCurrent, deletePreface) in [
-    (false, false, false),
-    (false, true, false),
-    (true, false, false),
-    (true, true, false),
-    (true, true, true),
-  ]) {
+  for (final (priorReplacement, replaceCurrent, deletePreface, currentLength)
+      in <(String?, bool, bool, int)>[
+        (null, false, false, 15),
+        (null, true, false, 15),
+        ('', false, false, 15),
+        ('', true, false, 15),
+        ('', true, true, 15),
+        ('', false, false, 45),
+        ('', false, true, 45),
+        ('早\n', false, false, 15),
+      ]) {
     test(
-      '真引擎：重建目录后翻回上一页，删除前行=$deletePrior 替换当前行=$replaceCurrent 删除前言=$deletePreface',
+      '真引擎：重建目录后翻回上一页，前行替换=${priorReplacement?.trim()} 当前行=$currentLength/$replaceCurrent 删除前言=$deletePreface',
       () async {
         final preface = '甲' * 29;
         final prior = '乙' * 15;
         final text =
-            '$preface\n第1章 标题\n$prior\n${'丙' * 15}\n${'丁' * 15}\n${'戊' * 15}\n';
+            '$preface\n第1章 标题\n$prior\n${'丙' * currentLength}\n${'丁' * 15}\n${'戊' * 15}\n';
         await file.writeAsString(text);
         final space = await admittedBook(file);
         addTearDown(space.store.close);
@@ -167,7 +171,11 @@ void main() {
           library: space.library,
           book: space.book,
           processing: literalProcessing([
-            if (deletePrior) (pattern: prior, replacement: ''),
+            if (priorReplacement != null)
+              (
+                pattern: priorReplacement.isEmpty ? prior : '$prior\n',
+                replacement: priorReplacement,
+              ),
             if (replaceCurrent) (pattern: '丙丙', replacement: '己'),
             if (deletePreface) (pattern: preface, replacement: ''),
           ]),
@@ -198,8 +206,15 @@ void main() {
           expect(await space.store.progressOf(space.book.id), saved);
           return;
         }
-        final expectedOffset = deletePrior ? 0 : text.indexOf(prior);
-        expect(warm.text, '　　${deletePrior ? '甲' * 15 : prior}');
+        final expectedOffset = priorReplacement == '' ? 0 : text.indexOf(prior);
+        switch (priorReplacement) {
+          case '':
+            expect(warm.text, '　　${'甲' * 15}');
+          case null:
+            expect(warm.text, '　　$prior');
+          default:
+            expect(warm.text, startsWith('　　$priorReplacement'));
+        }
         expect(warm.position!.textOffset, expectedOffset);
         expect(
           (await space.store.progressOf(space.book.id))!.textOffset,

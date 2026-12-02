@@ -97,18 +97,6 @@ class ReaderOffsetMap {
     return _rawBase + processed - run.shiftAfter;
   }
 
-  /// Whether the character at [processed] comes entirely from before
-  /// [rawBoundary]. A replacement reaching that boundary can also contain
-  /// insertions at the boundary, so its output cannot establish this.
-  bool originatesBefore(int processed, int rawBoundary) {
-    final at = _processedAt(processed);
-    final run = at < 0 ? null : _runs[at];
-    if (run != null && processed < run.processedEnd) {
-      return run.rawEnd < rawBoundary;
-    }
-    return _rawBase + processed - (run?.shiftAfter ?? 0) < rawBoundary;
-  }
-
   /// The last run that starts at or before [raw], or -1.
   int _rawAt(int raw) {
     var low = 0;
