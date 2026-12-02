@@ -472,8 +472,7 @@ class LocalReader {
         );
         bool hasVisiblePredecessor(int start) {
           final end = math.min(prefixEnd, _bodyPageEnd(text, start));
-          return end > start &&
-              _nonWhitespace.hasMatch(text.substring(start, end));
+          return end > start && text.substring(start, end).trim().isNotEmpty;
         }
 
         while (pageStart > 0 && !hasVisiblePredecessor(pageStart)) {
@@ -1075,8 +1074,6 @@ class LocalReader {
 
   int _bodyPageEnd(String text, int start) =>
       math.min(text.length, start + pageCodeUnits);
-
-  static final _nonWhitespace = RegExp(r'\S');
 
   /// The largest line start at or before [offset] in the processed text.
   int _processedLineStartAt(String text, int offset) {

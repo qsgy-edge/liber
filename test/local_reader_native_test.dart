@@ -158,9 +158,15 @@ void main() {
         ("${'\u00a0' * 15}早\n", false, false, 15),
         ("${'\u00a0' * 17}早\n", false, true, 15),
         ("${'\u00a0' * 15}早\n", false, false, 45),
+        ("${'\u0085' * 14}早\n", false, false, 15),
+        ("${'\u0085' * 15}早\n", false, false, 15),
+        ("${'\u0085' * 15}早\n", false, true, 15),
       ]) {
+    final firstUnit = priorReplacement != null && priorReplacement.isNotEmpty
+        ? priorReplacement.codeUnitAt(0).toRadixString(16)
+        : null;
     test(
-      '真引擎：重建目录后翻回上一页，前行替换=${priorReplacement?.trim()}/${priorReplacement?.length} 当前行=$currentLength/$replaceCurrent 删除前言=$deletePreface',
+      '真引擎：重建目录后翻回上一页，前行替换=${priorReplacement?.trim()}/$firstUnit/${priorReplacement?.length} 当前行=$currentLength/$replaceCurrent 删除前言=$deletePreface',
       () async {
         final preface = '甲' * 29;
         final prior = '乙' * 15;
@@ -212,7 +218,8 @@ void main() {
         }
         final priorPageIsBlank =
             priorReplacement == '' ||
-            (priorReplacement?.startsWith('\u00a0' * 15) ?? false);
+            (priorReplacement?.startsWith('\u00a0' * 15) ?? false) ||
+            (priorReplacement?.startsWith('\u0085' * 15) ?? false);
         final expectedOffset = priorPageIsBlank ? 0 : text.indexOf(prior);
         if (priorPageIsBlank) {
           expect(warm.text, '　　${'甲' * 15}');
