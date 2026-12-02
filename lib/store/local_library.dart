@@ -896,9 +896,13 @@ class LocalLibrary {
       verified.add((book, stored, member));
     }
     transfer.checkCancelled();
+    final recoveringKeys = {
+      for (final (book, stored, file) in verified)
+        (book.id, stored.rootId, stored.relativePath): file.key,
+    };
     final owners = await _ownersOf(selected, [
       for (final (_, _, file) in verified) file,
-    ]);
+    ], recoveringKeys: recoveringKeys);
     for (final (book, stored, file) in verified) {
       transfer.checkCancelled();
       final owner = owners[file.key];
@@ -921,7 +925,8 @@ class LocalLibrary {
     final root = await store.transaction(() async {
       transfer.checkCancelled();
       final id =
-          await _androidRecoveryRootId(selected, verified) ?? mintId('root');
+          await _androidRecoveryRootId(selected, verified, recoveringKeys) ??
+          mintId('root');
       transfer.checkCancelled();
       final selectedRoot = await _saveRoot(id, selected);
       for (final (book, stored, file) in verified) {
@@ -960,6 +965,7 @@ class LocalLibrary {
   Future<String?> _androidRecoveryRootId(
     LibraryLocation selected,
     List<(ShelfBook, LocalFile, LibraryFileReference)> verified,
+    Map<(String, String, String), String> recoveringKeys,
   ) async {
     const collision = LibraryAccessFailure(
       LibraryAccessError.collision,
@@ -1004,30 +1010,33 @@ class LocalLibrary {
       }
     }
 
-    final moving = {
-      for (final (_, old, _) in verified) (old.rootId, old.relativePath),
-    };
     final byKey = {for (final (_, _, file) in verified) file.key: file};
-    final documents = {
-      for (final (_, _, file) in verified) ?_androidDocumentKey(file.locator),
+    final byDocument = {
+      for (final (_, _, file) in verified)
+        ?_androidDocumentKey(file.locator): file.key,
     };
-    final locators = {for (final (_, _, file) in verified) file.locator};
+    final byLocator = {
+      for (final (_, _, file) in verified) file.locator: file.key,
+    };
     for (final root in roots.values) {
       final location = _location(root);
       if (location == null || location.kind != LibraryLocationKind.android) {
         continue;
       }
       for (final stored in await store.localFilesOf(root.id)) {
-        if (moving.contains((root.id, stored.relativePath))) continue;
+        final recoveringKey =
+            recoveringKeys[(stored.bookId, root.id, stored.relativePath)];
         final file = byKey[stored.relativePath];
         if (root.id == targetId && file != null) throw collision;
         final locator = stored.locator;
         if (locator != null) {
-          if (locators.contains(locator) ||
-              documents.contains(_androidDocumentKey(locator))) {
+          final locatorKey = byLocator[locator];
+          final documentKey = byDocument[_androidDocumentKey(locator)];
+          if ((locatorKey != null && locatorKey != recoveringKey) ||
+              (documentKey != null && documentKey != recoveringKey)) {
             throw collision;
           }
-        } else if (file != null) {
+        } else if (file != null && file.key != recoveringKey) {
           final provider = _androidDocumentKey(file.locator)?.$1;
           if (provider != null &&
               _androidTreeKey(location.locator)?.$1 == provider) {
@@ -1540,10 +1549,13 @@ class LocalLibrary {
   /// Root IDs can alias one directory after relocation. Stored locators only
   /// narrow the lookup; inspected access and canonical membership prove which
   /// current book owns a listed file. Unrelated roots are never probed.
+  /// Android recovery can omit only the unavailable association replaced by
+  /// each positively identified member, not that book's claims on other files.
   Future<Map<String, ShelfBook>> _ownersOf(
     LibraryLocation destination,
-    List<LibraryFileReference> files,
-  ) async {
+    List<LibraryFileReference> files, {
+    Map<(String, String, String), String> recoveringKeys = const {},
+  }) async {
     final owners = <String, ShelfBook>{};
     final roots = await _rootsById();
     final inspectedRoots = <String, LibraryLocation>{};
@@ -1558,15 +1570,22 @@ class LocalLibrary {
       }
       final stored = await store.localFile(root.id, book.relativePath!);
       final reference = _reference(root, book.relativePath!, stored);
+      final recoveringKey =
+          recoveringKeys[(book.id, root.id, book.relativePath!)];
+      final candidates = recoveringKey == null
+          ? files
+          : files.where((file) => file.key != recoveringKey);
       final sameDirectory = _sameLocator(
         location.kind,
         location.locator,
         destination.locator,
       );
-      final sameKey = sameDirectory ? byKey[book.relativePath] : null;
+      final sameKey = sameDirectory && book.relativePath != recoveringKey
+          ? byKey[book.relativePath]
+          : null;
       final sameLocator = reference == null
           ? null
-          : files
+          : candidates
                 .where(
                   (file) =>
                       _sameLocator(file.kind, file.locator, reference.locator),
@@ -1574,7 +1593,7 @@ class LocalLibrary {
                 .firstOrNull;
       final nativeKey = location.kind != LibraryLocationKind.android
           ? null
-          : files
+          : candidates
                 .where(
                   (file) => _nativeRootHint(location, book.relativePath, file),
                 )
@@ -1630,7 +1649,11 @@ class LocalLibrary {
         );
       }
       final listed = byKey[actual.key];
-      if (listed == null || !_sameFile(actual, listed)) continue;
+      if (actual.key == recoveringKey ||
+          listed == null ||
+          !_sameFile(actual, listed)) {
+        continue;
+      }
       final previous = owners[actual.key];
       if (previous != null && previous.id != book.id) {
         throw LibraryAccessFailure(

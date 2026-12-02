@@ -744,6 +744,72 @@ void main() {
     );
   }
 
+  test(
+    'Android picker fallback relinks the same document through a different tree',
+    () async {
+      const provider = 'com.android.externalstorage.documents';
+      const key = 'primary:Books/Library/a.txt';
+      final oldTree = access.addRoot(
+        '$provider:primary:Books/Library',
+        locator: 'content://$provider/tree/primary%3ABooks%2FLibrary',
+      );
+      final newTree = access.addRoot(
+        '$provider:primary:Books',
+        locator: 'content://$provider/tree/primary%3ABooks',
+      );
+      final old = (await select(oldTree)).root;
+      final source = access.addFile(
+        key,
+        'a.txt',
+        'reader text',
+        root: oldTree,
+        identity: '$provider:$key',
+      );
+      final book = await import(source);
+      final member = access.addMembership(source, newTree);
+      final picked = access.addFile(
+        key,
+        source.name,
+        'reader text',
+        identity: source.identity,
+        locator: 'content://$provider/document/${Uri.encodeComponent(key)}',
+      );
+      final historical = await external(
+        'historical-book',
+        access.addFile('other', 'other.txt', 'other text', root: second),
+      );
+      await store.putBook(
+        BooksCompanion(
+          id: Value(historical.id),
+          title: Value(historical.title),
+          originalRootId: Value(old.id),
+          originalRelativePath: const Value(key),
+        ),
+      );
+      final historicalBefore = await store.bookById(historical.id);
+      access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+      access.inspectedRoots.clear();
+
+      final result = await library.selectLocation(
+        newTree,
+        transfer: transfer(),
+        resolveConflict: unexpected,
+        resolveAndroidFile: (row) async {
+          expect(row.id, book.id);
+          return picked;
+        },
+      );
+
+      expect(access.inspectedRoots.where((uri) => uri == oldTree.locator), [
+        oldTree.locator,
+      ]);
+      expect(result.root.id, isNot(old.id));
+      expect(result.root.locator, newTree.locator);
+      expect((await library.fileReferenceOf(book))!.locator, member.locator);
+      expect(await store.localBookByOriginalKey(old.id, key), historicalBefore);
+    },
+  );
+
   group('Android picker fallback', () {
     late LocalRoot old;
     late LibraryLocation oldTree;
@@ -883,6 +949,55 @@ void main() {
       resolveConflict: unexpected,
       resolveAndroidFile: resolveFile,
     );
+
+    for (final viaStoredLocator in [false, true]) {
+      test(
+        'rejects another moving book’s document by ${viaStoredLocator ? 'stored URI' : 'current key'}',
+        () async {
+          final first = (await library.fileReferenceOf(books.first))!;
+          final LibraryFileReference secondPick;
+          if (viaStoredLocator) {
+            await store.putLocalFile(
+              LocalFilesCompanion(
+                rootId: Value(old.id),
+                relativePath: Value(first.key),
+                locator: Value(
+                  '${oldTree.locator}/document/${Uri.encodeComponent(members.last.key)}',
+                ),
+              ),
+            );
+            secondPick = picks.last;
+          } else {
+            final source = access.addFile(
+              first.key,
+              first.name,
+              'reader text',
+              root: oldTree,
+              identity: 'provider:${first.key}',
+            );
+            secondPick = access.addMembership(source, renamed);
+          }
+          final before = await snapshot();
+          access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+
+          await expectLater(
+            reconnect(
+              (book) async =>
+                  book.id == books.first.id ? picks.first : secondPick,
+            ),
+            throwsA(
+              accessError(
+                viaStoredLocator
+                    ? LibraryAccessError.collision
+                    : LibraryAccessError.io,
+              ),
+            ),
+          );
+
+          expect(await snapshot(), before);
+        },
+      );
+    }
 
     test(
       'publishes canonical keys together, retaining metadata and reopening past the old I/O error',
