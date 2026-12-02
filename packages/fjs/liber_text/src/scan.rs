@@ -3,12 +3,10 @@
 //!
 //! Everything here is line-oriented because a local TXT's only structure is its
 //! lines: chapter rules match lines, the sparse anchors sit at line starts, and
-//! progress records a line index. The file is read in chunks and split into lines
-//! on its raw bytes, and each line is decoded through one incremental
-//! `encoding_rs` decoder fed segment by segment: segments end at newlines, which
-//! are complete characters in every encoding the product reads, so byte offsets
-//! and code-unit offsets stay exact and a stateful encoding still sees its bytes
-//! in order. Nothing holds more than one line plus the anchors.
+//! progress records a line index. Both passes recognise newlines in the raw
+//! bytes and use one incremental `encoding_rs` decoder per pass. Indexing
+//! decodes whole lines for chapter matching; window reads decode bounded
+//! fragments and only retain the requested UTF-16 slice.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -77,8 +75,10 @@ const SAMPLE_BYTES: usize = 64 * 1024;
 /// When the sample is pure ASCII the file could still be any legacy encoding
 /// further in, so the sample grows until something non-ASCII appears.
 const ASCII_SAMPLE_BYTES: usize = 4 * 1024 * 1024;
-/// Chunk size for the reading passes.
+/// Chunk size for the index pass.
 const CHUNK_BYTES: usize = 256 * 1024;
+/// Bounds the window's read-ahead and decoded scratch, even within one line.
+const WINDOW_CHUNK_BYTES: usize = 64 * 1024;
 
 /// The frozen reader's two enabled default TXT chapter rules
 /// (`app/src/main/assets/defaultData/txtTocRule.json`, ids -1 and -2). They are
@@ -127,17 +127,14 @@ pub struct Chapter {
 /// How to build the index and read windows back.
 #[derive(Debug, Clone)]
 pub struct IndexOptions {
-    /// One anchor at least every this many bytes, aligned to a line start. The
-    /// reader seeks to the nearest anchor and scans forward, so this bounds a
-    /// window read's work.
+    /// Byte distance before placing another anchor at the next line start.
     pub anchor_stride_bytes: u64,
     /// TOC rules, in the order the frozen reader applies them: the first rule
     /// that matches a line makes that line a chapter boundary. Empty means no
     /// chapter detection, and the caller treats the file as one implicit
     /// chapter (D4).
     pub toc_rules: Vec<String>,
-    /// The longest anchor-to-target scan a window read may perform before it
-    /// reports stale anchors.
+    /// Byte budget for complete lines skipped before a window's target.
     pub max_scan_bytes: u64,
 }
 
@@ -182,7 +179,7 @@ pub struct Window {
     pub text: String,
     /// The code-unit offset the window starts at: the one that was asked for.
     pub code_unit_offset: u64,
-    /// The byte offset the window starts at.
+    /// The byte offset of the raw line containing the window's first unit.
     pub byte_offset: u64,
     /// The line the window starts in.
     pub line_index: u64,
@@ -204,7 +201,7 @@ fn unsupported_bom(sample: &[u8]) -> Option<&'static str> {
 }
 
 /// Reads up to `limit` bytes from the start of `file`.
-fn read_sample(file: &mut File, limit: usize) -> Result<Vec<u8>> {
+fn read_sample(file: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut sample = vec![0u8; limit];
     let mut filled = 0usize;
     while filled < limit {
@@ -388,15 +385,8 @@ fn newline_pattern(encoding: &'static Encoding) -> &'static [u8] {
     }
 }
 
-/// One line: where it starts, how long it is in bytes, and its text as UTF-16
-/// code units — the unit the reader's offsets, the progress record and Dart
-/// strings all use.
-///
-/// The units are borrowed from the reader's reusable buffer, so a line costs no
-/// allocation. The index pass needs them for chapter rules only, and window
-/// reads materialise a `String` for the lines they actually return.
+/// A line's raw byte length and UTF-16 units borrowed from the index reader.
 struct Line<'a> {
-    byte_offset: u64,
     byte_length: u64,
     units: &'a [u16],
 }
@@ -533,7 +523,6 @@ impl LineReader {
         self.units.clear();
         self.units.extend_from_slice(&self.scratch[..written]);
         let line = Line {
-            byte_offset: self.position,
             byte_length: (end - self.start) as u64,
             units: &self.units,
         };
@@ -651,10 +640,8 @@ fn match_rule(rules: &[fancy_regex::Regex], line: &[u16]) -> Option<String> {
 
 /// Builds the index in one pass: anchors at line starts and chapter boundaries.
 ///
-/// The whole file is read once. Nothing is retained except the anchors (about
-/// one per [`IndexOptions::anchor_stride_bytes`]) and the chapter boundaries, so
-/// the pass costs the file's bytes in I/O and nothing proportional to the book
-/// in memory.
+/// The full indexing pass reads every line and can buffer an entire physical
+/// line for chapter matching. The index retains the anchors and chapter boundaries.
 pub fn index_file(path: &Path, options: &IndexOptions) -> Result<Index> {
     index_open_file(File::open(path).map_err(io_error)?, options)
 }
@@ -728,12 +715,11 @@ pub fn index_open_file(mut file: File, options: &IndexOptions) -> Result<Index> 
 /// Reads a window of at most `max_code_units` starting exactly at
 /// `code_unit_offset`.
 ///
-/// `anchor` is the nearest anchor the caller has stored (a `text_index` row):
-/// the read seeks there and scans forward, so the work is bounded by the gap
-/// between anchors rather than by the offset's distance from the file's start.
-/// `None` means "start at the beginning of the file", which is correct but only
-/// cheap near the start: past `max_scan_bytes` the call fails with
-/// [`TextError::AnchorTooFar`] instead of quietly reading the whole book.
+/// The reader seeks to `anchor` (a `text_index` row), or starts at the beginning
+/// of the text if it is `None`. It decodes forward from there, so a deep offset
+/// within a long line still requires scanning that line's prefix. If complete
+/// lines skipped before the target exceed `max_scan_bytes`, it returns
+/// [`TextError::AnchorTooFar`].
 pub fn read_window(
     path: &Path,
     encoding_name: &str,
@@ -755,7 +741,25 @@ pub fn read_window(
 
 /// Reads a window from an owned, seekable file.
 pub fn read_window_file(
-    mut file: File,
+    file: File,
+    encoding_name: &str,
+    anchor: Option<Anchor>,
+    code_unit_offset: u64,
+    max_code_units: usize,
+    max_scan_bytes: u64,
+) -> Result<Window> {
+    read_window_file_worker(
+        file,
+        encoding_name,
+        anchor,
+        code_unit_offset,
+        max_code_units,
+        max_scan_bytes,
+    )
+}
+
+fn read_window_file_worker(
+    mut file: impl Read + Seek,
     encoding_name: &str,
     anchor: Option<Anchor>,
     code_unit_offset: u64,
@@ -783,57 +787,103 @@ pub fn read_window_file(
             code_unit_length: start.code_unit_offset,
         });
     }
-    let mut reader = LineReader::new(file, encoding, start.byte_offset)?;
-    let mut position = start.code_unit_offset;
+    file.seek(SeekFrom::Start(start.byte_offset))
+        .map_err(io_error)?;
+    let pattern = newline_pattern(encoding);
+    let newline_width = pattern.len();
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut input = vec![0; WINDOW_CHUNK_BYTES].into_boxed_slice();
+    // As in the index pass, one unit per byte plus room for pending decoder state.
+    let mut scratch = vec![0; WINDOW_CHUNK_BYTES + 8].into_boxed_slice();
+    let (mut input_start, mut input_end) = (0, 0);
+    let mut eof = false;
+    let mut byte_position = start.byte_offset;
+    let mut line_byte_offset = start.byte_offset;
     let mut line_index = start.line_index;
-    let mut window: Vec<u16> = Vec::new();
+    let mut code_unit_position = start.code_unit_offset;
+    let mut window = Vec::new();
     let mut window_start = None;
-    let mut scanned = 0u64;
-    let mut at_end = false;
-    while let Some(line) = reader.next_line()? {
-        scanned += line.byte_length;
+    while !eof {
+        // Keep a trailing half-unit from an odd UTF-16 read so the raw LF
+        // search always starts aligned relative to the anchor (or BOM).
+        while input_end - input_start < newline_width && !eof {
+            input.copy_within(input_start..input_end, 0);
+            input_end -= input_start;
+            input_start = 0;
+            match file.read(&mut input[input_end..]) {
+                Ok(0) => eof = true,
+                Ok(read) => input_end += read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(io_error(error)),
+            }
+        }
+        if eof && input_start == input_end && byte_position == line_byte_offset {
+            break; // No unterminated line to finish (and no extra empty line).
+        }
+        let newline = find_newline(&input[..input_end], input_start, pattern);
+        let fragment_end = newline.unwrap_or(if eof {
+            input_end
+        } else {
+            input_end - input_end % newline_width
+        });
+        let fragment = &input[input_start..fragment_end];
+        let (result, read, written, _) = decoder.decode_to_utf16(fragment, &mut scratch, eof);
+        if read != fragment.len() || result == encoding_rs::CoderResult::OutputFull {
+            return Err(TextError::Io(format!(
+                "解码器在第 {byte_position} 字节只读取了 {read} / {} 字节",
+                fragment.len()
+            )));
+        }
+        input_start = fragment_end;
+        byte_position += read as u64;
+        let mut units = &scratch[..written];
         if window_start.is_none() {
-            // Not at the target yet: skip whole lines until one contains it.
-            if position + code_units(line.units) <= code_unit_offset {
-                position += code_units(line.units);
-                line_index += 1;
-                if scanned > max_scan_bytes {
+            let skip = (code_unit_offset - code_unit_position).min(code_units(units)) as usize;
+            code_unit_position += skip as u64;
+            units = &units[skip..];
+            if !units.is_empty() {
+                window_start = Some((line_byte_offset, line_index));
+            }
+        }
+        if window_start.is_some() {
+            let take = units.len().min(max_code_units - window.len());
+            window.extend_from_slice(&units[..take]);
+            if window.len() == max_code_units {
+                break; // Exact fill does not probe EOF, including a zero-length window.
+            }
+        }
+        if newline.is_some() || eof {
+            if window_start.is_none() {
+                // Charge complete skipped lines only, not bytes in the target line.
+                let scanned_bytes = byte_position - start.byte_offset;
+                if scanned_bytes > max_scan_bytes {
                     return Err(TextError::AnchorTooFar {
-                        scanned_bytes: scanned,
+                        scanned_bytes,
                         limit: max_scan_bytes,
                     });
                 }
-                continue;
+                line_index += 1;
             }
-            window_start = Some(Anchor {
-                byte_offset: line.byte_offset,
-                code_unit_offset,
-                line_index,
-            });
-            window.extend_from_slice(&line.units[(code_unit_offset - position) as usize..]);
-        } else {
-            window.extend_from_slice(line.units);
-        }
-        if window.len() >= max_code_units {
-            window.truncate(max_code_units);
-            break;
+            line_byte_offset = byte_position;
         }
     }
-    if window_start.is_some() && window.len() < max_code_units {
-        at_end = true;
-    }
-    let Some(start) = window_start else {
+    let Some((byte_offset, line_index)) = window_start else {
         return Err(TextError::OffsetOutOfRange {
             offset: code_unit_offset,
-            code_unit_length: position,
+            code_unit_length: code_unit_position,
         });
     };
+    #[cfg(test)]
+    tests::record_window_buffers(
+        input.len(),
+        (scratch.len() + window.capacity()) * size_of::<u16>(),
+    );
     Ok(Window {
         text: String::from_utf16_lossy(&window),
-        code_unit_offset: start.code_unit_offset,
-        byte_offset: start.byte_offset,
-        line_index: start.line_index,
-        at_end,
+        code_unit_offset,
+        byte_offset,
+        line_index,
+        at_end: window.len() < max_code_units,
     })
 }
 
@@ -863,6 +913,331 @@ fn match_rule_text(rules: &[fancy_regex::Regex], line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("liber-text-window-{}-{name}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    struct CountingFile<'a> {
+        file: File,
+        bytes_read: &'a mut usize,
+        read_limit: usize,
+    }
+
+    impl Read for CountingFile<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let len = buf.len().min(self.read_limit);
+            let read = self.file.read(&mut buf[..len])?;
+            *self.bytes_read += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for CountingFile<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(pos)
+        }
+    }
+
+    // Per-call high-water capacities, excluding the file/index fixture.
+    thread_local! {
+        static WINDOW_BUFFER_PEAKS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    pub(super) fn record_window_buffers(raw_bytes: usize, decoded_bytes: usize) {
+        WINDOW_BUFFER_PEAKS.with(|peaks| {
+            let (raw, decoded) = peaks.get();
+            peaks.set((raw.max(raw_bytes), decoded.max(decoded_bytes)));
+        });
+    }
+
+    #[test]
+    fn read_window_file_bounds_reads_and_storage_on_oversized_headings() {
+        let scratch = Scratch::new("heading");
+        let path = scratch.0.join("book");
+        let options = IndexOptions {
+            toc_rules: vec!["第1章 标题$".into()],
+            ..IndexOptions::default()
+        };
+        let mut over_budget = Vec::new();
+        for mib in [1, 8] {
+            let ascii_bytes = mib * 1024 * 1024;
+            let mut heading = vec![b'a'; ascii_bytes];
+            heading.extend_from_slice(" 第1章 标题".as_bytes());
+            fs::write(&path, &heading).unwrap();
+            let index = index_file(&path, &options).unwrap();
+            assert_eq!(index.encoding, "UTF-8");
+            assert_eq!(index.byte_length, heading.len() as u64);
+            assert_eq!(
+                index.anchors,
+                [Anchor {
+                    byte_offset: 0,
+                    code_unit_offset: 0,
+                    line_index: 0
+                }]
+            );
+            assert_eq!(
+                index.chapters,
+                [Chapter {
+                    title: "第1章 标题".into(),
+                    byte_offset: 0,
+                    code_unit_offset: 0,
+                    line_index: 0,
+                }]
+            );
+            let deep = ascii_bytes as u64 * 3 / 4;
+            for (offset, len, early) in [
+                (0, 33, true),
+                (4095, 4098, true),
+                (deep, 33, false),
+                (deep + 33, 33, false),
+                (deep - 33, 33, false),
+            ] {
+                let mut bytes_read = 0;
+                WINDOW_BUFFER_PEAKS.set((0, 0));
+                let window = read_window_file_worker(
+                    CountingFile {
+                        file: File::open(&path).unwrap(),
+                        bytes_read: &mut bytes_read,
+                        read_limit: usize::MAX,
+                    },
+                    &index.encoding,
+                    Some(index.anchors[0]),
+                    offset,
+                    len,
+                    1,
+                )
+                .unwrap();
+                assert_eq!(
+                    window,
+                    Window {
+                        text: "a".repeat(len),
+                        code_unit_offset: offset,
+                        byte_offset: 0,
+                        line_index: 0,
+                        at_end: false,
+                    }
+                );
+                let (raw, decoded) = WINDOW_BUFFER_PEAKS.get();
+                let decoded = decoded + window.text.capacity();
+                let row = format!(
+                    "{mib} MiB, ({offset}, {len}): read={bytes_read}, raw={raw}, decoded+text={decoded}"
+                );
+                eprintln!("{row}");
+                let read_limit = if early {
+                    2 * CHUNK_BYTES
+                } else {
+                    offset as usize + len + CHUNK_BYTES
+                };
+                if bytes_read > read_limit
+                    || raw > 2 * CHUNK_BYTES
+                    || decoded > 4 * CHUNK_BYTES + 64 * 1024
+                {
+                    over_budget.push(row);
+                }
+            }
+        }
+        assert!(
+            over_budget.is_empty(),
+            "oversized window work:\n{}",
+            over_budget.join("\n")
+        );
+    }
+
+    // A one-byte Read splits multibyte sequences and CRLF regardless of the
+    // reader's input capacity. Lines describe the expected raw starts and text.
+    fn check_one_byte_reads(encoding: &str, bytes: &[u8], lines: &[(u64, &str)]) {
+        let scratch = Scratch::new(encoding);
+        let path = scratch.0.join("book");
+        fs::write(&path, bytes).unwrap();
+        let text: Vec<_> = lines
+            .iter()
+            .flat_map(|(_, line)| line.encode_utf16())
+            .collect();
+        let mut offset = 0;
+        for (line_index, &(byte_offset, line)) in lines.iter().enumerate() {
+            for _ in line.encode_utf16() {
+                for anchor in [
+                    None,
+                    Some(Anchor {
+                        byte_offset: lines[0].0,
+                        code_unit_offset: 0,
+                        line_index: 0,
+                    }),
+                ] {
+                    let remaining = text.len() - offset;
+                    for len in [0, 1, 2, remaining, remaining + 1] {
+                        let actual = read_window_file_worker(
+                            CountingFile {
+                                file: File::open(&path).unwrap(),
+                                bytes_read: &mut 0,
+                                read_limit: 1,
+                            },
+                            encoding,
+                            anchor,
+                            offset as u64,
+                            len,
+                            bytes.len() as u64,
+                        );
+                        assert_eq!(
+                            actual,
+                            Ok(Window {
+                                text: String::from_utf16_lossy(
+                                    &text[offset..offset + len.min(remaining)]
+                                ),
+                                code_unit_offset: offset as u64,
+                                byte_offset,
+                                line_index: line_index as u64,
+                                at_end: len > remaining,
+                            }),
+                            "{encoding}, offset {offset}, len {len}, anchor {anchor:?}"
+                        );
+                    }
+                }
+                offset += 1;
+            }
+        }
+        for offset in [text.len() as u64, text.len() as u64 + 1] {
+            assert_eq!(
+                read_window_file_worker(
+                    CountingFile {
+                        file: File::open(&path).unwrap(),
+                        bytes_read: &mut 0,
+                        read_limit: 1
+                    },
+                    encoding,
+                    None,
+                    offset,
+                    0,
+                    u64::MAX,
+                ),
+                Err(TextError::OffsetOutOfRange {
+                    offset,
+                    code_unit_length: text.len() as u64
+                }),
+            );
+        }
+    }
+
+    #[test]
+    fn read_window_file_keeps_utf8_and_gbk_text_and_offsets_across_reads() {
+        let first = "A📚\u{fffd}\r\n";
+        let mut utf8 = b"\xef\xbb\xbf".to_vec();
+        utf8.extend_from_slice(first.as_bytes());
+        utf8.extend_from_slice(b"B\rC\xe2\x82");
+        check_one_byte_reads(
+            "UTF-8",
+            &utf8,
+            &[(3, first), (3 + first.len() as u64, "B\rC�")],
+        );
+
+        let mut gbk = encode_bytes("A甲\r\n乙", "GBK").unwrap();
+        gbk.push(0x81);
+        check_one_byte_reads("GBK", &gbk, &[(0, "A甲\r\n"), (5, "乙�")]);
+    }
+
+    #[test]
+    fn read_window_file_keeps_utf16_pairs_and_raw_newline_alignment_across_odd_reads() {
+        // Adjacent raw bytes look like LF at the wrong alignment in both byte orders.
+        let first = "A\u{4100}\u{0a0a}\u{4100}📚\r\n";
+        for (encoding, little_endian) in [("UTF-16LE", true), ("UTF-16BE", false)] {
+            let mut bytes = Vec::new();
+            for unit in "\u{feff}"
+                .encode_utf16()
+                .chain(first.encode_utf16())
+                .chain("B\rC".encode_utf16())
+            {
+                bytes.extend(if little_endian {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            bytes.push(0x34); // Malformed final half-unit.
+            check_one_byte_reads(
+                encoding,
+                &bytes,
+                &[
+                    (2, first),
+                    (2 + 2 * first.encode_utf16().count() as u64, "B\rC�"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn read_window_file_keeps_decoder_state_across_reads_and_raw_lines() {
+        // Enter ISO-2022-JP Roman mode once and stay in it on the second line.
+        check_one_byte_reads("ISO-2022-JP", b"\x1b(J\\\n~\x1b", &[(0, "¥\n"), (5, "‾�")]);
+        // Raw line endings still exist when the decoder yields no units.
+        check_one_byte_reads("replacement", b"a\nb\n", &[(0, "�"), (2, "")]);
+    }
+
+    #[test]
+    fn read_window_file_scan_limit_counts_only_prior_completed_lines() {
+        let scratch = Scratch::new("scan-limit");
+        let path = scratch.0.join("book");
+        let mut bytes = vec![b'a'; 4 * CHUNK_BYTES];
+        bytes.extend_from_slice(b"\r\n");
+        let line_bytes = bytes.len() as u64;
+        bytes.extend_from_slice("乙\n".as_bytes());
+        fs::write(&path, bytes).unwrap();
+        let read = |offset, limit| {
+            read_window_file_worker(File::open(&path).unwrap(), "UTF-8", None, offset, 2, limit)
+        };
+        assert_eq!(
+            read(line_bytes - 1, 1),
+            Ok(Window {
+                text: "\n乙".into(),
+                code_unit_offset: line_bytes - 1,
+                byte_offset: 0,
+                line_index: 0,
+                at_end: false,
+            })
+        );
+        for limit in [1, line_bytes - 1] {
+            assert_eq!(
+                read(line_bytes, limit),
+                Err(TextError::AnchorTooFar {
+                    scanned_bytes: line_bytes,
+                    limit
+                })
+            );
+        }
+        assert_eq!(
+            read(line_bytes, line_bytes),
+            Ok(Window {
+                text: "乙\n".into(),
+                code_unit_offset: line_bytes,
+                byte_offset: line_bytes,
+                line_index: 1,
+                at_end: false,
+            })
+        );
+        assert_eq!(
+            read(line_bytes + 2, line_bytes),
+            Err(TextError::AnchorTooFar {
+                scanned_bytes: line_bytes + 4,
+                limit: line_bytes,
+            })
+        );
+    }
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
