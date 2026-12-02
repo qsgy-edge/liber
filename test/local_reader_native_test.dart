@@ -154,9 +154,13 @@ void main() {
         ('', false, false, 45),
         ('', false, true, 45),
         ('早\n', false, false, 15),
+        ("${'\u00a0' * 14}早\n", false, false, 15),
+        ("${'\u00a0' * 15}早\n", false, false, 15),
+        ("${'\u00a0' * 17}早\n", false, true, 15),
+        ("${'\u00a0' * 15}早\n", false, false, 45),
       ]) {
     test(
-      '真引擎：重建目录后翻回上一页，前行替换=${priorReplacement?.trim()} 当前行=$currentLength/$replaceCurrent 删除前言=$deletePreface',
+      '真引擎：重建目录后翻回上一页，前行替换=${priorReplacement?.trim()}/${priorReplacement?.length} 当前行=$currentLength/$replaceCurrent 删除前言=$deletePreface',
       () async {
         final preface = '甲' * 29;
         final prior = '乙' * 15;
@@ -206,14 +210,16 @@ void main() {
           expect(await space.store.progressOf(space.book.id), saved);
           return;
         }
-        final expectedOffset = priorReplacement == '' ? 0 : text.indexOf(prior);
-        switch (priorReplacement) {
-          case '':
-            expect(warm.text, '　　${'甲' * 15}');
-          case null:
-            expect(warm.text, '　　$prior');
-          default:
-            expect(warm.text, startsWith('　　$priorReplacement'));
+        final priorPageIsBlank =
+            priorReplacement == '' ||
+            (priorReplacement?.startsWith('\u00a0' * 15) ?? false);
+        final expectedOffset = priorPageIsBlank ? 0 : text.indexOf(prior);
+        if (priorPageIsBlank) {
+          expect(warm.text, '　　${'甲' * 15}');
+        } else if (priorReplacement == null) {
+          expect(warm.text, '　　$prior');
+        } else {
+          expect(warm.text, startsWith('　　${priorReplacement.trimRight()}'));
         }
         expect(warm.position!.textOffset, expectedOffset);
         expect(

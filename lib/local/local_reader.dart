@@ -455,10 +455,6 @@ class LocalReader {
       final heading = previous.heading;
       final rawLength = heading?.rawLength;
       final text = previous.processedText;
-      if (heading == null && text.isEmpty) {
-        raw = previous.rawStart - 1;
-        continue;
-      }
       var pageStart = rawLength != null
           ? (rawLength - 1) ~/ _rawHeadingPageStride * _rawHeadingPageStride
           : heading?.pageStarts.last ??
@@ -466,23 +462,24 @@ class LocalReader {
                   text,
                   math.max(0, text.length - pageCodeUnits),
                 );
-      final prefixEnd = previous.processedPrefixEnd;
-      if (prefixEnd != null) {
-        // TOC recovery can put the old page and its predecessor in one unit.
-        // Choose a line with actual content on the earlier side of the cut.
+      if (heading == null) {
+        // TOC recovery can put both pages in one unit. Only count visible
+        // text that is inside the rendered page and before the old boundary.
+        final prefixEnd = previous.processedPrefixEnd ?? text.length;
         pageStart = _processedLineStartAt(
           text,
           math.min(pageStart, prefixEnd - 1),
         );
-        bool beginsBeforeBoundary(int start) {
-          final visible = _firstVisibleOnLine.matchAsPrefix(text, start);
-          return visible != null && visible.end < prefixEnd;
+        bool hasVisiblePredecessor(int start) {
+          final end = math.min(prefixEnd, _bodyPageEnd(text, start));
+          return end > start &&
+              _nonWhitespace.hasMatch(text.substring(start, end));
         }
 
-        while (pageStart > 0 && !beginsBeforeBoundary(pageStart)) {
+        while (pageStart > 0 && !hasVisiblePredecessor(pageStart)) {
           pageStart = _processedLineStartAt(text, pageStart - 1);
         }
-        if (!beginsBeforeBoundary(pageStart)) {
+        if (!hasVisiblePredecessor(pageStart)) {
           raw = previous.rawStart - 1;
           continue;
         }
@@ -858,7 +855,7 @@ class LocalReader {
         start = _processedLineStartAt(unit.processedText, length);
       }
       final end = heading == null
-          ? math.min(length, start + pageCodeUnits)
+          ? _bodyPageEnd(unit.processedText, start)
           : _titlePageEnd(unit.processedText, start);
       window = ReaderWindow(
         text: unit.processedText.substring(start, end),
@@ -1076,7 +1073,10 @@ class LocalReader {
       _isHighSurrogate(text.codeUnitAt(cut - 1)) &&
       (text.codeUnitAt(cut) & 0xfc00) == 0xdc00;
 
-  static final _firstVisibleOnLine = RegExp(r'[^\S\r\n]*(?=[^\s])');
+  int _bodyPageEnd(String text, int start) =>
+      math.min(text.length, start + pageCodeUnits);
+
+  static final _nonWhitespace = RegExp(r'\S');
 
   /// The largest line start at or before [offset] in the processed text.
   int _processedLineStartAt(String text, int offset) {
