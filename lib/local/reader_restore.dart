@@ -177,6 +177,19 @@ class ReaderLines {
       start: anchor?.codeUnitOffset ?? 0,
       lineIndex: anchor?.lineIndex ?? 0,
     );
+    if (textOffset >= 0 &&
+        textOffset < index.codeUnitLength &&
+        textOffset - line.start >= windowCodeUnits) {
+      // Native windows report the line containing their first code unit; an
+      // LF still belongs to the preceding line. Equal indices prove the sparse
+      // anchor is the target line's start without walking its whole prefix.
+      final target = await read(textOffset, maxCodeUnits: 1);
+      if (target.textOffset == textOffset &&
+          target.text.isNotEmpty &&
+          target.lineIndex == line.lineIndex) {
+        return WindowedLine(line: line, window: await read(line.start));
+      }
+    }
     var offset = line.start;
     WindowedLine? found;
     while (true) {

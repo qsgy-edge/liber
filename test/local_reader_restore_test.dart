@@ -131,6 +131,36 @@ void main() {
     );
   });
 
+  test(
+    'deep line lookup preserves LF, following line, EOF and ordinary lines',
+    () async {
+      final text = '${'a' * 12}\nordinary\n';
+      final engine = FakeEngine(text);
+      final lines = ReaderLines(
+        engine: engine,
+        path: 'book.txt',
+        windowCodeUnits: 4,
+        index: ReaderIndex(
+          encoding: engine.encoding,
+          codeUnitLength: text.length,
+          anchors: [(byteOffset: 0, codeUnitOffset: 0, lineIndex: 0)],
+        ),
+      );
+      for (final (offset, start, index, prefix) in [
+        (8, 0, 0, 'aaaa'),
+        (12, 0, 0, 'aaaa'),
+        (13, 13, 1, 'ord'),
+        (20, 13, 1, 'ord'),
+        (text.length, text.length, 2, ''),
+      ]) {
+        final found = await lines.lineAt(offset);
+        expect(found.line.start, start);
+        expect(found.line.lineIndex, index);
+        expect(found.text, startsWith(prefix));
+      }
+    },
+  );
+
   test('第一档：长度与锚点都还对上，位置不动', () async {
     final text = novelText();
     final fixture = linesOf(text);

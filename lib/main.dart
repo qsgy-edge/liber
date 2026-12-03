@@ -197,6 +197,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
   MigrationImportRecord? _migrationResult;
   String? _migrationMessage;
   String? _migrationAccessMessage;
+  int _committedImportRevision = 0;
   LegacyImportReport? _spaceImport;
   String? _spaceStorePath;
   String? _spaceMessage;
@@ -651,6 +652,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
           try {
             final result = await importLegadoBackupFile(store, path);
             if (!mounted) return;
+            final revision = ++_committedImportRevision;
             setState(() {
               _migrationResult = result;
               _migrationAccessMessage = null;
@@ -664,7 +666,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
               } on LibraryAccessFailure catch (error) {
                 await _library?.refreshCommittedRows();
                 await _refreshShelfViews();
-                if (mounted) {
+                if (mounted && revision == _committedImportRevision) {
                   final message = AppLocalizations.of(
                     this.context,
                   ).libraryOperationFailed('$error');

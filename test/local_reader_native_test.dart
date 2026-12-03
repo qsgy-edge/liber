@@ -7,6 +7,7 @@ import 'package:liber/local/filesystem_library_access.dart';
 import 'package:liber/local/library_access.dart';
 import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
+import 'package:liber/local/reader_restore.dart';
 import 'package:liber/source/content_processing.dart';
 import 'package:liber/source/native_library.dart';
 import 'package:liber/store/database.dart' show ReplaceRule;
@@ -972,6 +973,88 @@ void main() {
     expect(reader.text, '甲📚${'乙' * 27}');
     expect(reader.position!.textOffset, before.length);
   });
+
+  test(
+    'native deep lookup keeps newline and ordinary line boundaries',
+    () async {
+      final text = '${'a' * 128}\nordinary\n';
+      await file.writeAsString(text);
+      const engine = NativeReaderEngine();
+      final index = await engine.index(file.path);
+      final lines = ReaderLines(
+        engine: engine,
+        path: file.path,
+        windowCodeUnits: 16,
+        index: ReaderIndex(
+          encoding: index.encoding,
+          codeUnitLength: index.codeUnitLength,
+          anchors: [index.anchors.first],
+        ),
+      );
+      for (final (offset, start, lineIndex) in [
+        (100, 0, 0),
+        (128, 0, 0),
+        (129, 129, 1),
+        (136, 129, 1),
+        (138, 138, 2),
+      ]) {
+        final line = await lines.lineAt(offset);
+        expect(line.line.start, start);
+        expect(line.line.lineIndex, lineIndex);
+      }
+    },
+  );
+
+  test(
+    'cached deep position in a recognized oversized heading has bounded aggregate reads',
+    () async {
+      final heading = '${'甲' * 31}📚${'乙' * 32768} 第1章 标题';
+      await file.writeAsString(heading);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      final indexed = await engine.index(file.path);
+      expect(
+        indexed.chapters,
+        hasLength(1),
+        reason: 'native default rules recognize the heading',
+      );
+      LocalReader makeReader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([]),
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+      );
+      await makeReader().open();
+      final stored = recordAt(heading, 24576).withAnchor('甲' * 31);
+      await space.library.saveProgressRecord(space.book.id, stored);
+      final before = engine.reads.length;
+      final warm = makeReader();
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.notices, isEmpty);
+      expect(warm.position!.textOffset, stored.textOffset);
+      expect(warm.position!.anchor, stored.anchor);
+      final reads = engine.reads.skip(before).toList();
+      final cost = reads.fold<int>(
+        0,
+        (sum, read) => sum + read.textOffset + read.maxCodeUnits,
+      );
+      expect(warm.text, '甲' * 31);
+      expect(
+        reads.length,
+        lessThan(30),
+        reason: 'no repeated sparse-anchor traversal',
+      );
+      expect(
+        cost,
+        lessThan(heading.length * 20),
+        reason: 'aggregate decoded-prefix proxy',
+      );
+    },
+  );
 
   test(
     'cached oversized single-line title restores without reading its suffix repeatedly',

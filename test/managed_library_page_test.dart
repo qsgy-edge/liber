@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -26,6 +27,7 @@ class PickerAccess extends PlatformLibraryAccess {
   List<LibraryFileReference>? selectedFiles;
   int filePickerCalls = 0;
   final directoryEntries = <String, List<LibraryFileReference>>{};
+  Future<void> Function(LibraryFileReference)? beforeStat;
 
   @override
   Future<LibraryLocation?> pickDirectory() async => selectedDirectory;
@@ -49,8 +51,11 @@ class PickerAccess extends PlatformLibraryAccess {
       ? List.of(directoryEntries[directory.locator]!)
       : await memory.list(root, directory: directory);
   @override
-  Future<LibraryFileReference?> stat(LibraryFileReference file) =>
-      memory.stat(file);
+  Future<LibraryFileReference?> stat(LibraryFileReference file) async {
+    await beforeStat?.call(file);
+    return memory.stat(file);
+  }
+
   @override
   Future<LibraryFileReference?> fileInRoot(
     LibraryLocation root,
@@ -219,6 +224,71 @@ void main() {
       });
     },
   );
+
+  testWidgets('an older import failure cannot replace a later import status', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final io = MemoryLibraryAccess();
+      final access = PickerAccess(io)..selectedDirectory = io.addRoot('one');
+      access.selectedFiles = [io.addFile('source', 'book.txt', 'bytes')];
+      final store = await openPage(tester, scratch, access);
+      final release = Completer<void>();
+      final entered = Completer<void>();
+      try {
+        await importCurrentSelection(tester);
+        var first = true;
+        access.beforeStat = (_) async {
+          if (!first) return;
+          first = false;
+          entered.complete();
+          await release.future;
+          throw const LibraryAccessFailure(
+            LibraryAccessError.io,
+            'old import failure',
+          );
+        };
+        final backupA = File('${scratch.path}/a.zip');
+        final backupB = File('${scratch.path}/b.zip');
+        await backupA.writeAsBytes(
+          backupZip(books: [localBook('content://provider/document/a')]),
+        );
+        await backupB.writeAsBytes(
+          backupZip(books: [localBook('content://provider/document/b')]),
+        );
+        final originalPicker = FilePickerPlatform.instance;
+        addTearDown(() => FilePickerPlatform.instance = originalPicker);
+        FilePickerPlatform.instance = _BackupPicker(backupA);
+        await tester.tap(find.text('Migration'));
+        await tester.pump();
+        await tester.tap(find.text('Choose a Legado backup'));
+        await entered.future;
+        FilePickerPlatform.instance = _BackupPicker(backupB);
+        await tester.tap(find.text('Choose a Legado backup'));
+        final deadline = DateTime.now().add(const Duration(seconds: 15));
+        while ((await store.localBooks()).length < 3 &&
+            DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          await tester.pump();
+        }
+        expect(await store.localBooks(), hasLength(3));
+        release.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(find.textContaining('old import failure'), findsNothing);
+        expect(find.text('Import preview ready'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await store.close();
+      }
+    });
+  });
 
   testWidgets('backup import exposes the relink action without restarting', (
     tester,
