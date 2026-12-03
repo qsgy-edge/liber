@@ -86,23 +86,27 @@ class TextEngine {
   }
 
   /// Checks the raw separator range with one forward decode and no text buffer.
-  static Future<bool> scanSeparatorRange({
+  static Future<TextSeparatorSpan?> scanSeparatorRange({
     required String path,
     required String encoding,
     required int codeUnitOffset,
     required int length,
+    required String trimChars,
+    bool stopAtLf = false,
     required int maxScanBytes,
     TextAnchor? anchor,
     int? fd,
   }) async {
     await NativeLibrary.ready;
-    return textScanSeparatorRange(
+    return textScanSeparatorRangeV2(
       path: path,
       fd: fd,
       encoding: encoding,
       anchor: anchor,
       codeUnitOffset: codeUnitOffset,
       length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
       maxScanBytes: maxScanBytes,
     );
   }

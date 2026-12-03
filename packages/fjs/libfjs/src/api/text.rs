@@ -414,16 +414,26 @@ pub fn text_read_window_fd_v2(
     )?))
 }
 
+/// The length and line terminator of a separator proved by the scan.
+pub struct TextSeparatorSpan {
+    /// Length in UTF-16 code units, including a terminating LF if present.
+    pub length: i64,
+    /// Whether the last code unit is LF.
+    pub ends_with_lf: bool,
+}
+
 /// A bounded-memory raw separator scan, using a path or a borrowed descriptor.
-pub fn text_scan_separator_range(
+pub fn text_scan_separator_range_v2(
     path: String,
     fd: Option<i32>,
     encoding: String,
     anchor: Option<TextAnchor>,
     code_unit_offset: i64,
     length: i64,
+    trim_chars: String,
+    stop_at_lf: bool,
     max_scan_bytes: i64,
-) -> Result<bool, TextEngineError> {
+) -> Result<Option<TextSeparatorSpan>, TextEngineError> {
     let anchor = anchor.map(|anchor| engine::Anchor {
         byte_offset: units(anchor.byte_offset),
         code_unit_offset: units(anchor.code_unit_offset),
@@ -436,6 +446,14 @@ pub fn text_scan_separator_range(
         anchor,
         units(code_unit_offset),
         units(length) as usize,
-        units(max_scan_bytes),
-    )?)
+        engine::SeparatorScanOptions {
+            trim_chars: &trim_chars,
+            stop_at_lf,
+            max_scan_bytes: units(max_scan_bytes),
+        },
+    )?
+    .map(|span| TextSeparatorSpan {
+        length: span.length as i64,
+        ends_with_lf: span.ends_with_lf,
+    }))
 }

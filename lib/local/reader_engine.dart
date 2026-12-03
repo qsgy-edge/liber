@@ -100,11 +100,15 @@ abstract interface class ReaderEngine {
 /// A bounded-memory forward scan, for engines that can resume inside a line
 /// without repeatedly seeking back to its start.
 abstract interface class ReaderSeparatorScanner {
-  Future<bool> scanSeparatorRange({
+  /// Returns a span only when every scanned unit is in [trimChars]. A scan
+  /// covers [length] units, or stops at the first LF when [stopAtLf] is set.
+  Future<TextSeparatorSpan?> scanSeparatorRange({
     required String path,
     required String encoding,
     required int textOffset,
     required int length,
+    required String trimChars,
+    bool stopAtLf = false,
     ReaderAnchor? anchor,
   });
 }
@@ -176,11 +180,13 @@ class NativeReaderEngine implements ReaderEngine, ReaderSeparatorScanner {
   });
 
   @override
-  Future<bool> scanSeparatorRange({
+  Future<TextSeparatorSpan?> scanSeparatorRange({
     required String path,
     required String encoding,
     required int textOffset,
     required int length,
+    required String trimChars,
+    bool stopAtLf = false,
     ReaderAnchor? anchor,
   }) => _withRead(
     path,
@@ -191,6 +197,8 @@ class NativeReaderEngine implements ReaderEngine, ReaderSeparatorScanner {
       anchor: _textAnchor(anchor),
       codeUnitOffset: textOffset,
       length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
       maxScanBytes: maxScanBytes,
     ),
   );

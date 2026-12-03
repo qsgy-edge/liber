@@ -78,7 +78,7 @@ class LibFjs extends BaseEntrypoint<LibFjsApi, LibFjsApiImpl, LibFjsWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1398142176;
+  int get rustContentHash => 925712812;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -588,13 +588,15 @@ abstract class LibFjsApi extends BaseApi {
   Future<TextWindow> crateApiTextTextReadWindowV2(
       {required TextWindowRequest request});
 
-  Future<bool> crateApiTextTextScanSeparatorRange(
+  Future<TextSeparatorSpan?> crateApiTextTextScanSeparatorRangeV2(
       {required String path,
       int? fd,
       required String encoding,
       TextAnchor? anchor,
       required PlatformInt64 codeUnitOffset,
       required PlatformInt64 length,
+      required String trimChars,
+      required bool stopAtLf,
       required PlatformInt64 maxScanBytes});
 
   RustArcIncrementStrongCountFnType
@@ -5283,13 +5285,15 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       );
 
   @override
-  Future<bool> crateApiTextTextScanSeparatorRange(
+  Future<TextSeparatorSpan?> crateApiTextTextScanSeparatorRangeV2(
       {required String path,
       int? fd,
       required String encoding,
       TextAnchor? anchor,
       required PlatformInt64 codeUnitOffset,
       required PlatformInt64 length,
+      required String trimChars,
+      required bool stopAtLf,
       required PlatformInt64 maxScanBytes}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
@@ -5300,15 +5304,17 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         sse_encode_opt_box_autoadd_text_anchor(anchor, serializer);
         sse_encode_i_64(codeUnitOffset, serializer);
         sse_encode_i_64(length, serializer);
+        sse_encode_String(trimChars, serializer);
+        sse_encode_bool(stopAtLf, serializer);
         sse_encode_i_64(maxScanBytes, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 176, port: port_);
       },
       codec: SseCodec(
-        decodeSuccessData: sse_decode_bool,
+        decodeSuccessData: sse_decode_opt_box_autoadd_text_separator_span,
         decodeErrorData: sse_decode_text_engine_error,
       ),
-      constMeta: kCrateApiTextTextScanSeparatorRangeConstMeta,
+      constMeta: kCrateApiTextTextScanSeparatorRangeV2ConstMeta,
       argValues: [
         path,
         fd,
@@ -5316,15 +5322,17 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         anchor,
         codeUnitOffset,
         length,
+        trimChars,
+        stopAtLf,
         maxScanBytes
       ],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiTextTextScanSeparatorRangeConstMeta =>
+  TaskConstMeta get kCrateApiTextTextScanSeparatorRangeV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "text_scan_separator_range",
+        debugName: "text_scan_separator_range_v2",
         argNames: [
           "path",
           "fd",
@@ -5332,6 +5340,8 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
           "anchor",
           "codeUnitOffset",
           "length",
+          "trimChars",
+          "stopAtLf",
           "maxScanBytes"
         ],
       );
@@ -5902,6 +5912,12 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   TextIndexOptions dco_decode_box_autoadd_text_index_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_text_index_options(raw);
+  }
+
+  @protected
+  TextSeparatorSpan dco_decode_box_autoadd_text_separator_span(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_text_separator_span(raw);
   }
 
   @protected
@@ -6525,6 +6541,13 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  TextSeparatorSpan? dco_decode_opt_box_autoadd_text_separator_span(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_text_separator_span(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
@@ -6686,6 +6709,18 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       anchorStrideBytes: dco_decode_i_64(arr[0]),
       tocRules: dco_decode_list_String(arr[1]),
       maxScanBytes: dco_decode_i_64(arr[2]),
+    );
+  }
+
+  @protected
+  TextSeparatorSpan dco_decode_text_separator_span(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return TextSeparatorSpan(
+      length: dco_decode_i_64(arr[0]),
+      endsWithLf: dco_decode_bool(arr[1]),
     );
   }
 
@@ -7124,6 +7159,13 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_text_index_options(deserializer));
+  }
+
+  @protected
+  TextSeparatorSpan sse_decode_box_autoadd_text_separator_span(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_text_separator_span(deserializer));
   }
 
   @protected
@@ -7848,6 +7890,18 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  TextSeparatorSpan? sse_decode_opt_box_autoadd_text_separator_span(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_text_separator_span(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8029,6 +8083,15 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         anchorStrideBytes: var_anchorStrideBytes,
         tocRules: var_tocRules,
         maxScanBytes: var_maxScanBytes);
+  }
+
+  @protected
+  TextSeparatorSpan sse_decode_text_separator_span(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_length = sse_decode_i_64(deserializer);
+    var var_endsWithLf = sse_decode_bool(deserializer);
+    return TextSeparatorSpan(length: var_length, endsWithLf: var_endsWithLf);
   }
 
   @protected
@@ -8521,6 +8584,13 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       TextIndexOptions self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_text_index_options(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_text_separator_span(
+      TextSeparatorSpan self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_text_separator_span(self, serializer);
   }
 
   @protected
@@ -9139,6 +9209,17 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_text_separator_span(
+      TextSeparatorSpan? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_text_separator_span(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -9290,6 +9371,14 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
     sse_encode_i_64(self.anchorStrideBytes, serializer);
     sse_encode_list_String(self.tocRules, serializer);
     sse_encode_i_64(self.maxScanBytes, serializer);
+  }
+
+  @protected
+  void sse_encode_text_separator_span(
+      TextSeparatorSpan self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.length, serializer);
+    sse_encode_bool(self.endsWithLf, serializer);
   }
 
   @protected

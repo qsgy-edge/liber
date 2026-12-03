@@ -1,7 +1,10 @@
 import 'dart:io';
 
 import 'package:fjs/fjs.dart'
-    show TextEngineError_Io, TextEngineError_OffsetOutOfRange;
+    show
+        TextEngineError_Io,
+        TextEngineError_OffsetOutOfRange,
+        TextSeparatorSpan;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/library_access.dart';
 import 'package:liber/local/reader_engine.dart';
@@ -67,8 +70,9 @@ void main() {
             encoding: index.encoding,
             textOffset: content.indexOf('\n'),
             length: 1,
+            trimChars: '\n',
           ),
-          isTrue,
+          const TextSeparatorSpan(length: 1, endsWithLf: true),
         );
         expect(acquired, 4);
         expect(released, 4);
@@ -116,6 +120,7 @@ void main() {
             encoding: 'UTF-8',
             textOffset: 0,
             length: 10,
+            trimChars: ' ',
           ),
           throwsA(isA<TextEngineError_Io>()),
         );

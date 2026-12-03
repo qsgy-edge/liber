@@ -182,7 +182,25 @@ fn separator_scan_uses_utf16_anchors_across_transports() {
         line_index: 1,
     };
     let length = body.encode_utf16().count();
-    for (length, expected) in [(length, true), (length + 1, false)] {
+    for (length, stop_at_lf, expected) in [
+        (
+            length,
+            false,
+            Some(SeparatorSpan {
+                length,
+                ends_with_lf: false,
+            }),
+        ),
+        (length + 1, false, None),
+        (
+            length + 1,
+            true,
+            Some(SeparatorSpan {
+                length: 4,
+                ends_with_lf: true,
+            }),
+        ),
+    ] {
         let scan = |path: &Path, fd| {
             scan_separator_range(
                 path,
@@ -191,7 +209,11 @@ fn separator_scan_uses_utf16_anchors_across_transports() {
                 Some(anchor),
                 anchor.code_unit_offset,
                 length,
-                128,
+                SeparatorScanOptions {
+                    trim_chars: " \t\r\n\u{3000}",
+                    stop_at_lf,
+                    max_scan_bytes: 128,
+                },
             )
             .unwrap()
         };
@@ -213,7 +235,20 @@ fn descriptors_are_explicitly_unsupported_off_unix() {
         detect_encoding_fd(-1).unwrap_err(),
         index_fd(0, &IndexOptions::default()).unwrap_err(),
         read_window_fd(0, "UTF-8", None, 0, 1, 1).unwrap_err(),
-        scan_separator_range(Path::new("unused"), Some(0), "UTF-8", None, 0, 1, 1).unwrap_err(),
+        scan_separator_range(
+            Path::new("unused"),
+            Some(0),
+            "UTF-8",
+            None,
+            0,
+            1,
+            SeparatorScanOptions {
+                trim_chars: " ",
+                stop_at_lf: false,
+                max_scan_bytes: 1,
+            },
+        )
+        .unwrap_err(),
     ] {
         assert!(matches!(error, TextError::Io(ref message) if message.contains("unsupported")));
     }

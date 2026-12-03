@@ -39,10 +39,10 @@ pub use source::{
 };
 pub use text::{
     ConvertTarget, TextAnchor, TextChapter, TextDescriptorWindowRequest, TextDetection,
-    TextDirection, TextEngineError, TextIndex, TextIndexOptions, TextWindow, TextWindowRequest,
-    text_convert, text_convert_to, text_default_options, text_detect_encoding,
+    TextDirection, TextEngineError, TextIndex, TextIndexOptions, TextSeparatorSpan, TextWindow,
+    TextWindowRequest, text_convert, text_convert_to, text_default_options, text_detect_encoding,
     text_detect_encoding_fd, text_index_fd, text_index_file, text_read_window_fd_v2,
-    text_read_window_v2, text_scan_separator_range,
+    text_read_window_v2, text_scan_separator_range_v2,
 };
 pub use value::JsValue;
 

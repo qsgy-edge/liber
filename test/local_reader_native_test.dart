@@ -294,31 +294,66 @@ void main() {
     );
     final saved = await space.store.progressOf(space.book.id);
     final engine = RecordingEngine(const NativeReaderEngine());
-    final reader = LocalReader(
+    LocalReader reader() => LocalReader(
       engine: engine,
       library: space.library,
       book: space.book,
-      processing: literalProcessing([]),
+      processing: literalProcessing([(pattern: 'ZZZ', replacement: 'Q')]),
       pageCodeUnits: 32,
       unitCodeUnits: 64,
       readChunkCodeUnits: 32,
     );
-    await reader.open();
-    expect(reader.error, isNull);
-    expect(reader.text, '甲' * 32);
-    expect(reader.notices, [LocalReaderNotice.readerDeletedPosition]);
-    expect(reader.position!.textOffset, 0);
-    expect(await space.store.progressOf(space.book.id), saved);
-    expect(engine.largestRead, lessThanOrEqualTo(reader.unitCodeUnits));
-    await reader.next();
-    await reader.next();
-    expect(reader.text, '甲 第1章 标题');
-    await reader.next();
-    expect(reader.text, '　　丙行');
-    expect(reader.position!.textOffset, text.indexOf('丙行'));
-    await reader.previous();
-    expect(reader.text, '甲 第1章 标题');
+    final cold = reader();
+    final opened = reader();
+    for (final open in [cold, opened]) {
+      await open.open();
+      expect(open.error, isNull);
+      expect(open.text, '甲' * 32);
+      expect(open.notices, [LocalReaderNotice.readerDeletedPosition]);
+      expect(open.position!.textOffset, 0);
+      expect(await space.store.progressOf(space.book.id), saved);
+      expect(engine.largestRead, lessThanOrEqualTo(open.unitCodeUnits));
+    }
+    await opened.next();
+    await opened.next();
+    expect(opened.text, '甲 第1章 标题');
+    await opened.next();
+    expect(opened.text, '　　丙行');
+    expect(opened.position!.textOffset, text.indexOf('丙行'));
+    await opened.previous();
+    expect(opened.text, '甲 第1章 标题');
   });
+
+  for (final useReplaceRule in [true, false]) {
+    test(
+      'oversized heading and NBSP with useReplaceRule=$useReplaceRule',
+      () async {
+        final heading = '${'甲' * 65} 第1章 标题';
+        await file.writeAsString('$heading\n${'\u00a0\n' * 97}');
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final engine = RecordingEngine(const NativeReaderEngine());
+        final reader = LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          processing: literalProcessing([], useReplaceRule: useReplaceRule),
+          pageCodeUnits: 32,
+          unitCodeUnits: 64,
+          readChunkCodeUnits: 32,
+        );
+        await reader.open();
+        expect(reader.error, isNull);
+        if (useReplaceRule) {
+          expect(reader.text, '甲' * 32);
+          expect(reader.position!.textOffset, 0);
+        } else {
+          expect(reader.text, startsWith('　　 '));
+          expect(reader.position!.textOffset, heading.length + 1);
+        }
+      },
+    );
+  }
 
   test(
     'oversized heading survives a long blank body with nonmatching rules',
@@ -349,39 +384,46 @@ void main() {
     },
   );
 
-  test(
-    'oversized heading searches a single long blank line without rereading prefixes',
-    () async {
-      final heading = '${'a' * 102400} 第1章 标题';
-      const blankLength = 1024 * 1024;
-      final bodyStart = heading.length + 1;
-      await file.writeAsString('$heading\n${' ' * blankLength}');
-      final space = await admittedBook(file);
-      addTearDown(space.store.close);
-      final engine = RecordingEngine(const NativeReaderEngine());
-      final reader = LocalReader(
-        engine: engine,
-        library: space.library,
-        book: space.book,
-        processing: literalProcessing([]),
-      );
-      await reader.open();
-      expect(reader.error, isNull);
-      expect(reader.text, 'a' * reader.pageCodeUnits);
-      expect(engine.largestRead, lessThanOrEqualTo(reader.readChunkCodeUnits));
-      // In this fixture the whole ASCII body shares one line-start anchor.
-      // Each independent window must decode its prefix again from that anchor.
-      final bodyWindowCodeUnits = engine.reads
-          .where((read) => read.textOffset >= bodyStart)
-          .fold(
-            0,
-            (sum, read) =>
-                sum + read.textOffset - bodyStart + read.maxCodeUnits,
-          );
-      expect(bodyWindowCodeUnits, lessThanOrEqualTo(2 * blankLength));
-      expect(engine.separatorScans, 1);
-    },
-  );
+  for (final rulesEnabled in [false, true]) {
+    test(
+      'oversized heading scans one long separator line (rules=$rulesEnabled)',
+      () async {
+        final heading = '${'a' * 102400} 第1章 标题';
+        const blankLength = 1024 * 1024;
+        final bodyStart = heading.length + 1;
+        await file.writeAsString('$heading\n${' ' * blankLength}');
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final engine = RecordingEngine(const NativeReaderEngine());
+        final reader = LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          processing: literalProcessing([
+            if (rulesEnabled) (pattern: 'ZZZ', replacement: 'Q'),
+          ]),
+        );
+        await reader.open();
+        expect(reader.error, isNull);
+        expect(reader.text, 'a' * reader.pageCodeUnits);
+        expect(
+          engine.largestRead,
+          lessThanOrEqualTo(reader.readChunkCodeUnits),
+        );
+        // In this fixture the whole ASCII body shares one line-start anchor.
+        // Each independent window must decode its prefix again from that anchor.
+        final bodyWindowCodeUnits = engine.reads
+            .where((read) => read.textOffset >= bodyStart)
+            .fold(
+              0,
+              (sum, read) =>
+                  sum + read.textOffset - bodyStart + read.maxCodeUnits,
+            );
+        expect(bodyWindowCodeUnits, lessThanOrEqualTo(2 * blankLength));
+        expect(engine.separatorScans, 1);
+      },
+    );
+  }
 
   test('真引擎：大段分隔必须按正文分段运行空白替换规则', () async {
     final heading = '${'甲' * 65} 第1章 标题';
@@ -424,6 +466,91 @@ void main() {
     expect(reader.error, isNull);
     expect(reader.text, '　　分隔替换');
     expect(engine.largestRead, lessThanOrEqualTo(64));
+  });
+
+  for (final ending in ['', '\r\n']) {
+    test(
+      'rule sees a whole trimmed oversized separator line (LF=${ending.isNotEmpty})',
+      () async {
+        final heading = '${'甲' * 65} 第1章 标题';
+        final separator = '${'\u00a0' * 257}$ending';
+        final bodyStart = heading.length + 1;
+        final later = ending.isEmpty ? '' : '丙行\n';
+        await file.writeAsString('$heading\n$separator$later');
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final rule = ReplaceRule(
+          id: 'separator-line',
+          name: '分隔行',
+          groupName: '',
+          pattern: ending.isEmpty ? r'^$' : r'^\n$',
+          replacement: '分隔替换',
+          scope: null,
+          excludeScope: null,
+          scopeTitle: false,
+          scopeContent: true,
+          isEnabled: true,
+          isRegex: true,
+          timeoutMillisecond: 0,
+          ruleOrder: 0,
+        );
+        final engine = RecordingEngine(const NativeReaderEngine());
+        final reader = LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          processing: ContentProcessing(
+            rules: ReplaceRuleSet(titleRules: [], contentRules: [rule]),
+            bookName: '本地书',
+          ),
+          pageCodeUnits: 32,
+          unitCodeUnits: 64,
+          readChunkCodeUnits: 32,
+        );
+        await reader.open();
+        expect(reader.error, isNull);
+        expect(reader.text, '　　分隔替换');
+        expect(reader.position!.textOffset, bodyStart);
+        expect(engine.separatorScans, 1);
+        if (later.isNotEmpty) {
+          await reader.next();
+          expect(reader.text, '　　丙行');
+          expect(reader.position!.textOffset, bodyStart + separator.length);
+          await reader.previous();
+          expect(reader.text, '　　分隔替换');
+          expect(reader.position!.textOffset, bodyStart);
+        }
+      },
+    );
+  }
+
+  test('deleted real body does not make a chapter separator-only', () async {
+    final heading = '${'甲' * 65} 第1章 标题';
+    final text = '$heading\n${' ' * 257}\n丙行\n';
+    await file.writeAsString(text);
+    final space = await admittedBook(file);
+    addTearDown(space.store.close);
+    final savedLine = text.indexOf('丙行');
+    await space.library.saveProgressRecord(
+      space.book.id,
+      recordAt(text, savedLine),
+    );
+    final saved = await space.store.progressOf(space.book.id);
+    final reader = LocalReader(
+      engine: const NativeReaderEngine(),
+      library: space.library,
+      book: space.book,
+      processing: literalProcessing([(pattern: '丙行', replacement: '')]),
+      pageCodeUnits: 32,
+      unitCodeUnits: 64,
+      readChunkCodeUnits: 32,
+    );
+    await reader.open();
+    expect(reader.error, isNull);
+    expect(reader.text, isEmpty);
+    expect(reader.position!.textOffset, isNot(0));
+    expect(reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+    expect(await space.store.progressOf(space.book.id), saved);
   });
 
   test('真引擎：同一 TXT 冷重索引后仍显示被识别为标题的原行', () async {

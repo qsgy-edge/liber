@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:fjs/fjs.dart'
-    show ConvertTarget, TextEngineError_OffsetOutOfRange;
+    show ConvertTarget, TextEngineError_OffsetOutOfRange, TextSeparatorSpan;
 
 import '../domain/contracts.dart';
 import '../source/content_processing.dart';
@@ -376,10 +376,7 @@ class LocalReader {
           );
     if (_processed) {
       final lineStart = position.lineStart;
-      final unit = await _materialise(
-        await _unitStartFor(lineStart),
-        containing: lineStart,
-      );
+      final unit = await _materialiseInitialUnit(lineStart);
       final heading = unit.heading;
       // A displayed heading survived, but separator lines still belong to
       // the body and its edit script determines whether they were deleted.
@@ -607,6 +604,25 @@ class LocalReader {
 
   // --- The processed text (processing is set) ------------------------------
 
+  Future<_ReaderUnit> _materialiseInitialUnit(int lineStart) async {
+    final unit = await _materialise(
+      await _unitStartFor(lineStart),
+      containing: lineStart,
+    );
+    // A unit starting beyond the target was already checked from its heading.
+    if (!unit.isInvisibleSeparator ||
+        !_hasWholeUnitBodyTransforms ||
+        lineStart < unit.rawStart) {
+      return unit;
+    }
+    final region = _regionAt(lineStart);
+    final chapter = region.headingAt(region.start, _index!);
+    if (chapter == null || unit.rawStart == region.start) return unit;
+    final range = await _unitRange(region.start, region);
+    return await _oversizedHeadingFallback(chapter, region, range, unit) ??
+        unit;
+  }
+
   /// Materialises the unit [rawStart] begins and processes it through the one
   /// text entry.
   ///
@@ -638,35 +654,17 @@ class LocalReader {
         bodyStart,
         previousBoundary: previousBoundary,
       );
-      final headingLength = range.oversizedHeadingLength;
-      if (headingLength != null &&
-          _hasWholeUnitBodyTransforms &&
+      if (_hasWholeUnitBodyTransforms &&
           (previousBoundary == null || previousBoundary >= region.end)) {
-        // A whitespace-only body may still produce text under the rules. Run
-        // the same units as normal paging, keeping only the first body unit.
-        var candidate = first;
-        while (candidate.isInvisibleSeparator &&
-            candidate.rawEnd < region.end) {
-          candidate = await _materialise(candidate.rawEnd);
-        }
-        if (candidate.isInvisibleSeparator) {
-          return _headingUnit(
-            chapter,
-            region,
-            rawEnd: region.end,
-            bodyStart: bodyStart,
-            rawLength: headingLength,
-            bodyMap: ReaderOffsetMap.fromEdits([
-              ContentEdit(start: 0, end: region.end - bodyStart, length: 0),
-            ], rawBase: bodyStart),
-          );
-        }
+        return await _oversizedHeadingFallback(chapter, region, range, first) ??
+            first;
       }
       return first;
     }
     final body = range.discardedBlankBody
         ? ''
-        : range.blankBody ??
+        : range.trimmedSeparatorLine ??
+              range.blankBody ??
               await _readRange(
                 bodyStart,
                 rawEnd,
@@ -678,8 +676,11 @@ class LocalReader {
       await _recoverCachedToc();
       return _materialiseAfterToc(rawStart, containing, previousBoundary);
     }
+    final trimmedLength = range.trimmedSeparatorLine == null
+        ? 0
+        : rawEnd - bodyStart - body.length;
     final rawPrefixEnd = previousBoundary != null && previousBoundary < rawEnd
-        ? (previousBoundary - bodyStart).clamp(0, body.length)
+        ? (previousBoundary - bodyStart - trimmedLength).clamp(0, body.length)
         : null;
     final processed = range.discardedBlankBody
         ? ProcessedContent(
@@ -693,7 +694,12 @@ class LocalReader {
           );
     // The entry's own edit script names the ranges the run rewrote, so no
     // text has to be compared to tell which raw positions were deleted.
-    final map = ReaderOffsetMap.fromEdits(processed.edits, rawBase: bodyStart);
+    final map = ReaderOffsetMap.fromEdits(
+      trimmedLength == 0
+          ? processed.edits
+          : _restoreLeadingTrim(processed.edits, trimmedLength),
+      rawBase: bodyStart,
+    );
     // The frozen TXT reader considers separator whitespace after a heading
     // blank. Require the whole raw chapter and still let body rules produce
     // text before falling back to the heading.
@@ -716,6 +722,55 @@ class LocalReader {
       processedPrefixEnd: processed.processedPrefixEnd,
       isInvisibleSeparator: isInvisibleSeparator,
     );
+  }
+
+  /// Both chapter entry and restore require the same whole-chapter proof. Keep
+  /// the target unit, and process each other real paging unit at most once.
+  Future<_ReaderUnit?> _oversizedHeadingFallback(
+    ReaderChapter chapter,
+    _Region region,
+    _UnitRange range,
+    _ReaderUnit known,
+  ) async {
+    final headingLength = range.oversizedHeadingLength;
+    final bodyStart = range.bodyStart;
+    if (headingLength == null || range.end != bodyStart) return null;
+    for (var offset = bodyStart; offset < region.end;) {
+      final unit = offset == known.rawStart
+          ? known
+          : await _materialise(offset);
+      if (!unit.isInvisibleSeparator) return null;
+      offset = unit.rawEnd;
+    }
+    return _headingUnit(
+      chapter,
+      region,
+      rawEnd: region.end,
+      bodyStart: bodyStart,
+      rawLength: headingLength,
+      bodyMap: ReaderOffsetMap.fromEdits([
+        ContentEdit(start: 0, end: region.end - bodyStart, length: 0),
+      ], rawBase: bodyStart),
+    );
+  }
+
+  /// Translate edits of the compact line (empty or LF) back to the raw line.
+  /// Adjacent edits are joined just as the processing trace joins them.
+  Iterable<ContentEdit> _restoreLeadingTrim(
+    List<ContentEdit> edits,
+    int trim,
+  ) sync* {
+    if (edits.isEmpty || edits.first.start != 0) {
+      yield ContentEdit(start: 0, end: trim, length: 0);
+    }
+    for (var i = 0; i < edits.length; i++) {
+      final edit = edits[i];
+      yield ContentEdit(
+        start: i == 0 && edit.start == 0 ? 0 : trim + edit.start,
+        end: trim + edit.end,
+        length: edit.length,
+      );
+    }
   }
 
   Future<_ReaderUnit> _headingUnit(
@@ -771,9 +826,10 @@ class LocalReader {
         ? start
         : await _endOfHeading(chapter, region.end);
     // A heading at or beyond the cap already supplies the next line start.
-    final end = headingEnd >= start + unitCodeUnits
-        ? math.min(headingEnd, region.end)
-        : await _nextBoundary(start, region.end);
+    final boundary = headingEnd >= start + unitCodeUnits
+        ? (end: math.min(headingEnd, region.end), separatorLine: null)
+        : await _nextBoundary(start, region);
+    final end = boundary.end;
     final bodyStart = math.min(headingEnd, end);
     if (bodyStart - start > unitCodeUnits) {
       final length = await _headingTextLength(start, bodyStart);
@@ -808,7 +864,14 @@ class LocalReader {
         );
       }
     }
-    return _UnitRange(end: end, bodyStart: bodyStart);
+    return _UnitRange(
+      end: end,
+      bodyStart: bodyStart,
+      trimmedSeparatorLine: switch (boundary.separatorLine) {
+        null => null,
+        TextSeparatorSpan(:final endsWithLf) => endsWithLf ? '\n' : '',
+      },
+    );
   }
 
   bool get _hasWholeUnitBodyTransforms {
@@ -820,24 +883,58 @@ class LocalReader {
             ));
   }
 
-  Future<bool> _discardsBlankRange(int start, _Region region) async {
-    if (_hasWholeUnitBodyTransforms) return false;
+  // Dart trim's documented candidates, filtered by the actual runtime (which
+  // may differ on NEL). Without line trim only the paragraph cutset can shape
+  // a separator to nothing. As with body.trim(), controls aren't separators.
+  static final _lineTrimChars = String.fromCharCodes(
+    '\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680'
+            '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a'
+            '\u2028\u2029\u202f\u205f\u3000\ufeff'
+        .codeUnits
+        .where((unit) => String.fromCharCode(unit).trim().isEmpty),
+  );
+  static final _shapeTrimChars = String.fromCharCodes(
+    _lineTrimChars.codeUnits.where((unit) => unit <= 0x20 || unit == 0x3000),
+  );
+
+  ReaderSeparatorScanner? get _separatorScanner {
     final processor = processing!;
     final reader = engine;
-    // Native script conversion cannot turn separator whitespace into text.
-    // Keep the chunked shaping check for a custom converter or test engine.
+    // The native converter does not turn separators into content. A custom
+    // converter still needs to see the original text.
     if (reader case ReaderSeparatorScanner scanner
         when processor.script == null ||
             processor.convert == TextEngine.convertTo) {
-      final lines = _lines!;
-      return scanner.scanSeparatorRange(
-        path: lines.path,
-        encoding: lines.index.encoding,
-        textOffset: start,
-        length: region.end - start,
-        anchor: lines.anchorBefore(start),
-      );
+      return scanner;
     }
+    return null;
+  }
+
+  Future<TextSeparatorSpan?> _scanSeparator(
+    ReaderSeparatorScanner scanner,
+    int start,
+    int end, {
+    bool stopAtLf = false,
+  }) {
+    final lines = _lines!;
+    return scanner.scanSeparatorRange(
+      path: lines.path,
+      encoding: lines.index.encoding,
+      textOffset: start,
+      length: end - start,
+      trimChars: processing!.useReplaceRule ? _lineTrimChars : _shapeTrimChars,
+      stopAtLf: stopAtLf,
+      anchor: lines.anchorBefore(start),
+    );
+  }
+
+  Future<bool> _discardsBlankRange(int start, _Region region) async {
+    if (_hasWholeUnitBodyTransforms) return false;
+    final scanner = _separatorScanner;
+    if (scanner != null) {
+      return await _scanSeparator(scanner, start, region.end) != null;
+    }
+    final processor = processing!;
     final maxChunk = math.min(readChunkCodeUnits, unitCodeUnits);
     for (var offset = start; offset < region.end;) {
       final part = await _lines!.read(
@@ -1157,16 +1254,21 @@ class LocalReader {
   /// start at or before `start + unitCodeUnits`, or the region's end. A single
   /// line longer than the cap advances to the next line start so a unit always
   /// grows.
-  Future<int> _nextBoundary(int start, int regionEnd) async {
+  Future<({int end, TextSeparatorSpan? separatorLine})> _nextBoundary(
+    int start,
+    _Region region,
+  ) async {
     final want = start + unitCodeUnits;
-    if (want >= regionEnd) return regionEnd;
+    if (want >= region.end) return (end: region.end, separatorLine: null);
     final lines = _lines!;
     final line = await lines.lineAt(want);
-    if (line.line.start > start) return line.line.start;
+    if (line.line.start > start) {
+      return (end: line.line.start, separatorLine: null);
+    }
     if (_indexLacksToc) {
       final probe = await lines.read(
         want,
-        maxCodeUnits: math.min(2, regionEnd - want),
+        maxCodeUnits: math.min(2, region.end - want),
       );
       if (!probe.text.startsWith('\n') &&
           !probe.text.startsWith('\r\n') &&
@@ -1174,12 +1276,35 @@ class LocalReader {
         // The cached index has only anchors. Recover the TOC once, when a
         // single oversized line would otherwise have to be processed as body.
         await _recoverCachedToc();
-        return start;
+        return (end: start, separatorLine: null);
+      }
+    }
+    final processor = processing!;
+    final scanner = _separatorScanner;
+    if (scanner != null &&
+        start > region.start &&
+        region.title.trim().isNotEmpty &&
+        processor.useReplaceRule &&
+        !processor.useReSegment) {
+      // An oversized separator line is its own unit. Per-line trim leaves
+      // exactly its LF (if any); rules still run once on that entire unit.
+      // Its nonblank chapter title cannot match the raw separator line.
+      final separator = await _scanSeparator(
+        scanner,
+        start,
+        region.end,
+        stopAtLf: true,
+      );
+      if (separator != null) {
+        return (end: start + separator.length, separatorLine: separator);
       }
     }
     final next = await lines.offsetOfLine(line.line.lineIndex + 1);
-    final nextStart = next?.start ?? regionEnd;
-    return nextStart > start ? nextStart : regionEnd;
+    final nextStart = next?.start ?? region.end;
+    return (
+      end: nextStart > start ? nextStart : region.end,
+      separatorLine: null,
+    );
   }
 
   /// Reuse the forward page boundaries when walking backward or re-rendering.
@@ -1373,6 +1498,7 @@ class _UnitRange {
     required this.bodyStart,
     this.oversizedHeadingLength,
     this.blankBody,
+    this.trimmedSeparatorLine,
     this.discardedBlankBody = false,
   });
 
@@ -1380,6 +1506,7 @@ class _UnitRange {
   final int bodyStart;
   final int? oversizedHeadingLength;
   final String? blankBody;
+  final String? trimmedSeparatorLine;
   final bool discardedBlankBody;
 }
 

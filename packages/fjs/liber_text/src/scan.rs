@@ -796,8 +796,23 @@ fn read_window_file_worker(
     })
 }
 
+/// The scanned separator, in UTF-16 units, including a terminating LF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeparatorSpan {
+    pub length: usize,
+    pub ends_with_lf: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct SeparatorScanOptions<'a> {
+    pub trim_chars: &'a str,
+    pub stop_at_lf: bool,
+    pub max_scan_bytes: u64,
+}
+
 /// Checks a raw separator range in one forward decode, without retaining text.
-/// A short read is not proof that the requested range is all separators.
+/// With `stop_at_lf` the first complete line suffices. A short read without a
+/// terminator is not proof that the requested range is all separators.
 pub fn scan_separator_range(
     path: &Path,
     fd: Option<i32>,
@@ -805,8 +820,8 @@ pub fn scan_separator_range(
     anchor: Option<Anchor>,
     code_unit_offset: u64,
     length: usize,
-    max_scan_bytes: u64,
-) -> Result<bool> {
+    options: SeparatorScanOptions<'_>,
+) -> Result<Option<SeparatorSpan>> {
     let file = match fd {
         Some(fd) => duplicate_descriptor(fd)?,
         None => File::open(path).map_err(io_error)?,
@@ -817,7 +832,7 @@ pub fn scan_separator_range(
         anchor,
         code_unit_offset,
         length,
-        max_scan_bytes,
+        options,
     )
 }
 
@@ -827,24 +842,43 @@ fn scan_separator_range_file_worker(
     anchor: Option<Anchor>,
     code_unit_offset: u64,
     length: usize,
-    max_scan_bytes: u64,
-) -> Result<bool> {
+    options: SeparatorScanOptions<'_>,
+) -> Result<Option<SeparatorSpan>> {
+    let mut trim_units: Vec<u16> = options.trim_chars.encode_utf16().collect();
+    trim_units.sort_unstable();
     let mut only_separators = true;
+    let mut checked = 0;
+    let mut ends_with_lf = false;
     let (_, read) = read_range_file_worker(
         file,
         encoding_name,
         anchor,
         code_unit_offset,
         length,
-        max_scan_bytes,
+        options.max_scan_bytes,
         |units| {
-            // The intersection of Dart String.trim and the paragraph shaper's
-            // cutset (ASCII <= 0x20, plus ideographic space).
-            only_separators = units.iter().all(|u| matches!(u, 9..=13 | 32 | 0x3000));
-            only_separators
+            for &unit in units {
+                if trim_units.binary_search(&unit).is_err() {
+                    only_separators = false;
+                    return false;
+                }
+                checked += 1;
+                ends_with_lf = unit == 10;
+                if options.stop_at_lf && ends_with_lf {
+                    return false;
+                }
+            }
+            true
         },
     )?;
-    Ok(only_separators && read == length)
+    Ok(
+        (only_separators && (read == length || (options.stop_at_lf && ends_with_lf))).then_some(
+            SeparatorSpan {
+                length: checked,
+                ends_with_lf,
+            },
+        ),
+    )
 }
 
 /// Calls consume on decoded fragments until the range fills, EOF, or a stop.
@@ -1068,7 +1102,7 @@ mod tests {
             code_unit_offset: start as u64,
             line_index: 1,
         };
-        let scan = |length, bytes_read: &mut usize| {
+        let scan = |length, bytes_read: &mut usize, trim_chars, stop_at_lf| {
             scan_separator_range_file_worker(
                 CountingFile {
                     file: File::open(&path).unwrap(),
@@ -1079,29 +1113,52 @@ mod tests {
                 Some(anchor),
                 start as u64,
                 length,
-                1,
+                SeparatorScanOptions {
+                    trim_chars,
+                    stop_at_lf,
+                    max_scan_bytes: 1,
+                },
             )
             .unwrap()
         };
+        let shape_trim = " \t\r\n\u{3000}";
+        let line_trim = " \t\r\n\u{3000}\u{a0}";
         let mut bytes_read = 0;
         WINDOW_BUFFER_PEAKS.set((0, 0));
-        assert!(scan(length, &mut bytes_read));
-        assert_eq!(bytes_read, text.len() - start);
         assert_eq!(
-            WINDOW_BUFFER_PEAKS.get(),
-            (
-                WINDOW_CHUNK_BYTES,
-                (WINDOW_CHUNK_BYTES + 8) * size_of::<u16>()
-            ),
+            scan(length, &mut bytes_read, shape_trim, false),
+            Some(SeparatorSpan {
+                length,
+                ends_with_lf: false,
+            })
         );
-        assert!(!scan(length + 1, &mut 0));
+        assert_eq!(bytes_read, text.len() - start);
+        let expected_buffers = (
+            WINDOW_CHUNK_BYTES,
+            (WINDOW_CHUNK_BYTES + 8) * size_of::<u16>(),
+        );
+        assert_eq!(WINDOW_BUFFER_PEAKS.get(), expected_buffers);
+        assert_eq!(scan(length + 1, &mut 0, shape_trim, false), None);
+        assert_eq!(scan(length + 1, &mut 0, shape_trim, true), None);
 
-        // Dart trims NBSP but the paragraph shaper does not, so it is content.
-        text[start..start + 2].copy_from_slice("\u{a0}".as_bytes());
+        text.splice(start..start + 1, "\u{a0}".bytes());
+        text.extend_from_slice(b"\r\nvisible");
         fs::write(&path, &text).unwrap();
         let mut bytes_read = 0;
-        assert!(!scan(length, &mut bytes_read));
+        assert_eq!(scan(length, &mut bytes_read, shape_trim, false), None);
         assert_eq!(bytes_read, 4095);
+        assert_eq!(scan(length + 9, &mut 0, line_trim, false), None);
+        let mut bytes_read = 0;
+        WINDOW_BUFFER_PEAKS.set((0, 0));
+        assert_eq!(
+            scan(length + 9, &mut bytes_read, line_trim, true),
+            Some(SeparatorSpan {
+                length: length + 2,
+                ends_with_lf: true,
+            })
+        );
+        assert_eq!(bytes_read, text.len() - start);
+        assert_eq!(WINDOW_BUFFER_PEAKS.get(), expected_buffers);
     }
 
     #[test]

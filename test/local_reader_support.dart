@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/native.dart';
-import 'package:fjs/fjs.dart' show ConvertTarget;
+import 'package:fjs/fjs.dart' show ConvertTarget, TextSeparatorSpan;
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
@@ -150,11 +150,13 @@ class RecordingEngine implements ReaderEngine, ReaderSeparatorScanner {
   }
 
   @override
-  Future<bool> scanSeparatorRange({
+  Future<TextSeparatorSpan?> scanSeparatorRange({
     required String path,
     required String encoding,
     required int textOffset,
     required int length,
+    required String trimChars,
+    bool stopAtLf = false,
     ReaderAnchor? anchor,
   }) {
     separatorScans += 1;
@@ -163,6 +165,8 @@ class RecordingEngine implements ReaderEngine, ReaderSeparatorScanner {
       encoding: encoding,
       textOffset: textOffset,
       length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
       anchor: anchor,
     );
   }
