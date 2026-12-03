@@ -1126,7 +1126,7 @@ void main() {
       const intro = 'intro\n';
       final heading = '${'a' * 30000} 第1章 标题';
       const body = '两人同行。\r\n他们过桥。\r\n';
-      final raw = '$intro$heading\r\n${body}第2章 后续\r\n后来。';
+      final raw = '$intro$heading\r\n$body第2章 后续\r\n后来。';
       await file.writeAsString(raw);
       final space = await admittedBook(file);
       addTearDown(space.store.close);
@@ -1277,6 +1277,49 @@ void main() {
       expect(saved.textOffset, 0);
       expect(saved.textLength, retained.length);
       expect(saved.anchor, '两人同行。');
+    },
+  );
+
+  test(
+    'cached TOC recovery restores again when it discovers a new length',
+    () async {
+      const retained = '第1章 标题\n两人同行。\n';
+      final original = '$retained${'他们过桥。\n' * 64}';
+      await file.writeAsString(original);
+      await setCachedMtime(file);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader makeReader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([]),
+      );
+      final initial = makeReader();
+      await initial.open();
+      await initial.save();
+      final originalPosition = initial.position!;
+      expect(originalPosition.chapterKey, '0');
+      expect(originalPosition.anchor, '两人同行。');
+
+      await file.writeAsString(retained);
+      await setCachedMtime(file);
+      final reader = makeReader();
+      await reader.open();
+      expect(reader.error, isNull);
+      expect(reader.text, '　　两人同行。');
+      expect(reader.notices, [LocalReaderNotice.readerRestoreRelocated]);
+      expect(engine.indexPasses, 2);
+      expect(
+        (await space.library.fileIndex(space.book)).textLength,
+        retained.length,
+      );
+      expect((await space.store.bookById(space.book.id))!.needsRelink, isTrue);
+      final saved = (await space.library.progressRecordOf(space.book.id))!;
+      expect(saved.textOffset, originalPosition.textOffset);
+      expect(saved.textLength, retained.length);
+      expect(saved.anchor, originalPosition.anchor);
     },
   );
 

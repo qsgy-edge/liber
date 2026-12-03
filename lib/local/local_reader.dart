@@ -167,6 +167,7 @@ class LocalReader {
   ReaderIndex? _index;
   ReaderLines? _lines;
   bool _indexLacksToc = false;
+  bool _openingCachedPage = false;
   ReaderWindow? _window;
   ProgressRecord? _position;
   List<LocalReaderNotice> _notices = const <LocalReaderNotice>[];
@@ -277,8 +278,10 @@ class LocalReader {
           ? _asIndex(facts)
           : null;
       var openedFromCache = false;
+      ReaderIndex? fresh;
       if (cached != null) {
         _indexLacksToc = true;
+        _openingCachedPage = true;
         try {
           final restored = stored == null
               ? null
@@ -287,10 +290,14 @@ class LocalReader {
             await _showInitialPage(cached, stored, restored);
             openedFromCache = true;
           }
+        } on _CachedTocLengthChanged catch (change) {
+          fresh = change.index;
         } on TextEngineError_OffsetOutOfRange {
           if (!_indexLacksToc) rethrow;
           // A matching mtime and anchor cannot prove the cached length. If
           // the initial page needs a boundary past EOF, restore again once.
+        } finally {
+          _openingCachedPage = false;
         }
       }
       if (openedFromCache) {
@@ -298,7 +305,7 @@ class LocalReader {
         return;
       }
 
-      final index = await engine.index(book.path);
+      final index = fresh ?? await engine.index(book.path);
       await library.putFileIndex(
         book,
         encoding: index.encoding,
@@ -1244,6 +1251,11 @@ class LocalReader {
 
   Future<ReaderIndex> _recoverCachedToc() async {
     final index = await engine.index(book.path);
+    if (_openingCachedPage && index.codeUnitLength != _index!.codeUnitLength) {
+      // Abort materialisation before using a position restored against stale
+      // length or anchors. Open can reuse this pass to run D4's tiers again.
+      throw _CachedTocLengthChanged(index);
+    }
     _useIndex(index);
     _indexLacksToc = false;
     return index;
@@ -1265,6 +1277,12 @@ class LocalReader {
     codeUnitLength: facts.textLength!,
     anchors: facts.anchors,
   );
+}
+
+class _CachedTocLengthChanged implements Exception {
+  const _CachedTocLengthChanged(this.index);
+
+  final ReaderIndex index;
 }
 
 /// One chapter region: the file range between two TOC boundaries.
