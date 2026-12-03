@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2087631881;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1398142176;
 
 // Section: executor
 
@@ -7752,7 +7752,7 @@ fn wire__crate__api__text__text_index_file_impl(
         },
     )
 }
-fn wire__crate__api__text__text_read_window_impl(
+fn wire__crate__api__text__text_read_window_fd_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -7760,40 +7760,7 @@ fn wire__crate__api__text__text_read_window_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "text_read_window",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_request = <crate::api::text::TextWindowRequest>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
-                    let output_ok = crate::api::text::text_read_window(api_request)?;
-                    Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__text__text_read_window_fd_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "text_read_window_fd",
+            debug_name: "text_read_window_fd_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -7812,7 +7779,87 @@ fn wire__crate__api__text__text_read_window_fd_impl(
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
-                    let output_ok = crate::api::text::text_read_window_fd(api_request)?;
+                    let output_ok = crate::api::text::text_read_window_fd_v2(api_request)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__text__text_read_window_v2_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "text_read_window_v2",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_request = <crate::api::text::TextWindowRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
+                    let output_ok = crate::api::text::text_read_window_v2(api_request)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__text__text_scan_separator_range_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "text_scan_separator_range",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_fd = <Option<i32>>::sse_decode(&mut deserializer);
+            let api_encoding = <String>::sse_decode(&mut deserializer);
+            let api_anchor = <Option<crate::api::text::TextAnchor>>::sse_decode(&mut deserializer);
+            let api_code_unit_offset = <i64>::sse_decode(&mut deserializer);
+            let api_length = <i64>::sse_decode(&mut deserializer);
+            let api_max_scan_bytes = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
+                    let output_ok = crate::api::text::text_scan_separator_range(
+                        api_path,
+                        api_fd,
+                        api_encoding,
+                        api_anchor,
+                        api_code_unit_offset,
+                        api_length,
+                        api_max_scan_bytes,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -9662,8 +9709,16 @@ fn pde_ffi_dispatcher_primary_impl(
         171 => wire__crate__api__text__text_encode_bytes_impl(port, ptr, rust_vec_len, data_len),
         172 => wire__crate__api__text__text_index_fd_impl(port, ptr, rust_vec_len, data_len),
         173 => wire__crate__api__text__text_index_file_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__text__text_read_window_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__text__text_read_window_fd_impl(port, ptr, rust_vec_len, data_len),
+        174 => {
+            wire__crate__api__text__text_read_window_fd_v2_impl(port, ptr, rust_vec_len, data_len)
+        }
+        175 => wire__crate__api__text__text_read_window_v2_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__text__text_scan_separator_range_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         _ => unreachable!(),
     }
 }

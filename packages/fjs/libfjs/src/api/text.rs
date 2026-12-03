@@ -326,8 +326,9 @@ fn convert_index(index: engine::Index) -> TextIndex {
     }
 }
 
-/// Reads a bounded window of a local file.
-pub fn text_read_window(request: TextWindowRequest) -> Result<TextWindow, TextEngineError> {
+/// Reads a bounded window of a local file. The version is part of FRB's
+/// startup hash: v2 includes the line's byte offset in `TextWindow`.
+pub fn text_read_window_v2(request: TextWindowRequest) -> Result<TextWindow, TextEngineError> {
     let anchor = request.anchor.map(|anchor| engine::Anchor {
         byte_offset: units(anchor.byte_offset),
         code_unit_offset: units(anchor.code_unit_offset),
@@ -394,8 +395,8 @@ pub fn text_index_fd(fd: i32, options: TextIndexOptions) -> Result<TextIndex, Te
     Ok(convert_index(engine::index_fd(fd, &options)?))
 }
 
-/// Reads using a duplicate; non-Unix platforms explicitly refuse descriptors.
-pub fn text_read_window_fd(
+/// The descriptor form of `text_read_window_v2`; non-Unix refuses descriptors.
+pub fn text_read_window_fd_v2(
     request: TextDescriptorWindowRequest,
 ) -> Result<TextWindow, TextEngineError> {
     let anchor = request.anchor.map(|anchor| engine::Anchor {
@@ -411,4 +412,30 @@ pub fn text_read_window_fd(
         units(request.max_code_units) as usize,
         units(request.max_scan_bytes),
     )?))
+}
+
+/// A bounded-memory raw separator scan, using a path or a borrowed descriptor.
+pub fn text_scan_separator_range(
+    path: String,
+    fd: Option<i32>,
+    encoding: String,
+    anchor: Option<TextAnchor>,
+    code_unit_offset: i64,
+    length: i64,
+    max_scan_bytes: i64,
+) -> Result<bool, TextEngineError> {
+    let anchor = anchor.map(|anchor| engine::Anchor {
+        byte_offset: units(anchor.byte_offset),
+        code_unit_offset: units(anchor.code_unit_offset),
+        line_index: units(anchor.line_index),
+    });
+    Ok(engine::scan_separator_range(
+        std::path::Path::new(&path),
+        fd,
+        &encoding,
+        anchor,
+        units(code_unit_offset),
+        units(length) as usize,
+        units(max_scan_bytes),
+    )?)
 }

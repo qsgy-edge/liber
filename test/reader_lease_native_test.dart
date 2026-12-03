@@ -61,6 +61,17 @@ void main() {
         );
         expect(acquired, 3);
         expect(released, 3);
+        expect(
+          await engine.scanSeparatorRange(
+            path: 'content://stale-original-reference',
+            encoding: index.encoding,
+            textOffset: content.indexOf('\n'),
+            length: 1,
+          ),
+          isTrue,
+        );
+        expect(acquired, 4);
+        expect(released, 4);
         expect(await file.readAsString(), content);
       } finally {
         await deleteTempDirectory(scratch);
@@ -99,6 +110,16 @@ void main() {
           throwsA(isA<TextEngineError_Io>()),
         );
         expect(released, 2);
+        await expectLater(
+          engine.scanSeparatorRange(
+            path: 'ignored-old-path',
+            encoding: 'UTF-8',
+            textOffset: 0,
+            length: 10,
+          ),
+          throwsA(isA<TextEngineError_Io>()),
+        );
+        expect(released, 3);
       } finally {
         await deleteTempDirectory(scratch);
       }

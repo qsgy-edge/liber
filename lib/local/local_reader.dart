@@ -11,6 +11,7 @@ import 'library_access.dart';
 import 'reader_engine.dart';
 import 'reader_offset_map.dart';
 import 'reader_restore.dart';
+import 'text_engine.dart';
 
 /// The chapter a position falls in: the last boundary at or before it, keyed by
 /// its own start offset — D4's stable local chapter key — with its index in the
@@ -292,15 +293,18 @@ class LocalReader {
           }
         } on _CachedTocLengthChanged catch (change) {
           fresh = change.index;
+        } on EarlyReaderEof {
+          // The anchor can still match even when a read proves the old length
+          // wrong. Reindex and rerun D4 before publishing the initial page.
         } on TextEngineError_OffsetOutOfRange {
           if (!_indexLacksToc) rethrow;
-          // A matching mtime and anchor cannot prove the cached length. If
-          // the initial page needs a boundary past EOF, restore again once.
+          // The initial page needed a boundary past EOF. Restore again once.
         } finally {
           _openingCachedPage = false;
         }
       }
       if (openedFromCache) {
+        _lines = _linesFor(_index!);
         await library.setNeedsRelink(book, false);
         return;
       }
@@ -630,7 +634,35 @@ class LocalReader {
         rawEnd == bodyStart &&
         rawEnd < region.end &&
         (previousBoundary == null || rawEnd < previousBoundary)) {
-      return _materialise(bodyStart, previousBoundary: previousBoundary);
+      final first = await _materialise(
+        bodyStart,
+        previousBoundary: previousBoundary,
+      );
+      final headingLength = range.oversizedHeadingLength;
+      if (headingLength != null &&
+          _hasWholeUnitBodyTransforms &&
+          (previousBoundary == null || previousBoundary >= region.end)) {
+        // A whitespace-only body may still produce text under the rules. Run
+        // the same units as normal paging, keeping only the first body unit.
+        var candidate = first;
+        while (candidate.isInvisibleSeparator &&
+            candidate.rawEnd < region.end) {
+          candidate = await _materialise(candidate.rawEnd);
+        }
+        if (candidate.isInvisibleSeparator) {
+          return _headingUnit(
+            chapter,
+            region,
+            rawEnd: region.end,
+            bodyStart: bodyStart,
+            rawLength: headingLength,
+            bodyMap: ReaderOffsetMap.fromEdits([
+              ContentEdit(start: 0, end: region.end - bodyStart, length: 0),
+            ], rawBase: bodyStart),
+          );
+        }
+      }
+      return first;
     }
     final body = range.discardedBlankBody
         ? ''
@@ -665,35 +697,15 @@ class LocalReader {
     // The frozen TXT reader considers separator whitespace after a heading
     // blank. Require the whole raw chapter and still let body rules produce
     // text before falling back to the heading.
-    if (chapter != null &&
-        rawEnd == region.end &&
-        processed.text.isEmpty &&
-        body.trim().isEmpty) {
-      // A TOC title can be just a regex match. Use the original line, but do
-      // not concatenate an oversized one for whole-title processing.
-      final rawLength = range.oversizedHeadingLength;
-      final heading = rawLength != null
-          ? (await _lines!.read(
-              rawStart,
-              maxCodeUnits: math.min(_anchorCodeUnits + 1, rawLength),
-            )).text
-          : await _readRange(rawStart, bodyStart, preserveSurrogates: true);
-      final title = rawLength != null
-          ? ''
-          : await processing!.displayTitle(heading);
-      return _ReaderUnit(
-        rawStart: rawStart,
+    final isInvisibleSeparator = processed.text.isEmpty && body.trim().isEmpty;
+    if (chapter != null && rawEnd == region.end && isInvisibleSeparator) {
+      return _headingUnit(
+        chapter,
+        region,
         rawEnd: rawEnd,
-        processedText: title,
+        bodyStart: bodyStart,
+        rawLength: range.oversizedHeadingLength,
         bodyMap: map,
-        heading: _ReaderHeading(
-          rawEnd: bodyStart,
-          anchor: _headingAnchorOf(heading),
-          lineIndex: chapter.lineIndex,
-          chapterIndex: region.chapterIndex!,
-          rawLength: rawLength,
-          pageStarts: rawLength != null ? const [] : _titlePageStarts(title),
-        ),
       );
     }
     return _ReaderUnit(
@@ -702,6 +714,43 @@ class LocalReader {
       processedText: processed.text,
       bodyMap: map,
       processedPrefixEnd: processed.processedPrefixEnd,
+      isInvisibleSeparator: isInvisibleSeparator,
+    );
+  }
+
+  Future<_ReaderUnit> _headingUnit(
+    ReaderChapter chapter,
+    _Region region, {
+    required int rawEnd,
+    required int bodyStart,
+    required int? rawLength,
+    required ReaderOffsetMap bodyMap,
+  }) async {
+    // A TOC title can be just a regex match. Use the original line, but do
+    // not concatenate an oversized one for whole-title processing.
+    final rawStart = chapter.codeUnitOffset;
+    final heading = rawLength != null
+        ? (await _lines!.read(
+            rawStart,
+            maxCodeUnits: math.min(_anchorCodeUnits + 1, rawLength),
+          )).text
+        : await _readRange(rawStart, bodyStart, preserveSurrogates: true);
+    final title = rawLength != null
+        ? ''
+        : await processing!.displayTitle(heading);
+    return _ReaderUnit(
+      rawStart: rawStart,
+      rawEnd: rawEnd,
+      processedText: title,
+      bodyMap: bodyMap,
+      heading: _ReaderHeading(
+        rawEnd: bodyStart,
+        anchor: _headingAnchorOf(heading),
+        lineIndex: chapter.lineIndex,
+        chapterIndex: region.chapterIndex!,
+        rawLength: rawLength,
+        pageStarts: rawLength != null ? const [] : _titlePageStarts(title),
+      ),
     );
   }
 
@@ -762,17 +811,32 @@ class LocalReader {
     return _UnitRange(end: end, bodyStart: bodyStart);
   }
 
-  // A whole-region rule may insert text into an empty body or depend on
-  // matches across chunks. Only recognize long whitespace as deleted when
-  // the active processing stages can discard it without running such a rule.
-  Future<bool> _discardsBlankRange(int start, _Region region) async {
+  bool get _hasWholeUnitBodyTransforms {
     final processor = processing!;
-    if (processor.useReSegment ||
+    return processor.useReSegment ||
         (processor.useReplaceRule &&
             processor.rules.contentRules.any(
               (rule) => rule.pattern.isNotEmpty,
-            ))) {
-      return false;
+            ));
+  }
+
+  Future<bool> _discardsBlankRange(int start, _Region region) async {
+    if (_hasWholeUnitBodyTransforms) return false;
+    final processor = processing!;
+    final reader = engine;
+    // Native script conversion cannot turn separator whitespace into text.
+    // Keep the chunked shaping check for a custom converter or test engine.
+    if (reader case ReaderSeparatorScanner scanner
+        when processor.script == null ||
+            processor.convert == TextEngine.convertTo) {
+      final lines = _lines!;
+      return scanner.scanSeparatorRange(
+        path: lines.path,
+        encoding: lines.index.encoding,
+        textOffset: start,
+        length: region.end - start,
+        anchor: lines.anchorBefore(start),
+      );
     }
     final maxChunk = math.min(readChunkCodeUnits, unitCodeUnits);
     for (var offset = start; offset < region.end;) {
@@ -1210,12 +1274,7 @@ class LocalReader {
 
   Future<RestoredPosition> _resolve(ReaderIndex index, ProgressRecord stored) =>
       PositionRestore(
-        lines: ReaderLines(
-          engine: engine,
-          path: book.path,
-          index: index,
-          windowCodeUnits: pageCodeUnits,
-        ),
+        lines: _linesFor(index),
         stored: stored,
         relocateLines: relocateLines,
       ).resolve();
@@ -1261,14 +1320,17 @@ class LocalReader {
     return index;
   }
 
+  ReaderLines _linesFor(ReaderIndex index) => ReaderLines(
+    engine: engine,
+    path: book.path,
+    index: index,
+    windowCodeUnits: pageCodeUnits,
+    rejectEarlyEof: _openingCachedPage,
+  );
+
   void _useIndex(ReaderIndex index) {
     _index = index;
-    _lines = ReaderLines(
-      engine: engine,
-      path: book.path,
-      index: index,
-      windowCodeUnits: pageCodeUnits,
-    );
+    _lines = _linesFor(index);
     _unitBoundaries.clear();
   }
 
@@ -1331,8 +1393,10 @@ class _ReaderUnit {
     required this.bodyMap,
     this.heading,
     this.processedPrefixEnd,
+    this.isInvisibleSeparator = false,
   });
 
+  final bool isInvisibleSeparator;
   final int? processedPrefixEnd;
   final int rawStart;
   final int rawEnd;

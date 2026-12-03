@@ -47,9 +47,10 @@ Future<TextIndex> textIndexFile(
         {required String path, required TextIndexOptions options}) =>
     LibFjs.instance.api.crateApiTextTextIndexFile(path: path, options: options);
 
-/// Reads a bounded window of a local file.
-Future<TextWindow> textReadWindow({required TextWindowRequest request}) =>
-    LibFjs.instance.api.crateApiTextTextReadWindow(request: request);
+/// Reads a bounded window of a local file. The version is part of FRB's
+/// startup hash: v2 includes the line's byte offset in `TextWindow`.
+Future<TextWindow> textReadWindowV2({required TextWindowRequest request}) =>
+    LibFjs.instance.api.crateApiTextTextReadWindowV2(request: request);
 
 /// Converts Chinese text with the tables ADR 0010 records.
 ///
@@ -77,10 +78,28 @@ Future<TextIndex> textIndexFd(
         {required int fd, required TextIndexOptions options}) =>
     LibFjs.instance.api.crateApiTextTextIndexFd(fd: fd, options: options);
 
-/// Reads using a duplicate; non-Unix platforms explicitly refuse descriptors.
-Future<TextWindow> textReadWindowFd(
+/// The descriptor form of `text_read_window_v2`; non-Unix refuses descriptors.
+Future<TextWindow> textReadWindowFdV2(
         {required TextDescriptorWindowRequest request}) =>
-    LibFjs.instance.api.crateApiTextTextReadWindowFd(request: request);
+    LibFjs.instance.api.crateApiTextTextReadWindowFdV2(request: request);
+
+/// A bounded-memory raw separator scan, using a path or a borrowed descriptor.
+Future<bool> textScanSeparatorRange(
+        {required String path,
+        int? fd,
+        required String encoding,
+        TextAnchor? anchor,
+        required PlatformInt64 codeUnitOffset,
+        required PlatformInt64 length,
+        required PlatformInt64 maxScanBytes}) =>
+    LibFjs.instance.api.crateApiTextTextScanSeparatorRange(
+        path: path,
+        fd: fd,
+        encoding: encoding,
+        anchor: anchor,
+        codeUnitOffset: codeUnitOffset,
+        length: length,
+        maxScanBytes: maxScanBytes);
 
 /// What a reader wants the text to look like, wording included.
 ///

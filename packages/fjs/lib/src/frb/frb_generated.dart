@@ -78,7 +78,7 @@ class LibFjs extends BaseEntrypoint<LibFjsApi, LibFjsApiImpl, LibFjsWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => 2087631881;
+  int get rustContentHash => -1398142176;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -582,11 +582,20 @@ abstract class LibFjsApi extends BaseApi {
   Future<TextIndex> crateApiTextTextIndexFile(
       {required String path, required TextIndexOptions options});
 
-  Future<TextWindow> crateApiTextTextReadWindow(
+  Future<TextWindow> crateApiTextTextReadWindowFdV2(
+      {required TextDescriptorWindowRequest request});
+
+  Future<TextWindow> crateApiTextTextReadWindowV2(
       {required TextWindowRequest request});
 
-  Future<TextWindow> crateApiTextTextReadWindowFd(
-      {required TextDescriptorWindowRequest request});
+  Future<bool> crateApiTextTextScanSeparatorRange(
+      {required String path,
+      int? fd,
+      required String encoding,
+      TextAnchor? anchor,
+      required PlatformInt64 codeUnitOffset,
+      required PlatformInt64 length,
+      required PlatformInt64 maxScanBytes});
 
   RustArcIncrementStrongCountFnType
       get rust_arc_increment_strong_count_JsAsyncContext;
@@ -5221,32 +5230,7 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       );
 
   @override
-  Future<TextWindow> crateApiTextTextReadWindow(
-      {required TextWindowRequest request}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_box_autoadd_text_window_request(request, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 174, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_text_window,
-        decodeErrorData: sse_decode_text_engine_error,
-      ),
-      constMeta: kCrateApiTextTextReadWindowConstMeta,
-      argValues: [request],
-      apiImpl: this,
-    ));
-  }
-
-  TaskConstMeta get kCrateApiTextTextReadWindowConstMeta => const TaskConstMeta(
-        debugName: "text_read_window",
-        argNames: ["request"],
-      );
-
-  @override
-  Future<TextWindow> crateApiTextTextReadWindowFd(
+  Future<TextWindow> crateApiTextTextReadWindowFdV2(
       {required TextDescriptorWindowRequest request}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
@@ -5254,22 +5238,102 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         sse_encode_box_autoadd_text_descriptor_window_request(
             request, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 174, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_text_window,
+        decodeErrorData: sse_decode_text_engine_error,
+      ),
+      constMeta: kCrateApiTextTextReadWindowFdV2ConstMeta,
+      argValues: [request],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiTextTextReadWindowFdV2ConstMeta =>
+      const TaskConstMeta(
+        debugName: "text_read_window_fd_v2",
+        argNames: ["request"],
+      );
+
+  @override
+  Future<TextWindow> crateApiTextTextReadWindowV2(
+      {required TextWindowRequest request}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_box_autoadd_text_window_request(request, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 175, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_text_window,
         decodeErrorData: sse_decode_text_engine_error,
       ),
-      constMeta: kCrateApiTextTextReadWindowFdConstMeta,
+      constMeta: kCrateApiTextTextReadWindowV2ConstMeta,
       argValues: [request],
       apiImpl: this,
     ));
   }
 
-  TaskConstMeta get kCrateApiTextTextReadWindowFdConstMeta =>
+  TaskConstMeta get kCrateApiTextTextReadWindowV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "text_read_window_fd",
+        debugName: "text_read_window_v2",
         argNames: ["request"],
+      );
+
+  @override
+  Future<bool> crateApiTextTextScanSeparatorRange(
+      {required String path,
+      int? fd,
+      required String encoding,
+      TextAnchor? anchor,
+      required PlatformInt64 codeUnitOffset,
+      required PlatformInt64 length,
+      required PlatformInt64 maxScanBytes}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(path, serializer);
+        sse_encode_opt_box_autoadd_i_32(fd, serializer);
+        sse_encode_String(encoding, serializer);
+        sse_encode_opt_box_autoadd_text_anchor(anchor, serializer);
+        sse_encode_i_64(codeUnitOffset, serializer);
+        sse_encode_i_64(length, serializer);
+        sse_encode_i_64(maxScanBytes, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 176, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_bool,
+        decodeErrorData: sse_decode_text_engine_error,
+      ),
+      constMeta: kCrateApiTextTextScanSeparatorRangeConstMeta,
+      argValues: [
+        path,
+        fd,
+        encoding,
+        anchor,
+        codeUnitOffset,
+        length,
+        maxScanBytes
+      ],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiTextTextScanSeparatorRangeConstMeta =>
+      const TaskConstMeta(
+        debugName: "text_scan_separator_range",
+        argNames: [
+          "path",
+          "fd",
+          "encoding",
+          "anchor",
+          "codeUnitOffset",
+          "length",
+          "maxScanBytes"
+        ],
       );
 
   Future<void> Function(int, dynamic)

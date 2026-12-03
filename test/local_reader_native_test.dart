@@ -320,6 +320,69 @@ void main() {
     expect(reader.text, '甲 第1章 标题');
   });
 
+  test(
+    'oversized heading survives a long blank body with nonmatching rules',
+    () async {
+      final heading = '${'甲' * 65} 第1章 标题';
+      await file.writeAsString('$heading\n${' \n' * 97}');
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      final reader = LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([(pattern: 'ZZZ', replacement: 'Q')]),
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+        readChunkCodeUnits: 32,
+      );
+      await reader.open();
+      expect(reader.error, isNull);
+      expect(reader.text, '甲' * 32);
+      expect(reader.position!.textOffset, 0);
+      await reader.next();
+      await reader.next();
+      expect(reader.text, '甲 第1章 标题');
+      expect(reader.hasNext, isFalse);
+      expect(engine.largestRead, lessThanOrEqualTo(64));
+    },
+  );
+
+  test(
+    'oversized heading searches a single long blank line without rereading prefixes',
+    () async {
+      final heading = '${'a' * 102400} 第1章 标题';
+      const blankLength = 1024 * 1024;
+      final bodyStart = heading.length + 1;
+      await file.writeAsString('$heading\n${' ' * blankLength}');
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      final reader = LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([]),
+      );
+      await reader.open();
+      expect(reader.error, isNull);
+      expect(reader.text, 'a' * reader.pageCodeUnits);
+      expect(engine.largestRead, lessThanOrEqualTo(reader.readChunkCodeUnits));
+      // In this fixture the whole ASCII body shares one line-start anchor.
+      // Each independent window must decode its prefix again from that anchor.
+      final bodyWindowCodeUnits = engine.reads
+          .where((read) => read.textOffset >= bodyStart)
+          .fold(
+            0,
+            (sum, read) =>
+                sum + read.textOffset - bodyStart + read.maxCodeUnits,
+          );
+      expect(bodyWindowCodeUnits, lessThanOrEqualTo(2 * blankLength));
+      expect(engine.separatorScans, 1);
+    },
+  );
+
   test('真引擎：大段分隔必须按正文分段运行空白替换规则', () async {
     final heading = '${'甲' * 65} 第1章 标题';
     await file.writeAsString('$heading\n${' \n' * 97}');
@@ -355,6 +418,7 @@ void main() {
     );
     await reader.open();
     expect(reader.error, isNull);
+    expect(reader.text, '　　分隔替换');
     expect(reader.hasNext, isTrue);
     await reader.next();
     expect(reader.error, isNull);
@@ -1228,6 +1292,60 @@ void main() {
         expect(position.offsetInLine, 114);
         expect(position.textLength, 101);
         expect(position.anchor, unit * 32);
+      },
+    );
+  }
+
+  for (final processed in [false, true]) {
+    test(
+      'cached reopen retries on early EOF with an exact anchor (processed=$processed)',
+      () async {
+        const retained = 'alpha\nbeta\n';
+        const original = '${retained}gamma\n';
+        await file.writeAsString(original);
+        await setCachedMtime(file);
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final engine = RecordingEngine(const NativeReaderEngine());
+        LocalReader makeReader() => LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          processing: processed ? literalProcessing([]) : null,
+          pageCodeUnits: 32,
+        );
+        final initial = makeReader();
+        await initial.open();
+        expect(initial.error, isNull);
+        await initial.save();
+        expect(initial.position!.textLength, original.length);
+        expect(initial.position!.anchor, 'alpha');
+
+        await file.writeAsString(retained);
+        await setCachedMtime(file);
+        expect(
+          (await space.library.fileIndex(space.book)).modifiedAt,
+          cachedMtimeMs,
+        );
+        final reader = makeReader();
+        await reader.open();
+        expect(reader.error, isNull);
+        expect(reader.text, processed ? '　　alpha\n　　beta' : retained);
+        expect(reader.notices, [LocalReaderNotice.readerRestoreRelocated]);
+        expect(reader.position!.textLength, retained.length);
+        expect(engine.indexPasses, 2);
+        expect(
+          (await space.library.fileIndex(space.book)).textLength,
+          retained.length,
+        );
+        expect(
+          (await space.store.bookById(space.book.id))!.needsRelink,
+          isTrue,
+        );
+        final saved = (await space.library.progressRecordOf(space.book.id))!;
+        expect(saved.textOffset, 0);
+        expect(saved.textLength, retained.length);
+        expect(saved.anchor, 'alpha');
       },
     );
   }
