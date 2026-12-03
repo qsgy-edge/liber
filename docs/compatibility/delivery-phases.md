@@ -156,6 +156,10 @@ reason, and no family is silently claimed.
   verification matrix on the integrated tree, records the commands and their
   results on the ticket, and updates the map. A lane's numbers are claims until
   the controller reproduces them.
+- **Acceptance is automated by default.** For app and native UI rows follow
+  [Driving the UI](../../README.md#driving-the-ui); manual input is a fallback
+  for the specific step tools cannot complete. The input method does not change
+  the required host, provider, runtime or evidence for a row.
 - **Evidence is branch-scoped.** A row recorded on an unmerged branch stays
   that branch's until it is reviewed and integrated; a change to a shared
   adapter requires re-running the affected platform rows.

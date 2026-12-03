@@ -219,22 +219,39 @@ rows.
 
 ### Driving the UI
 
-The Windows app is reviewed by driving it, not by clicking on the machine's own
-mouse and keyboard. Anything a widget test can express belongs in `test/`
-(`flutter test test` taps the pages in-process, with no window and no input
-devices); what is left over is driven on the real app. `tool/driver_main.dart`
-is a debug-only entrypoint that enables the Flutter Driver extension before the
-app runs, and `--dart-define=LIBER_WORKSPACE_ROOT=<path>` opens that
-installation directory instead of the platform's application-data directory:
+Automate acceptance by default on every platform. Use existing tests for
+behavior they can prove and drive the real app for rows that require actual UI,
+a native provider, or a restart. On an authorized scratch installation:
+
+1. Drive Flutter controls through Dart MCP. For system dialogs and other
+   controls outside Flutter, use available platform automation (for example,
+   Windows accessibility controls or Android ADB/UIAutomator). Verify the target
+   app or dialog and the test fixture before input. Use target-scoped input or
+   an isolated session, without taking over the operator's keyboard or mouse.
+2. Independently read back the result in the UI, app logs, files, or database
+   as appropriate. If input may already have gone through, inspect the current
+   state before retrying. Record how each row was driven and tie it to its actual
+   build, platform and provider. For a real picker/grant row, use the original
+   dialog and provider; a seeded selection covers only what follows selection.
+3. If the available automation cannot safely reach or verify a required step,
+   ask the operator for just that step and collect the evidence yourself.
+   Continue independent rows. Missing hosts or authorization remain blockers
+   for their own rows; this workflow does not authorize installation, restart,
+   provider/settings changes or publication.
+
+`tool/driver_main.dart` is a debug-only entrypoint that enables the Flutter
+Driver extension before the app runs. `--dart-define=LIBER_WORKSPACE_ROOT=<path>`
+opens that installation directory instead of the platform's application-data
+directory:
 
 ```bash
 flutter run -d windows --target tool/driver_main.dart \
   --dart-define=LIBER_WORKSPACE_ROOT=C:/path/to/scratch
 ```
 
-Point the scratch directory at a copy of the installation being reviewed when
-the review needs real data. Nothing in a driven run reads or writes the
-operator's own library, and no input reaches the operator's devices.
+Use synthetic scratch data by default, or an approved scratch copy when the
+row needs real data. Leave the operator's live library untouched. To verify the
+native default directory, use an isolated install without the workspace define.
 
 The app may also be started with CLI `flutter run --machine --print-dtd`, then
 connected through Dart MCP using the emitted DTD URI; #112 used that route.
@@ -248,13 +265,10 @@ before any input, then `flutter_driver_command tap` with a finder: `ByText`,
 `enter_text` needs a field that accepts input, and a page is read back through
 the accessibility tree or a screenshot rather than through the driver.
 
-Four things the driver cannot reach, and who does them instead: a Windows
-folder dialog (`选择书库目录` / `更改书库目录`) and native file dialogs
-(the trial page's `选择书源 JSON` opens one, so the operator picks the file,
-or the scratch store's root/file/source rows are seeded and the page is entered
-with that selection), a caret position (`保存位置` writes the
-cursor's offset, which the driver does not move), and any judgement about how
-the screen looks.
+For folder/file dialogs (such as `选择书库目录` or `选择书源 JSON`),
+use the platform path above. The driver cannot position the caret for
+`保存位置`; use a widget test when that covers the row. Inspect screenshots or
+layout for visual checks the widget tree cannot establish.
 
 Three driver mechanics cost a session before they are known. A `tap` matches
 with `hitTestable()`, so a target below the fold is never tappable and the
