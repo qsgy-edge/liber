@@ -599,6 +599,358 @@ void main() {
     },
   );
 
+  test('empty managed root checks a registered Android tree alias', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    final alias = access.addRoot(
+      selected.identity,
+      locator: 'content://provider/tree/primary:Third',
+    );
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'registered-alias',
+        displayName: alias.displayName,
+        kind: const Value('android'),
+        identity: const Value('stale-cache'),
+        locator: Value(alias.locator),
+      ),
+    );
+    access.rootFailures[alias.locator] = LibraryAccessError.io;
+    final before = await store.allLocalRoots();
+    access.inspectedRoots.clear();
+
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.io)),
+    );
+    expect(access.inspectedRoots, contains(alias.locator));
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+
+    access.rootFailures[alias.locator] = LibraryAccessError.missing;
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.collision)),
+    );
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+
+    access.rootFailures.remove(alias.locator);
+    final result = await select(selected);
+    expect(result.root.id, 'registered-alias');
+    expect(
+      await store.setting(LocalLibrary.managedRootKey),
+      'registered-alias',
+    );
+    expect(
+      (await store.allLocalRoots()).map((root) => root.id),
+      unorderedEquals([old.id, 'registered-alias']),
+    );
+    expect(access.copyCount, 0);
+  });
+
+  test(
+    'empty current root with stale identity selects registered alias',
+    () async {
+      final old = library.managedRoot!;
+      final oldTree = access.addRoot(
+        'provider:primary:Old',
+        locator: 'content://provider/tree/primary%3AOld',
+      );
+      final selected = access.addRoot(
+        'provider:primary:Third',
+        locator: 'content://provider/tree/primary%3AThird',
+      );
+      final alias = access.addRoot(
+        selected.identity,
+        locator: 'content://provider/tree/primary:Third',
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: old.id,
+          displayName: old.displayName,
+          kind: const Value('android'),
+          locator: Value(oldTree.locator),
+          identity: Value(selected.identity),
+        ),
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'registered',
+          displayName: alias.displayName,
+          kind: const Value('android'),
+          locator: Value(alias.locator),
+          identity: Value(alias.identity),
+        ),
+      );
+      access.inspectedRoots.clear();
+      final result = await select(selected);
+      expect(result.root.id, 'registered');
+      expect(access.inspectedRoots, isNot(contains(oldTree.locator)));
+      expect(
+        (await store.allLocalRoots()).where(
+          (r) => r.locator == selected.locator,
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'empty root ignores disproven stale identity on other registration',
+    () async {
+      final old = library.managedRoot!;
+      final selected = access.addRoot(
+        'provider:primary:Third',
+        locator: 'content://provider/tree/primary%3AThird',
+      );
+      final other = access.addRoot(
+        'other',
+        locator: 'content://provider/tree/Other',
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'other',
+          displayName: other.displayName,
+          kind: const Value('android'),
+          locator: Value(other.locator),
+          identity: Value(selected.identity),
+        ),
+      );
+      access.inspectedRoots.clear();
+      final result = await select(selected);
+      expect(result.root.id, old.id);
+      expect(access.inspectedRoots, [selected.locator]);
+    },
+  );
+
+  test('empty root ignores unsupported non-tree registration', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'retired',
+        displayName: 'retired',
+        kind: const Value('android'),
+        locator: const Value('content://provider/document/retired'),
+      ),
+    );
+    access.inspectedRoots.clear();
+    final result = await select(selected);
+    expect(result.root.id, old.id);
+    expect(access.inspectedRoots, [selected.locator]);
+  });
+
+  test('empty root refuses multiple verified registered aliases', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    final alias = access.addRoot(
+      selected.identity,
+      locator: 'content://provider/tree/primary:Third',
+    );
+    for (final entry in [('one', selected), ('two', alias)]) {
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: entry.$1,
+          displayName: entry.$2.displayName,
+          kind: const Value('android'),
+          locator: Value(entry.$2.locator),
+          identity: Value(entry.$2.identity),
+        ),
+      );
+    }
+    final before = await store.allLocalRoots();
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.collision)),
+    );
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+  });
+
+  test(
+    'unknown current identity cannot bypass registered destination',
+    () async {
+      final old = library.managedRoot!;
+      final selected = access.addRoot(
+        'provider:primary:B',
+        locator: 'content://provider/tree/primary%3AB',
+      );
+      final alias = access.addRoot(
+        selected.identity,
+        locator: 'content://provider/tree/primary:B',
+      );
+      const retired = 'content://provider/document/retired';
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: old.id,
+          displayName: old.displayName,
+          kind: const Value('android'),
+          locator: const Value(retired),
+          identity: Value(selected.identity),
+        ),
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'registered',
+          displayName: alias.displayName,
+          kind: const Value('android'),
+          locator: Value(alias.locator),
+          identity: Value(alias.identity),
+        ),
+      );
+      access.rootFailures[retired] = LibraryAccessError.permission;
+      access.inspectedRoots.clear();
+      final result = await select(selected);
+      expect(result.root.id, 'registered');
+      expect(access.inspectedRoots, isNot(contains(retired)));
+    },
+  );
+
+  test('registered tree with trailing slash uses its existing root', () async {
+    final selected = access.addRoot(
+      'provider:primary:B',
+      locator: 'content://provider/tree/primary%3AB',
+    );
+    final alias = access.addRoot(
+      selected.identity,
+      locator: 'content://provider/tree/primary%3AB/',
+    );
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'registered',
+        displayName: alias.displayName,
+        kind: const Value('android'),
+        locator: Value(alias.locator),
+        identity: Value(alias.identity),
+      ),
+    );
+    final result = await select(selected);
+    expect(result.root.id, 'registered');
+  });
+
+  test(
+    'unresolved same-provider tree registration refuses without inspection',
+    () async {
+      final old = library.managedRoot!;
+      final selected = access.addRoot(
+        'provider:primary:B',
+        locator: 'content://provider/tree/primary%3AB',
+      );
+      const unresolved = 'content://provider/tree/%FF';
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'unresolved',
+          displayName: 'unresolved',
+          kind: const Value('android'),
+          locator: const Value(unresolved),
+        ),
+      );
+      final before = await store.allLocalRoots();
+      access.inspectedRoots.clear();
+      await expectLater(
+        select(selected),
+        throwsA(accessError(LibraryAccessError.collision)),
+      );
+      expect(await store.allLocalRoots(), before);
+      expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+      expect(access.inspectedRoots, [selected.locator]);
+    },
+  );
+
+  test(
+    'native unresolved atypical tree is not discarded by Dart normalization',
+    () async {
+      final old = library.managedRoot!;
+      const raw = r'content://com.example.books/tree/B \%2E%2E';
+      expect(Uri.parse(raw).path, '/tree/');
+      final selected = access.addRoot(
+        r'com.example.books:B \..',
+        locator: 'content://com.example.books/tree/B%20%5C..',
+      );
+      final registered = access.addRoot(selected.identity, locator: raw);
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'registered',
+          displayName: registered.displayName,
+          kind: const Value('android'),
+          locator: const Value(raw),
+          identity: Value(registered.identity),
+        ),
+      );
+      access.treeComparisons[(raw, selected.locator)] = null;
+      final before = await store.allLocalRoots();
+      access.inspectedRoots.clear();
+      await expectLater(
+        select(selected),
+        throwsA(accessError(LibraryAccessError.collision)),
+      );
+      expect(await store.allLocalRoots(), before);
+      expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+      expect(access.inspectedRoots, [selected.locator]);
+    },
+  );
+
+  test(
+    'unusable selected tree cannot bypass comparison by exact locator',
+    () async {
+      final selected = access.addRoot(
+        'unresolved',
+        locator: 'content://provider/tree/%FF',
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'registered',
+          displayName: selected.displayName,
+          kind: const Value('android'),
+          locator: Value(selected.locator),
+        ),
+      );
+      final before = await store.allLocalRoots();
+      access.inspectedRoots.clear();
+      await expectLater(
+        select(selected),
+        throwsA(accessError(LibraryAccessError.collision)),
+      );
+      expect(await store.allLocalRoots(), before);
+      expect(access.inspectedRoots, [selected.locator]);
+    },
+  );
+
+  test('native positive atypical tree reuses its registration', () async {
+    const raw = r'content://com.example.books/tree/B \%2E%2E';
+    final selected = access.addRoot(
+      r'com.example.books:B \..',
+      locator: 'content://com.example.books/tree/B%20%5C..',
+    );
+    final registered = access.addRoot(selected.identity, locator: raw);
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'registered',
+        displayName: registered.displayName,
+        kind: const Value('android'),
+        locator: const Value(raw),
+        identity: Value(registered.identity),
+      ),
+    );
+    access.treeComparisons[(raw, selected.locator)] = true;
+    final result = await select(selected);
+    expect(result.root.id, 'registered');
+    expect(
+      (await store.allLocalRoots()).where((r) => r.locator == selected.locator),
+      hasLength(1),
+    );
+  });
+
   for (final association in ['current book', 'original book', 'unowned file']) {
     for (final failure in [
       LibraryAccessError.io,
@@ -948,6 +1300,32 @@ void main() {
       transfer: transfer(),
       resolveConflict: unexpected,
       resolveAndroidFile: resolveFile,
+    );
+
+    test(
+      'unresolved registered tree blocks recovery without inspecting it',
+      () async {
+        const unresolved = 'content://provider/tree/%FF';
+        await store.putLocalRoot(
+          LocalRootsCompanion.insert(
+            id: 'unresolved',
+            displayName: 'unresolved',
+            kind: const Value('android'),
+            locator: const Value(unresolved),
+          ),
+        );
+        final before = await snapshot();
+        access.rootFailures[oldTree.locator] = LibraryAccessError.io;
+        access.inspectedRoots.clear();
+        await expectLater(
+          reconnect(
+            (book) async => picks[books.indexWhere((b) => b.id == book.id)],
+          ),
+          throwsA(accessError(LibraryAccessError.collision)),
+        );
+        expect(await snapshot(), before);
+        expect(access.inspectedRoots, isNot(contains(unresolved)));
+      },
     );
 
     for (final viaStoredLocator in [false, true]) {
@@ -3776,6 +4154,7 @@ class MemoryLibraryAccess
   LibraryAccessError? rootFailure;
   final rootFailures = <String, LibraryAccessError>{};
   final inspectedRoots = <String>[];
+  final treeComparisons = <(String, String), bool?>{};
   final fingerprintFailures = <String, LibraryAccessError>{};
   final statFailures = <String, LibraryAccessError>{};
   final nestedFiles = <String>{};
@@ -3874,8 +4253,38 @@ class MemoryLibraryAccess
 
   @override
   Future<bool?> sameAndroidTree(String stored, String selected) async {
-    final a = _safId(stored, 'tree');
-    final b = _safId(selected, 'tree');
+    if (treeComparisons.containsKey((stored, selected))) {
+      return treeComparisons[(stored, selected)];
+    }
+    // Legacy in-memory roots use synthetic locators rather than SAF URIs.
+    if (selected.startsWith('tree:')) {
+      final target = roots[selected];
+      final candidate = roots[stored];
+      if (target == null) return null;
+      if (candidate == null) return false;
+      return target.identity == candidate.identity;
+    }
+    if (!stored.startsWith('content://')) return false;
+    final storedUri = Uri.tryParse(stored);
+    if (storedUri != null &&
+        !storedUri.path.startsWith('/tree/') &&
+        !storedUri.path.startsWith('//tree/')) {
+      return false;
+    }
+    (String, String)? tree(String locator) {
+      if (locator.contains('%FF')) return null;
+      final uri = Uri.tryParse(locator);
+      if (uri == null || uri.scheme != 'content') return null;
+      final segments = uri.pathSegments
+          .where((part) => part.isNotEmpty)
+          .toList();
+      return segments.length >= 2 && segments.first == 'tree'
+          ? (uri.authority, segments[1])
+          : null;
+    }
+
+    final a = tree(stored);
+    final b = tree(selected);
     return a == null || b == null ? null : a == b;
   }
 
