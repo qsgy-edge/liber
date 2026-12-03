@@ -303,25 +303,46 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         false
     }
 
-    // Root inspection accepts every isTreeUri spelling, including extra or
-    // empty path segments. Validate the effective raw ID before lenient decode.
-    private fun treeComparisonIdentity(locator: String?): SafIdentity? {
-        if (locator.isNullOrEmpty()) return null
-        val uri = Uri.parse(locator)
-        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri) ||
-            !SAF_SEGMENT.matches(uri.encodedAuthority.orEmpty())) return null
-        val authority = uri.authority?.takeIf { it.isNotEmpty() && '\uFFFD' !in it } ?: return null
+    // Root IDs are opaque: spaces, backslashes and extra path segments are
+    // accepted by Android. Validate only the effective raw identity components.
+    private fun validTreeComponent(raw: String): Boolean = try {
+        if (!SAF_RAW_COMPONENT.matches(raw) || !hasValidEscapedUtf8(raw)) false else {
+            raw.encodeToByteArray(throwOnInvalidSequence = true)
+            true
+        }
+    } catch (_: CharacterCodingException) {
+        false
+    }
+
+    private fun treeAuthority(uri: Uri): String? {
+        val raw = uri.encodedAuthority?.takeIf { it.isNotEmpty() } ?: return null
+        if (!validTreeComponent(raw)) return null
+        return uri.authority?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun treeComparisonIdentity(uri: Uri): SafIdentity? {
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return null
+        val authority = treeAuthority(uri) ?: return null
         val segments = uri.encodedPath?.split('/')?.filter { it.isNotEmpty() } ?: return null
         val rawId = segments.getOrNull(1) ?: return null
-        if (!SAF_SEGMENT.matches(rawId) || !hasValidEscapedUtf8(rawId)) return null
+        if (!validTreeComponent(rawId)) return null
         return SafIdentity(authority, DocumentsContract.getTreeDocumentId(uri))
+    }
+
+    private fun sameTree(stored: String?, selected: String?): Boolean? {
+        if (selected.isNullOrEmpty()) return null
+        val target = treeComparisonIdentity(Uri.parse(selected)) ?: return null
+        if (stored.isNullOrEmpty()) return false
+        val uri = Uri.parse(stored)
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return false
+        val authority = treeAuthority(uri) ?: return null
+        if (authority != target.authority) return false
+        return treeComparisonIdentity(uri)?.let { it == target }
     }
 
     private fun compareReferences(method: String, args: Map<String, Any?>): Any? = when (method) {
         "sameAndroidTree" -> {
-            val stored = treeComparisonIdentity(args["stored"] as? String)
-            val selected = treeComparisonIdentity(args["selected"] as? String)
-            if (stored == null || selected == null) null else stored == selected
+            sameTree(args["stored"] as? String, args["selected"] as? String)
         }
         "sameAndroidProvider" -> {
             val tree = safIdentity(args["tree"] as? String, tree = true)
@@ -614,6 +635,7 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         // DocumentsContract ID accessors alone also accept trailing segments.
         private const val ENCODED_SEGMENT = "(?:%[0-9a-fA-F]{2}|[^%/?#\\s])++"
         private val SAF_SEGMENT = Regex(ENCODED_SEGMENT)
+        private val SAF_RAW_COMPONENT = Regex("(?:%[0-9a-fA-F]{2}|[^%])++")
         private val SAF_TREE_PATH = Regex("/tree/$ENCODED_SEGMENT")
         private val SAF_DOCUMENT_PATH = Regex("(?:/tree/$ENCODED_SEGMENT)?/document/$ENCODED_SEGMENT")
         private val SAF_DOCUMENT_AUTHORITY = Regex("[A-Za-z0-9_.-]+")

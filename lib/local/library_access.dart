@@ -234,7 +234,10 @@ abstract interface class LibraryAccess {
 /// Android-only identity hints for already known references. These operations
 /// do not inspect grants, query providers, or establish file membership.
 abstract interface class AndroidLibraryIdentityAccess {
-  /// Null means one of the stored locators has an unrecognized shape.
+  /// Compares native root references without provider I/O. With a usable
+  /// selected tree, false proves the stored reference is not that tree, true
+  /// proves equal tree identity, and null leaves a possible match unresolved.
+  /// An unusable selected reference also returns null.
   Future<bool?> sameAndroidTree(String stored, String selected);
 
   Future<bool> sameAndroidProvider(String tree, String document);

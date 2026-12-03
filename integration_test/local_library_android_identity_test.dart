@@ -29,11 +29,44 @@ void main() {
     );
     expect(
       await access.sameAndroidTree('$provider/document/retired', selected),
-      isNull,
+      isFalse,
     );
     expect(
       await access.sameAndroidTree('$provider/tree/other', selected),
       isFalse,
+    );
+    const raw = r'content://com.example.books/tree/B \%2E%2E';
+    const canonical = '$provider/tree/B%20%5C..';
+    expect(Uri.parse(raw).path, '/tree/'); // Dart normalizes this differently.
+    expect(await access.sameAndroidTree(raw, canonical), isTrue);
+    expect(
+      await access.sameAndroidTree(
+        'content://com.example%2Bbooks/tree/B',
+        'content://com.example+books/tree/B',
+      ),
+      isTrue,
+    );
+    expect(
+      await access.sameAndroidTree('$provider/tree/%FF', canonical),
+      isNull,
+    );
+    expect(
+      await access.sameAndroidTree('content://other/tree/%FF', canonical),
+      isFalse,
+    );
+    expect(
+      await access.sameAndroidTree(
+        'content://Com.example.books/tree/%FF',
+        canonical,
+      ),
+      isFalse,
+    );
+    expect(
+      await access.sameAndroidTree(
+        '$provider/document/retired',
+        '$provider/tree/%FF',
+      ),
+      isNull,
     );
     expect(
       await access.sameAndroidTree(

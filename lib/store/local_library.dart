@@ -672,36 +672,16 @@ class LocalLibrary {
       for (final root in roots.values) {
         if (root.id == old.id) continue;
         final registered = _location(root);
-        if (registered?.kind != LibraryLocationKind.android) continue;
-        final comparison = registered!.locator == actual.locator
-            ? true
-            : await _androidIdentity?.sameAndroidTree(
-                registered.locator,
-                actual.locator,
-              );
+        if (registered == null ||
+            registered.kind != LibraryLocationKind.android) {
+          continue;
+        }
+        final comparison = await _androidIdentity?.sameAndroidTree(
+          registered.locator,
+          actual.locator,
+        );
         if (comparison == false) continue;
         if (comparison == null) {
-          final candidate = Uri.tryParse(registered.locator);
-          final selectedUri = Uri.tryParse(actual.locator);
-          if (candidate != null) {
-            if (candidate.scheme != 'content') continue;
-            final segments = candidate.path
-                .split('/')
-                .where((part) => part.isNotEmpty)
-                .toList();
-            if (segments.length < 2) continue;
-            try {
-              if (Uri.decodeComponent(segments.first) != 'tree') continue;
-            } on FormatException {
-              // An undecodable first segment cannot safely rule out a tree.
-            }
-            if (selectedUri != null &&
-                candidate.authority.isNotEmpty &&
-                selectedUri.authority.isNotEmpty &&
-                candidate.authority != selectedUri.authority) {
-              continue;
-            }
-          }
           throw const LibraryAccessFailure(
             LibraryAccessError.collision,
             'Cannot verify the registered library location',
@@ -1066,19 +1046,12 @@ class LocalLibrary {
         continue;
       }
       locations[root.id] = location;
-      final sameTree = location.locator == selected.locator
-          ? true
-          : await comparison?.sameAndroidTree(
-              location.locator,
-              selected.locator,
-            );
+      final sameTree = await comparison?.sameAndroidTree(
+        location.locator,
+        selected.locator,
+      );
       if (sameTree == false) continue;
-      if (sameTree == null) {
-        if (!location.sameLocation(selected)) continue;
-        if (!(await access.inspectRoot(location)).sameLocation(selected)) {
-          continue;
-        }
-      }
+      if (sameTree == null) throw collision;
       if (targetId != null) throw collision;
       targetId = root.id;
     }
@@ -1562,11 +1535,18 @@ class LocalLibrary {
     for (final root in await store.allLocalRoots()) {
       final location = _location(root);
       if (location == null || location.kind != actual.kind) continue;
-      // Only a confirmed different tree can skip inspection. URI aliases and
-      // unrecognized locators still take the original verification path.
-      if (await comparison?.sameAndroidTree(location.locator, actual.locator) ==
-          false) {
-        continue;
+      if (comparison != null) {
+        final sameTree = await comparison.sameAndroidTree(
+          location.locator,
+          actual.locator,
+        );
+        if (sameTree == false) continue;
+        if (sameTree == null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
+        }
       }
       try {
         if ((await access.inspectRoot(location)).sameLocation(actual)) {
