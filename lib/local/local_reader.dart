@@ -272,9 +272,12 @@ class LocalReader {
       final modifiedAt = file.modifiedAt;
       final facts = await library.fileIndex(book);
       final stored = await library.progressRecordOf(book.id);
-      var index = facts.describes(modifiedAt) ? _asIndex(facts) : null;
+      // Recheck a cached empty file: it may have been refilled at the same mtime.
+      var index = facts.describes(modifiedAt) && facts.textLength != 0
+          ? _asIndex(facts)
+          : null;
       RestoredPosition? restored;
-      if (index != null && index.codeUnitLength > 0 && stored != null) {
+      if (index != null && stored != null) {
         try {
           restored = await _resolve(index, stored);
           if (restored.changed) index = null;
@@ -764,16 +767,55 @@ class LocalReader {
 
   Future<int> _endOfHeading(ReaderChapter chapter, int regionEnd) async {
     final lines = _lines!;
-    if (regionEnd - chapter.codeUnitOffset > unitCodeUnits &&
-        (lines.anchorBefore(regionEnd - 1)?.lineIndex ?? 0) <=
-            chapter.lineIndex) {
-      // Unless an anchor already proves there is body after the heading,
-      // check the actual tail line without walking every heading page.
+    final start = chapter.codeUnitOffset;
+    final span = regionEnd - start;
+    final nextLine = chapter.lineIndex + 1;
+    final anchor = lines.anchorAtLine(nextLine);
+    if (anchor != null && anchor.lineIndex == nextLine) {
+      return anchor.codeUnitOffset;
+    }
+
+    final first = await lines.read(
+      start,
+      maxCodeUnits: math.min(pageCodeUnits, span),
+    );
+    final newline = first.text.indexOf('\n');
+    if (newline >= 0) return start + newline + 1;
+    if (first.text.length == span) return regionEnd;
+
+    // A fresh TOC's unanchored successor is within the default 32 KiB byte
+    // stride of the preceding anchor, hence at most 32 Ki UTF-16 units away.
+    var upper = math.min(regionEnd, start + 32 * 1024);
+    if (span > unitCodeUnits &&
+        (lines.anchorBefore(regionEnd - 1)?.lineIndex ?? 0) < nextLine) {
       final tail = await lines.read(regionEnd - 1, maxCodeUnits: 1);
       if (tail.lineIndex == chapter.lineIndex) return regionEnd;
+      if (tail.lineIndex == nextLine) return tail.lineCodeUnitOffset;
+      upper = math.min(upper, tail.lineCodeUnitOffset);
     }
-    return (await lines.offsetOfLine(chapter.lineIndex + 1))?.start ??
-        regionEnd;
+
+    var lower = start + first.text.length;
+    if (upper - lower <= readChunkCodeUnits) {
+      if (upper <= lower) return regionEnd;
+      final rest = await lines.read(lower, maxCodeUnits: upper - lower);
+      final end = rest.text.indexOf('\n');
+      return end < 0 ? regionEnd : lower + end + 1;
+    }
+
+    // A small read budget cannot cover the remaining prefix in one call.
+    // Narrow by line metadata instead of re-decoding growing page prefixes.
+    while (lower < upper) {
+      final middle = (lower + upper) ~/ 2;
+      final probe = await lines.read(middle, maxCodeUnits: 1);
+      if (probe.lineIndex == nextLine) return probe.lineCodeUnitOffset;
+      if (probe.lineIndex < nextLine) {
+        if (probe.text == '\n') return middle + 1;
+        lower = middle + 1;
+      } else {
+        upper = probe.lineCodeUnitOffset;
+      }
+    }
+    return regionEnd;
   }
 
   /// The heading's raw length without its line terminator.

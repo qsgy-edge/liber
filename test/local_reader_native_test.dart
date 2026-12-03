@@ -34,6 +34,14 @@ void main() {
   late Directory root;
   late File file;
 
+  final cachedMtime = DateTime.utc(2025);
+  final cachedMtimeMs = cachedMtime.millisecondsSinceEpoch;
+  Future<void> setCachedMtime(File file) async {
+    // Use a whole second that both File.setLastModified and FileStat preserve.
+    await file.setLastModified(cachedMtime);
+    expect((await file.stat()).modified.millisecondsSinceEpoch, cachedMtimeMs);
+  }
+
   setUp(() async {
     root = await Directory.systemTemp.createTemp('liber-reader-native-');
     file = File('${root.path}${Platform.pathSeparator}book.txt');
@@ -1020,7 +1028,9 @@ void main() {
     ('EOF', ''),
     ('LF', '\n'),
     ('CRLF', '\r\n'),
-    ('body and next chapter', '\r\n正文。\r\n第2章 后续\r\n尾声。'),
+    ('next chapter at sparse anchor', '\r\n第2章 后续\r\n后来。'),
+    ('unanchored separator', '\r\n \r\n第2章 后续\r\n后来。'),
+    ('unanchored body lines', '\r\n两人同行。\r\n他们过桥。\r\n第2章 后续\r\n后来。'),
   ]) {
     for (final cached in [true, false]) {
       final openKind = cached ? 'cached' : 'cold';
@@ -1028,20 +1038,35 @@ void main() {
         '$openKind oversized heading after an unanchored intro ($ending)',
         () async {
           const intro = 'intro\n';
-          final heading = '${'甲' * 31}📚${'乙' * 32768} 第1章 标题';
+          final underStride = ending.startsWith('unanchored');
+          final heading = underStride
+              ? '${'a' * 30000} 第1章 标题'
+              : '${'甲' * 31}📚${'乙' * 32768} 第1章 标题';
+          final body = ending == 'unanchored body lines';
           final raw = '$intro$heading$suffix';
+          final nextChapter = raw.indexOf('第2章');
+          final afterHeading = intro.length + heading.length + 2;
           await file.writeAsString(raw);
           final space = await admittedBook(file);
           addTearDown(space.store.close);
           final engine = RecordingEngine(const NativeReaderEngine());
           final indexed = await engine.index(file.path);
-          expect(indexed.chapters.first.title, '第1章 标题');
+          expect(indexed.chapters.map((chapter) => chapter.title), [
+            '第1章 标题',
+            if (nextChapter >= 0) '第2章 后续',
+          ]);
           expect(indexed.chapters.first.codeUnitOffset, intro.length);
           expect(indexed.chapters.first.lineIndex, 1);
-          expect(
-            indexed.anchors.map((anchor) => anchor.codeUnitOffset),
-            isNot(contains(intro.length)),
+          final anchors = indexed.anchors.map(
+            (anchor) => anchor.codeUnitOffset,
           );
+          expect(anchors, isNot(contains(intro.length)));
+          if (underStride) {
+            expect(await file.length(), lessThan(32 * 1024));
+            expect(anchors, [0], reason: 'no first post-heading anchor');
+          } else if (nextChapter >= 0) {
+            expect(anchors, contains(nextChapter));
+          }
           LocalReader makeReader() => LocalReader(
             engine: engine,
             library: space.library,
@@ -1049,14 +1074,16 @@ void main() {
             processing: literalProcessing([]),
             pageCodeUnits: 32,
             unitCodeUnits: 64,
+            readChunkCodeUnits: body && !cached ? 64 : 64 * 1024,
           );
           if (cached) await makeReader().open();
+          final headingPage = underStride ? 'a' * 32 : '甲' * 31;
           final stored = recordAt(
             raw,
-            24582,
+            body ? afterHeading : 24582,
             chapterKey: '6',
             chapterIndex: 0,
-          ).withAnchor('甲' * 31);
+          ).withAnchor(body ? '两人同行。\r' : headingPage);
           await space.library.saveProgressRecord(space.book.id, stored);
           engine.reads.clear();
           final passesBefore = engine.indexPasses;
@@ -1073,18 +1100,21 @@ void main() {
           );
           expect(reader.error, isNull);
           expect(reader.notices, isEmpty);
-          expect(reader.text, '甲' * 31);
+          expect(reader.text, body ? '　　两人同行。\n　　他们过桥。' : headingPage);
           final position = reader.position!;
-          expect(position.textOffset, 24582);
+          expect(position.textOffset, stored.textOffset);
           expect(position.textLength, raw.length);
-          expect(position.lineIndex, 1);
-          expect(position.offsetInLine, 24576);
+          expect(position.lineIndex, stored.lineIndex);
+          expect(position.offsetInLine, stored.offsetInLine);
           expect(position.chapterKey, '6');
           expect(position.chapterIndex, 0);
-          expect(position.anchor, '甲' * 31);
+          expect(position.anchor, stored.anchor);
           expect(engine.indexPasses - passesBefore, 1);
           expect(engine.reads.length, lessThan(30));
           expect(cost, lessThan(raw.length * 20));
+          if (body && !cached) {
+            expect(engine.largestRead, lessThanOrEqualTo(64));
+          }
         },
       );
     }
@@ -1100,6 +1130,7 @@ void main() {
       () async {
         final original = 'intro\n${'a' * 194}';
         await file.writeAsString(original);
+        await setCachedMtime(file);
         final space = await admittedBook(file);
         addTearDown(space.store.close);
         final engine = RecordingEngine(const NativeReaderEngine());
@@ -1112,11 +1143,13 @@ void main() {
         await makeReader().open();
         final stored = recordAt(original, 120);
         await space.library.saveProgressRecord(space.book.id, stored);
-        final modifiedAt = await file.lastModified();
         final unit = changed ? 'b' : 'a';
         await file.writeAsString('intro\n${unit * 95}');
-        await file.setLastModified(modifiedAt);
-        expect(await file.lastModified(), modifiedAt);
+        await setCachedMtime(file);
+        expect(
+          (await space.library.fileIndex(space.book)).modifiedAt,
+          cachedMtimeMs,
+        );
         engine.reads.clear();
         final reader = makeReader();
         await reader.open();
@@ -1155,6 +1188,7 @@ void main() {
     () async {
       final original = 'abc\n${'a' * 100}';
       await file.writeAsString(original);
+      await setCachedMtime(file);
       final space = await admittedBook(file);
       addTearDown(space.store.close);
       final engine = RecordingEngine(const NativeReaderEngine());
@@ -1165,9 +1199,12 @@ void main() {
         pageCodeUnits: 32,
       );
       await makeReader().open();
-      final modifiedAt = await file.lastModified();
       await file.writeAsString('ab\n${'a' * 101}');
-      await file.setLastModified(modifiedAt);
+      await setCachedMtime(file);
+      expect(
+        (await space.library.fileIndex(space.book)).modifiedAt,
+        cachedMtimeMs,
+      );
       for (final stored in [
         recordAt(original, 80),
         const ProgressRecord(
@@ -1194,10 +1231,11 @@ void main() {
   );
 
   test(
-    'cached reopen reports an empty file after same-mtime truncation',
+    'cached reopen reports same-mtime empty truncation but sees the refill',
     () async {
       final original = 'a' * 200;
       await file.writeAsString(original);
+      await setCachedMtime(file);
       final space = await admittedBook(file);
       addTearDown(space.store.close);
       final engine = RecordingEngine(const NativeReaderEngine());
@@ -1212,9 +1250,12 @@ void main() {
         space.book.id,
         recordAt(original, 120),
       );
-      final modifiedAt = await file.lastModified();
       await file.writeAsString('');
-      await file.setLastModified(modifiedAt);
+      await setCachedMtime(file);
+      expect(
+        (await space.library.fileIndex(space.book)).modifiedAt,
+        cachedMtimeMs,
+      );
       engine.reads.clear();
       final reader = makeReader();
       await reader.open();
@@ -1222,12 +1263,74 @@ void main() {
       expect(engine.indexPasses, 2);
       expect(engine.reads.single.textOffset, 120);
       expect((await space.library.fileIndex(space.book)).textLength, 0);
+
+      await file.writeAsString(original);
+      await setCachedMtime(file);
+      expect(
+        (await space.library.fileIndex(space.book)).modifiedAt,
+        cachedMtimeMs,
+      );
+      final refilled = makeReader();
+      await refilled.open();
+      expect(refilled.error, isNull);
+      expect(refilled.notices, isEmpty);
+      expect(refilled.text, 'a' * 32);
+      expect(refilled.position!.textOffset, 120);
+      expect(engine.indexPasses, 3);
+      expect((await space.library.fileIndex(space.book)).textLength, 200);
     },
   );
+
+  for (final cached in [false, true]) {
+    test(
+      '${cached ? 'cached' : 'cold'} open falls back from negative legacy progress',
+      () async {
+        const raw = 'First line\nSecond line';
+        await file.writeAsString(raw);
+        final space = await admittedBook(file);
+        addTearDown(space.store.close);
+        final engine = RecordingEngine(const NativeReaderEngine());
+        LocalReader makeReader() => LocalReader(
+          engine: engine,
+          library: space.library,
+          book: space.book,
+          pageCodeUnits: 11,
+        );
+        if (cached) await makeReader().open();
+        await space.library.saveProgressRecord(
+          space.book.id,
+          const ProgressRecord(
+            textOffset: -1,
+            lineIndex: 0,
+            offsetInLine: 0,
+            textLength: 0,
+          ),
+        );
+        expect(
+          (await space.library.progressRecordOf(space.book.id))!.textOffset,
+          -1,
+        );
+        final reader = makeReader();
+        await reader.open();
+        expect(reader.error, isNull);
+        expect(reader.notices, [LocalReaderNotice.readerRestoreLineIndex]);
+        expect(reader.text, 'First line\n');
+        expect(reader.position!.textOffset, 0);
+        expect(reader.position!.textLength, 22);
+        expect(
+          (await space.library.progressRecordOf(space.book.id))!.textOffset,
+          0,
+        );
+        expect(engine.indexPasses, cached ? 2 : 1);
+        expect(engine.reads.every((read) => read.textOffset >= 0), isTrue);
+      },
+    );
+  }
 
   test('cached reopen does not retry a native access error', () async {
     final raw = 'a' * 200;
     await file.writeAsString(raw);
+    await setCachedMtime(file);
     final space = await admittedBook(file);
     addTearDown(space.store.close);
     var leasePath = file.path;
@@ -1241,6 +1344,11 @@ void main() {
     await makeReader().open();
     await space.library.saveProgressRecord(space.book.id, recordAt(raw, 120));
     leasePath = '${root.path}/missing.txt';
+    expect((await file.stat()).modified.millisecondsSinceEpoch, cachedMtimeMs);
+    expect(
+      (await space.library.fileIndex(space.book)).modifiedAt,
+      cachedMtimeMs,
+    );
     final reader = makeReader();
     await reader.open();
     expect(reader.error, startsWith('TextEngineError.io('));
@@ -1254,6 +1362,7 @@ void main() {
     () async {
       final original = 'a' * 200;
       await file.writeAsString(original);
+      await setCachedMtime(file);
       final space = await admittedBook(file);
       addTearDown(space.store.close);
       final empty = await File('${root.path}/empty.txt').writeAsString('');
@@ -1278,9 +1387,12 @@ void main() {
         space.book.id,
         recordAt(original, 120),
       );
-      final modifiedAt = await file.lastModified();
       await file.writeAsString('a' * 101);
-      await file.setLastModified(modifiedAt);
+      await setCachedMtime(file);
+      expect(
+        (await space.library.fileIndex(space.book)).modifiedAt,
+        cachedMtimeMs,
+      );
       reopening = true;
       final reader = makeReader();
       await reader.open();

@@ -163,6 +163,24 @@ void main() {
     },
   );
 
+  test('indexed EOF can be the final code unit of the current file', () async {
+    final engine = FakeEngine('a\nx');
+    final lines = ReaderLines(
+      engine: engine,
+      path: 'book.txt',
+      index: ReaderIndex(
+        encoding: engine.encoding,
+        codeUnitLength: 2,
+        anchors: anchorsOf('a\n'),
+      ),
+    );
+
+    final found = await lines.lineAt(2);
+    expect(found.line.start, 2);
+    expect(found.line.lineIndex, 1);
+    expect(found.text, 'x');
+  });
+
   test('第一档：长度与锚点都还对上，位置不动', () async {
     final text = novelText();
     final fixture = linesOf(text);

@@ -179,7 +179,7 @@ class ReaderLines {
         ? await read(textOffset - 1, maxCodeUnits: 2)
         : await read(textOffset);
     if (atIndexedEnd) {
-      if (!target.atEnd) {
+      if (target.text.length == 2) {
         // The indexed length was not the real EOF.
         target = await read(textOffset);
       } else if (target.text == '\n') {
@@ -318,7 +318,7 @@ class PositionRestore {
   /// field, and nothing here contradicts it.
   Future<RestoredPosition?> _exact() async {
     final length = lines.index.codeUnitLength;
-    if (stored.textOffset >= length) return null;
+    if (stored.textOffset < 0 || stored.textOffset >= length) return null;
     if (stored.textLength != 0 && stored.textLength != length) return null;
     final line = await lines.lineAt(stored.textOffset);
     final anchor = stored.anchor;
