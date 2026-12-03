@@ -179,6 +179,8 @@ pub struct Window {
     pub text: String,
     /// The code-unit offset the window starts at: the one that was asked for.
     pub code_unit_offset: u64,
+    /// The code-unit offset of the line containing the window's first unit.
+    pub line_code_unit_offset: u64,
     /// The byte offset of the raw line containing the window's first unit.
     pub byte_offset: u64,
     /// The line the window starts in.
@@ -799,6 +801,7 @@ fn read_window_file_worker(
     let mut eof = false;
     let mut byte_position = start.byte_offset;
     let mut line_byte_offset = start.byte_offset;
+    let mut line_code_unit_offset = start.code_unit_offset;
     let mut line_index = start.line_index;
     let mut code_unit_position = start.code_unit_offset;
     let mut window = Vec::new();
@@ -842,7 +845,7 @@ fn read_window_file_worker(
             code_unit_position += skip as u64;
             units = &units[skip..];
             if !units.is_empty() {
-                window_start = Some((line_byte_offset, line_index));
+                window_start = Some((line_byte_offset, line_code_unit_offset, line_index));
             }
         }
         if window_start.is_some() {
@@ -862,12 +865,13 @@ fn read_window_file_worker(
                         limit: max_scan_bytes,
                     });
                 }
+                line_code_unit_offset = code_unit_position;
                 line_index += 1;
             }
             line_byte_offset = byte_position;
         }
     }
-    let Some((byte_offset, line_index)) = window_start else {
+    let Some((byte_offset, line_code_unit_offset, line_index)) = window_start else {
         return Err(TextError::OffsetOutOfRange {
             offset: code_unit_offset,
             code_unit_length: code_unit_position,
@@ -881,6 +885,7 @@ fn read_window_file_worker(
     Ok(Window {
         text: String::from_utf16_lossy(&window),
         code_unit_offset,
+        line_code_unit_offset,
         byte_offset,
         line_index,
         at_end: window.len() < max_code_units,
@@ -1029,6 +1034,7 @@ mod tests {
                     Window {
                         text: "a".repeat(len),
                         code_unit_offset: offset,
+                        line_code_unit_offset: 0,
                         byte_offset: 0,
                         line_index: 0,
                         at_end: false,
@@ -1072,6 +1078,7 @@ mod tests {
             .collect();
         let mut offset = 0;
         for (line_index, &(byte_offset, line)) in lines.iter().enumerate() {
+            let line_code_unit_offset = offset as u64;
             for _ in line.encode_utf16() {
                 for anchor in [
                     None,
@@ -1102,6 +1109,7 @@ mod tests {
                                     &text[offset..offset + len.min(remaining)]
                                 ),
                                 code_unit_offset: offset as u64,
+                                line_code_unit_offset,
                                 byte_offset,
                                 line_index: line_index as u64,
                                 at_end: len > remaining,
@@ -1206,6 +1214,7 @@ mod tests {
             Ok(Window {
                 text: "\n乙".into(),
                 code_unit_offset: line_bytes - 1,
+                line_code_unit_offset: 0,
                 byte_offset: 0,
                 line_index: 0,
                 at_end: false,
@@ -1225,6 +1234,7 @@ mod tests {
             Ok(Window {
                 text: "乙\n".into(),
                 code_unit_offset: line_bytes,
+                line_code_unit_offset: line_bytes,
                 byte_offset: line_bytes,
                 line_index: 1,
                 at_end: false,

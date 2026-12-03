@@ -241,7 +241,9 @@ pub struct TextWindow {
     pub text: String,
     /// The code-unit offset the window starts at.
     pub code_unit_offset: i64,
-    /// The byte offset the window starts at.
+    /// The code-unit offset of the line containing the window's first unit.
+    pub line_code_unit_offset: i64,
+    /// The byte offset of the line containing the window's first unit.
     pub byte_offset: i64,
     /// The line the window starts in.
     pub line_index: i64,
@@ -346,6 +348,7 @@ fn convert_window(window: engine::Window) -> TextWindow {
     TextWindow {
         text: window.text,
         code_unit_offset: window.code_unit_offset as i64,
+        line_code_unit_offset: window.line_code_unit_offset as i64,
         byte_offset: window.byte_offset as i64,
         line_index: window.line_index as i64,
         at_end: window.at_end,

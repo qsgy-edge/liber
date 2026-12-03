@@ -9232,12 +9232,14 @@ impl SseDecode for crate::api::text::TextWindow {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_codeUnitOffset = <i64>::sse_decode(deserializer);
+        let mut var_lineCodeUnitOffset = <i64>::sse_decode(deserializer);
         let mut var_byteOffset = <i64>::sse_decode(deserializer);
         let mut var_lineIndex = <i64>::sse_decode(deserializer);
         let mut var_atEnd = <bool>::sse_decode(deserializer);
         return crate::api::text::TextWindow {
             text: var_text,
             code_unit_offset: var_codeUnitOffset,
+            line_code_unit_offset: var_lineCodeUnitOffset,
             byte_offset: var_byteOffset,
             line_index: var_lineIndex,
             at_end: var_atEnd,
@@ -10837,6 +10839,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::text::TextWindow {
         [
             self.text.into_into_dart().into_dart(),
             self.code_unit_offset.into_into_dart().into_dart(),
+            self.line_code_unit_offset.into_into_dart().into_dart(),
             self.byte_offset.into_into_dart().into_dart(),
             self.line_index.into_into_dart().into_dart(),
             self.at_end.into_into_dart().into_dart(),
@@ -11913,6 +11916,7 @@ impl SseEncode for crate::api::text::TextWindow {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.text, serializer);
         <i64>::sse_encode(self.code_unit_offset, serializer);
+        <i64>::sse_encode(self.line_code_unit_offset, serializer);
         <i64>::sse_encode(self.byte_offset, serializer);
         <i64>::sse_encode(self.line_index, serializer);
         <bool>::sse_encode(self.at_end, serializer);

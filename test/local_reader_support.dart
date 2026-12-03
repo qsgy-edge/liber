@@ -82,6 +82,9 @@ class FakeEngine implements ReaderEngine {
     return ReaderWindow(
       text: text.substring(textOffset, stop),
       textOffset: textOffset,
+      lineCodeUnitOffset: textOffset == 0
+          ? 0
+          : text.lastIndexOf('\n', textOffset - 1) + 1,
       lineIndex: _lineIndexAt(textOffset),
       atEnd: stop >= text.length,
     );

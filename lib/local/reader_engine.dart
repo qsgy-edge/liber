@@ -21,20 +21,24 @@ class ReaderChapter {
   final int lineIndex;
 }
 
-/// One bounded read: the text, the code-unit offset it starts at, the line it
-/// starts in, and whether it ends at the end of the file.
+/// One bounded read: its text, its start, the line containing its first unit,
+/// and whether it ends at the end of the file.
 ///
 /// [text] is at most the window the caller asked for — never a document (D4).
 class ReaderWindow {
   const ReaderWindow({
     required this.text,
     required this.textOffset,
+    required this.lineCodeUnitOffset,
     required this.lineIndex,
     required this.atEnd,
   });
 
   final String text;
   final int textOffset;
+
+  /// The line start in the same UTF-16 coordinate space as [textOffset].
+  final int lineCodeUnitOffset;
   final int lineIndex;
   final bool atEnd;
 }
@@ -159,6 +163,7 @@ class NativeReaderEngine implements ReaderEngine {
     return ReaderWindow(
       text: window.text,
       textOffset: window.codeUnitOffset,
+      lineCodeUnitOffset: window.lineCodeUnitOffset,
       lineIndex: window.lineIndex,
       atEnd: window.atEnd,
     );
