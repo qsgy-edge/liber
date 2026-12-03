@@ -973,6 +973,35 @@ void main() {
     expect(reader.position!.textOffset, before.length);
   });
 
+  test(
+    'cached oversized single-line title restores without reading its suffix repeatedly',
+    () async {
+      final title = '第1章 ${'甲' * 8192}';
+      await file.writeAsString(title);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader makeReader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+      );
+      final cold = makeReader();
+      await cold.open();
+      await cold.save();
+      final before = engine.reads.length;
+      final warm = makeReader();
+      await warm.open();
+      expect(warm.error, isNull);
+      expect(warm.text, cold.text);
+      expect(warm.position!.textOffset, 0);
+      expect(warm.notices, isEmpty);
+      expect(engine.reads.length - before, lessThan(40));
+    },
+  );
+
   test('真引擎：一本书只按窗口读，位置与锚点写回后又按原样恢复', () async {
     final text = novelText(chapters: 400, paragraphs: 9, repeats: 8);
     await file.writeAsString(text);

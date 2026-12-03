@@ -196,6 +196,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
   List<ImportedBookSource> _sources = const <ImportedBookSource>[];
   MigrationImportRecord? _migrationResult;
   String? _migrationMessage;
+  String? _migrationAccessMessage;
   LegacyImportReport? _spaceImport;
   String? _spaceStorePath;
   String? _spaceMessage;
@@ -638,6 +639,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
         result: _migrationResult,
         sources: _sources,
         message: _migrationMessage,
+        accessMessage: _migrationAccessMessage,
         spaceImport: _spaceImport,
         spaceStorePath: _spaceStorePath,
         spaceMessage: _spaceMessage,
@@ -651,12 +653,24 @@ class _LiberHomePageState extends State<LiberHomePage> {
             if (!mounted) return;
             setState(() {
               _migrationResult = result;
+              _migrationAccessMessage = null;
               _migrationMessage = AppLocalizations.of(
                 context,
               ).importPreviewDone;
             });
             if (result.bookCount > 0) {
-              await _refreshLibraryViews();
+              try {
+                await _refreshLibraryViews();
+              } on LibraryAccessFailure catch (error) {
+                await _library?.refreshCommittedRows();
+                await _refreshShelfViews();
+                if (mounted) {
+                  final message = AppLocalizations.of(
+                    this.context,
+                  ).libraryOperationFailed('$error');
+                  setState(() => _migrationAccessMessage = message);
+                }
+              }
             } else {
               await _refreshShelfViews();
             }
@@ -1915,6 +1929,7 @@ class _MigrationPage extends StatelessWidget {
     required this.result,
     required this.sources,
     required this.message,
+    required this.accessMessage,
     required this.spaceImport,
     required this.spaceStorePath,
     required this.spaceMessage,
@@ -1927,6 +1942,7 @@ class _MigrationPage extends StatelessWidget {
   final MigrationImportRecord? result;
   final List<ImportedBookSource> sources;
   final String? message;
+  final String? accessMessage;
   final LegacyImportReport? spaceImport;
   final String? spaceStorePath;
   final String? spaceMessage;
@@ -2037,6 +2053,10 @@ class _MigrationPage extends StatelessWidget {
         if (message != null) ...[
           const SizedBox(height: 16),
           Text(message!, key: const ValueKey('migration-status')),
+        ],
+        if (accessMessage != null) ...[
+          const SizedBox(height: 8),
+          Text(accessMessage!, key: const ValueKey('migration-access-status')),
         ],
         if (sources.isNotEmpty) ...[
           const SizedBox(height: 20),

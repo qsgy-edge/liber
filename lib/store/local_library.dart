@@ -125,6 +125,9 @@ class LocalLibrary {
 
   Future<void> load() => _serialize(_load);
 
+  /// Refreshes committed rows without querying providers or changing relink state.
+  Future<void> refreshCommittedRows() => _serialize(_refresh);
+
   Future<void> _load() async {
     final managedId = await store.setting(managedRootKey);
     final unreadableAndroidRoots = <String>{};

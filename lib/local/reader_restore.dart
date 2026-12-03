@@ -173,17 +173,32 @@ class ReaderLines {
   /// The line containing [textOffset], with the window its start was found in.
   Future<WindowedLine> lineAt(int textOffset) async {
     final anchor = anchorBefore(textOffset);
+    var line = ReaderLine(
+      start: anchor?.codeUnitOffset ?? 0,
+      lineIndex: anchor?.lineIndex ?? 0,
+    );
+    var offset = line.start;
     WindowedLine? found;
-    await for (final line in linesFrom(
-      ReaderLine(
-        start: anchor?.codeUnitOffset ?? 0,
-        lineIndex: anchor?.lineIndex ?? 0,
-      ),
-    )) {
-      if (line.line.start > textOffset) break;
-      found = line;
+    while (true) {
+      final window = await read(offset);
+      found ??= WindowedLine(line: line, window: window);
+      for (var unit = 0; unit < window.text.length; unit++) {
+        final start = window.textOffset + unit + 1;
+        if (start > textOffset) break;
+        if (window.text.codeUnitAt(unit) == 0x0a) {
+          line = ReaderLine(start: start, lineIndex: line.lineIndex + 1);
+          found = WindowedLine(line: line, window: window);
+        }
+      }
+      final end = window.textOffset + window.text.length;
+      if (window.atEnd ||
+          end > textOffset ||
+          end <= offset ||
+          end >= index.codeUnitLength) {
+        return found!;
+      }
+      offset = end;
     }
-    return found!;
   }
 
   /// The start of line [lineIndex], or null when the file has fewer lines than

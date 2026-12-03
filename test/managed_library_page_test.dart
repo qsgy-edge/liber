@@ -155,6 +155,71 @@ void main() {
   );
   tearDown(() => deleteTempDirectory(scratch));
 
+  testWidgets(
+    'backup import refreshes committed views when existing metadata fails',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        final io = MemoryLibraryAccess();
+        final access = PickerAccess(io)..selectedDirectory = io.addRoot('one');
+        access.selectedFiles = [io.addFile('source-one', 'book.txt', 'bytes')];
+        final store = await openPage(tester, scratch, access);
+        try {
+          await importCurrentSelection(tester);
+          final existing = (await store.localBooks()).single;
+          final managedFile = (await store.localFile(
+            existing.rootId!,
+            existing.relativePath!,
+          ))!;
+          io.statFailures[managedFile.locator!] = LibraryAccessError.io;
+          final backup = File('${scratch.path}/backup.zip');
+          await backup.writeAsBytes(
+            backupZip(books: [localBook('content://provider/document/live')]),
+          );
+          final originalPicker = FilePickerPlatform.instance;
+          addTearDown(() => FilePickerPlatform.instance = originalPicker);
+          FilePickerPlatform.instance = _BackupPicker(backup);
+          await tester.tap(find.text('Migration'));
+          await tester.pump();
+          await tester.tap(find.text('Choose a Legado backup'));
+          await waitFor(
+            tester,
+            () => (find.text('Import preview ready').evaluate().isNotEmpty),
+          );
+          await waitFor(
+            tester,
+            () => find
+                .textContaining('Injected LibraryAccessError.io')
+                .evaluate()
+                .isNotEmpty,
+          );
+          final imported = (await store.localBooks()).singleWhere(
+            (book) => book.id != existing.id,
+          );
+          await tester.tap(find.text('Local library'));
+          await tester.pump();
+          await waitFor(
+            tester,
+            () => find
+                .byKey(ValueKey('library-relink-action-${imported.id}'))
+                .evaluate()
+                .isNotEmpty,
+          );
+          await tester.tap(find.text('Bookshelf'));
+          await tester.pump();
+          expect(find.text(imported.title), findsWidgets);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await store.close();
+        }
+      });
+    },
+  );
+
   testWidgets('backup import exposes the relink action without restarting', (
     tester,
   ) async {
