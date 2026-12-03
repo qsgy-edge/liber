@@ -167,6 +167,7 @@ class LocalReader {
   ReaderIndex? _index;
   ReaderLines? _lines;
   bool _indexLacksToc = false;
+  bool _openingCachedPage = false;
   ReaderWindow? _window;
   ProgressRecord? _position;
   List<LocalReaderNotice> _notices = const <LocalReaderNotice>[];
@@ -273,98 +274,54 @@ class LocalReader {
       final facts = await library.fileIndex(book);
       final stored = await library.progressRecordOf(book.id);
       // Recheck a cached empty file: it may have been refilled at the same mtime.
-      var index = facts.describes(modifiedAt) && facts.textLength != 0
+      final cached = facts.describes(modifiedAt) && facts.textLength != 0
           ? _asIndex(facts)
           : null;
-      RestoredPosition? restored;
-      if (index != null && stored != null) {
+      var openedFromCache = false;
+      ReaderIndex? fresh;
+      if (cached != null) {
+        _indexLacksToc = true;
+        _openingCachedPage = true;
         try {
-          restored = await _resolve(index, stored);
-          if (restored.changed) index = null;
+          final restored = stored == null
+              ? null
+              : await _resolve(cached, stored);
+          if (restored == null || !restored.changed) {
+            await _showInitialPage(cached, stored, restored);
+            openedFromCache = true;
+          }
+        } on _CachedTocLengthChanged catch (change) {
+          fresh = change.index;
         } on TextEngineError_OffsetOutOfRange {
-          // A matching mtime did not make the cached length or anchors valid.
-          // Run the same restore once against a fresh index, not a clamp.
-          index = null;
+          if (!_indexLacksToc) rethrow;
+          // A matching mtime and anchor cannot prove the cached length. If
+          // the initial page needs a boundary past EOF, restore again once.
+        } finally {
+          _openingCachedPage = false;
         }
       }
-      _indexLacksToc = index != null;
-      if (index == null) {
-        final pass = await engine.index(book.path);
-        await library.putFileIndex(
-          book,
-          encoding: pass.encoding,
-          codeUnitLength: pass.codeUnitLength,
-          modifiedAt: modifiedAt,
-          anchors: pass.anchors,
-        );
-        index = pass;
-        restored = stored == null || pass.codeUnitLength == 0
-            ? null
-            : await _resolve(pass, stored);
+      if (openedFromCache) {
+        await library.setNeedsRelink(book, false);
+        return;
       }
+
+      final index = fresh ?? await engine.index(book.path);
+      await library.putFileIndex(
+        book,
+        encoding: index.encoding,
+        codeUnitLength: index.codeUnitLength,
+        modifiedAt: modifiedAt,
+        anchors: index.anchors,
+      );
       if (index.codeUnitLength == 0) {
         _error = '文件是空的';
         return;
       }
-      _useIndex(index);
-      if (_processed && _indexLacksToc) {
-        final lineStart = restored?.line.start ?? 0;
-        final savedChapter = int.tryParse(stored?.chapterKey ?? '');
-        // A saved chapter also determines the page's bounds and body rules
-        // when the restored line is not itself a title.
-        if (await _mightBeShortHeading(lineStart) ||
-            (savedChapter != null &&
-                savedChapter >= 0 &&
-                savedChapter < lineStart &&
-                await _mightBeShortHeading(savedChapter))) {
-          index = await _recoverCachedToc();
-        }
-      }
-      final restoredNotice = restored == null
-          ? null
-          : restoreNotice(restored.tier);
-      _notices = restoredNotice == null
-          ? const <LocalReaderNotice>[]
-          : <LocalReaderNotice>[restoredNotice];
-      final position = restored == null
-          ? _startPosition(index)
-          : _recordAt(
-              index,
-              stored: stored!,
-              line: restored.line,
-              offsetInLine: restored.offsetInLine,
-            );
-      // D4's change detection feeds the relink flag: the same facts that
-      // restored the position decide whether the file is still the one the
-      // record describes.
+      _indexLacksToc = false;
+      final restored = stored == null ? null : await _resolve(index, stored);
+      // D4's change detection feeds the relink flag.
       await library.setNeedsRelink(book, restored != null && restored.changed);
-      if (_processed) {
-        final lineStart = position.lineStart;
-        final unit = await _materialise(
-          await _unitStartFor(lineStart),
-          containing: lineStart,
-        );
-        final heading = unit.heading;
-        // A displayed heading survived, but separator lines still belong to
-        // the body and its edit script determines whether they were deleted.
-        if ((heading == null || lineStart >= heading.rawEnd) &&
-            unit.bodyMap.imageOf(lineStart) == null) {
-          _notices = <LocalReaderNotice>[
-            ..._notices,
-            LocalReaderNotice.readerDeletedPosition,
-          ];
-        }
-        final pageStart = heading == null
-            ? _processedLineStartAt(
-                unit.processedText,
-                unit.bodyMap.processedForRaw(lineStart),
-              )
-            : 0;
-        await _showProcessedPage(unit, pageStart, position);
-      } else {
-        _position = position;
-        await _readRawPage();
-      }
+      await _showInitialPage(index, stored, restored);
       if (restored != null && restored.changed) await _save();
     } on LibraryAccessFailure catch (error) {
       if (error.code == LibraryAccessError.permission ||
@@ -378,6 +335,68 @@ class LocalReader {
       _busy = false;
       _pendingOpens -= 1;
     }
+  }
+
+  Future<void> _showInitialPage(
+    ReaderIndex index,
+    ProgressRecord? stored,
+    RestoredPosition? restored,
+  ) async {
+    _useIndex(index);
+    if (_processed && _indexLacksToc) {
+      final lineStart = restored?.line.start ?? 0;
+      final savedChapter = int.tryParse(stored?.chapterKey ?? '');
+      // A saved chapter also determines the page's bounds and body rules
+      // when the restored line is not itself a title.
+      if (await _mightBeShortHeading(lineStart) ||
+          (savedChapter != null &&
+              savedChapter >= 0 &&
+              savedChapter < lineStart &&
+              await _mightBeShortHeading(savedChapter))) {
+        index = await _recoverCachedToc();
+      }
+    }
+    final restoredNotice = restored == null
+        ? null
+        : restoreNotice(restored.tier);
+    var notices = restoredNotice == null
+        ? const <LocalReaderNotice>[]
+        : <LocalReaderNotice>[restoredNotice];
+    final position = restored == null
+        ? _startPosition(index)
+        : _recordAt(
+            index,
+            stored: stored!,
+            line: restored.line,
+            offsetInLine: restored.offsetInLine,
+          );
+    if (_processed) {
+      final lineStart = position.lineStart;
+      final unit = await _materialise(
+        await _unitStartFor(lineStart),
+        containing: lineStart,
+      );
+      final heading = unit.heading;
+      // A displayed heading survived, but separator lines still belong to
+      // the body and its edit script determines whether they were deleted.
+      if ((heading == null || lineStart >= heading.rawEnd) &&
+          unit.bodyMap.imageOf(lineStart) == null) {
+        notices = <LocalReaderNotice>[
+          ...notices,
+          LocalReaderNotice.readerDeletedPosition,
+        ];
+      }
+      final pageStart = heading == null
+          ? _processedLineStartAt(
+              unit.processedText,
+              unit.bodyMap.processedForRaw(lineStart),
+            )
+          : 0;
+      await _showProcessedPage(unit, pageStart, position);
+    } else {
+      await _readRawPage(position);
+    }
+    _notices = notices;
   }
 
   /// The next page.
@@ -559,22 +578,21 @@ class LocalReader {
     final index = _index;
     final position = _position;
     if (index == null || position == null) return;
-    _position = _recordAt(
-      index,
-      stored: position,
-      line: target.line,
-      offsetInLine: raw - target.line.start,
+    await _readRawPage(
+      _recordAt(
+        index,
+        stored: position,
+        line: target.line,
+        offsetInLine: raw - target.line.start,
+      ),
     );
-    await _readRawPage();
     await _save();
   }
 
   /// Reads the window that shows the reader's line and keeps the anchor the
   /// record is written with.
-  Future<void> _readRawPage() async {
-    final position = _position;
-    final lines = _lines;
-    if (position == null || lines == null) return;
+  Future<void> _readRawPage(ProgressRecord position) async {
+    final lines = _lines!;
     final window = await lines.read(
       position.lineStart,
       maxCodeUnits: pageCodeUnits,
@@ -606,6 +624,14 @@ class LocalReader {
     final chapter = region.headingAt(rawStart, index);
     final rawEnd = range.end;
     final bodyStart = range.bodyStart;
+    // When a stripped heading fills the unit, show the first body unit.
+    // Walking backward from that body must stay before its boundary.
+    if (chapter != null &&
+        rawEnd == bodyStart &&
+        rawEnd < region.end &&
+        (previousBoundary == null || rawEnd < previousBoundary)) {
+      return _materialise(bodyStart, previousBoundary: previousBoundary);
+    }
     final body = range.discardedBlankBody
         ? ''
         : range.blankBody ??
@@ -1225,6 +1251,11 @@ class LocalReader {
 
   Future<ReaderIndex> _recoverCachedToc() async {
     final index = await engine.index(book.path);
+    if (_openingCachedPage && index.codeUnitLength != _index!.codeUnitLength) {
+      // Abort materialisation before using a position restored against stale
+      // length or anchors. Open can reuse this pass to run D4's tiers again.
+      throw _CachedTocLengthChanged(index);
+    }
     _useIndex(index);
     _indexLacksToc = false;
     return index;
@@ -1246,6 +1277,12 @@ class LocalReader {
     codeUnitLength: facts.textLength!,
     anchors: facts.anchors,
   );
+}
+
+class _CachedTocLengthChanged implements Exception {
+  const _CachedTocLengthChanged(this.index);
+
+  final ReaderIndex index;
 }
 
 /// One chapter region: the file range between two TOC boundaries.
