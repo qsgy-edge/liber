@@ -599,6 +599,59 @@ void main() {
     },
   );
 
+  test('empty managed root checks a registered Android tree alias', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    final alias = access.addRoot(
+      selected.identity,
+      locator: 'content://provider/tree/primary:Third',
+    );
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'registered-alias',
+        displayName: alias.displayName,
+        kind: const Value('android'),
+        identity: const Value('stale-cache'),
+        locator: Value(alias.locator),
+      ),
+    );
+    access.rootFailures[alias.locator] = LibraryAccessError.io;
+    final before = await store.allLocalRoots();
+    access.inspectedRoots.clear();
+
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.io)),
+    );
+    expect(access.inspectedRoots, contains(alias.locator));
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+
+    access.rootFailures[alias.locator] = LibraryAccessError.missing;
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.collision)),
+    );
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+
+    access.rootFailures.remove(alias.locator);
+    final result = await select(selected);
+    expect(result.root.id, 'registered-alias');
+    expect(
+      await store.setting(LocalLibrary.managedRootKey),
+      'registered-alias',
+    );
+    expect(
+      (await store.allLocalRoots()).map((root) => root.id),
+      unorderedEquals([old.id, 'registered-alias']),
+    );
+    expect(access.copyCount, 0);
+  });
+
   for (final association in ['current book', 'original book', 'unowned file']) {
     for (final failure in [
       LibraryAccessError.io,

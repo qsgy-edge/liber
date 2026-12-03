@@ -658,18 +658,37 @@ class LocalLibrary {
         selectingAndroidTree &&
         oldLocation!.locator != actual.locator &&
         !oldLocation.sameLocation(actual) &&
-        !roots.values.any(
-          (root) =>
-              root.id != old.id &&
-              _location(root)?.sameLocation(actual) == true,
-        )) {
+        !await store.hasLocalRootAssociations(old.id)) {
       // A different SAF tree needs no proof about the old provider when there
-      // are no stored associations to move. Do not reinterpret an old I/O
-      // error as a missing document or infer that the two trees are identical.
+      // are no stored associations to move. Check other registrations before
+      // replacing the empty root, including aliases with stale identities.
+      final possibleMatches = <LocalRoot>[];
+      for (final root in roots.values) {
+        if (root.id == old.id) continue;
+        final registered = _location(root);
+        if (registered?.kind != LibraryLocationKind.android) continue;
+        if (registered!.sameLocation(actual) ||
+            await _androidIdentity?.sameAndroidTree(
+                  registered.locator,
+                  actual.locator,
+                ) !=
+                false) {
+          possibleMatches.add(root);
+        }
+      }
+      final matching = possibleMatches.isEmpty
+          ? null
+          : await _matchingRoot(actual, roots: possibleMatches);
+      if (possibleMatches.isNotEmpty && matching == null) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.collision,
+          'Cannot verify the registered library location',
+        );
+      }
       final selected = await store.transaction(() async {
         if (await store.hasLocalRootAssociations(old.id)) return null;
         transfer.checkCancelled();
-        final root = await _saveRoot(old.id, actual);
+        final root = await _saveRoot(matching?.id ?? old.id, actual);
         await store.putSetting(managedRootKey, root.id);
         await store.putSetting(activeRootKey, root.id);
         transfer.checkCancelled();
@@ -681,6 +700,12 @@ class LocalLibrary {
           this,
           root: selected,
           previousFiles: const [],
+        );
+      }
+      if (matching != null) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.collision,
+          'Managed library changed while selecting a registered location',
         );
       }
     }
@@ -1479,11 +1504,14 @@ class LocalLibrary {
         ),
       );
 
-  Future<LocalRoot?> _matchingRoot(LibraryLocation actual) async {
+  Future<LocalRoot?> _matchingRoot(
+    LibraryLocation actual, {
+    Iterable<LocalRoot>? roots,
+  }) async {
     final comparison = actual.kind == LibraryLocationKind.android
         ? _androidIdentity
         : null;
-    for (final root in await store.allLocalRoots()) {
+    for (final root in roots ?? await store.allLocalRoots()) {
       final location = _location(root);
       if (location == null || location.kind != actual.kind) continue;
       // Only a confirmed different tree can skip inspection. URI aliases and
