@@ -664,23 +664,48 @@ class LocalLibrary {
     if (old != null &&
         selectingAndroidTree &&
         oldLocation!.locator != actual.locator &&
-        (oldTreeMatch == false ||
-            (oldTreeMatch == null && !oldLocation.sameLocation(actual))) &&
+        oldTreeMatch != true &&
         !await store.hasLocalRootAssociations(old.id)) {
-      // Only positive native matches (or the exact locator) can require grant
-      // inspection; stale identities and unrecognized URIs do not establish one.
+      // Native comparisons rule out distinct trees without provider access.
+      // Unknown tree-shaped references on the same provider remain ambiguous.
       LocalRoot? matching;
       for (final root in roots.values) {
         if (root.id == old.id) continue;
         final registered = _location(root);
         if (registered?.kind != LibraryLocationKind.android) continue;
-        if (registered!.locator != actual.locator &&
-            await _androidIdentity?.sameAndroidTree(
-                  registered.locator,
-                  actual.locator,
-                ) !=
-                true) {
-          continue;
+        final comparison = registered!.locator == actual.locator
+            ? true
+            : await _androidIdentity?.sameAndroidTree(
+                registered.locator,
+                actual.locator,
+              );
+        if (comparison == false) continue;
+        if (comparison == null) {
+          final candidate = Uri.tryParse(registered.locator);
+          final selectedUri = Uri.tryParse(actual.locator);
+          if (candidate != null) {
+            if (candidate.scheme != 'content') continue;
+            final segments = candidate.path
+                .split('/')
+                .where((part) => part.isNotEmpty)
+                .toList();
+            if (segments.length < 2) continue;
+            try {
+              if (Uri.decodeComponent(segments.first) != 'tree') continue;
+            } on FormatException {
+              // An undecodable first segment cannot safely rule out a tree.
+            }
+            if (selectedUri != null &&
+                candidate.authority.isNotEmpty &&
+                selectedUri.authority.isNotEmpty &&
+                candidate.authority != selectedUri.authority) {
+              continue;
+            }
+          }
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
         }
         try {
           if (!(await access.inspectRoot(registered)).sameLocation(actual)) {
@@ -704,28 +729,35 @@ class LocalLibrary {
         }
         matching = root;
       }
-      final selected = await store.transaction(() async {
-        if (await store.hasLocalRootAssociations(old.id)) return null;
-        transfer.checkCancelled();
-        final root = await _saveRoot(matching?.id ?? old.id, actual);
-        await store.putSetting(managedRootKey, root.id);
-        await store.putSetting(activeRootKey, root.id);
-        transfer.checkCancelled();
-        return root;
-      });
-      if (selected != null) {
-        await _refresh();
-        return LibraryMigrationResult._(
-          this,
-          root: selected,
-          previousFiles: const [],
-        );
-      }
-      if (matching != null) {
-        throw const LibraryAccessFailure(
-          LibraryAccessError.collision,
-          'Managed library changed while selecting a registered location',
-        );
+      // An unknown current locator with the same cached identity still follows
+      // renewal when no other registration matched; the cache never skips the
+      // destination check above.
+      if (matching != null ||
+          oldTreeMatch != null ||
+          !oldLocation.sameLocation(actual)) {
+        final selected = await store.transaction(() async {
+          if (await store.hasLocalRootAssociations(old.id)) return null;
+          transfer.checkCancelled();
+          final root = await _saveRoot(matching?.id ?? old.id, actual);
+          await store.putSetting(managedRootKey, root.id);
+          await store.putSetting(activeRootKey, root.id);
+          transfer.checkCancelled();
+          return root;
+        });
+        if (selected != null) {
+          await _refresh();
+          return LibraryMigrationResult._(
+            this,
+            root: selected,
+            previousFiles: const [],
+          );
+        }
+        if (matching != null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Managed library changed while selecting a registered location',
+          );
+        }
       }
     }
     LibraryLocation? inspectedOld;
@@ -1523,14 +1555,11 @@ class LocalLibrary {
         ),
       );
 
-  Future<LocalRoot?> _matchingRoot(
-    LibraryLocation actual, {
-    Iterable<LocalRoot>? roots,
-  }) async {
+  Future<LocalRoot?> _matchingRoot(LibraryLocation actual) async {
     final comparison = actual.kind == LibraryLocationKind.android
         ? _androidIdentity
         : null;
-    for (final root in roots ?? await store.allLocalRoots()) {
+    for (final root in await store.allLocalRoots()) {
       final location = _location(root);
       if (location == null || location.kind != actual.kind) continue;
       // Only a confirmed different tree can skip inspection. URI aliases and

@@ -303,10 +303,24 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         false
     }
 
+    // Root inspection accepts every isTreeUri spelling, including extra or
+    // empty path segments. Validate the effective raw ID before lenient decode.
+    private fun treeComparisonIdentity(locator: String?): SafIdentity? {
+        if (locator.isNullOrEmpty()) return null
+        val uri = Uri.parse(locator)
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri) ||
+            !SAF_SEGMENT.matches(uri.encodedAuthority.orEmpty())) return null
+        val authority = uri.authority?.takeIf { it.isNotEmpty() && '\uFFFD' !in it } ?: return null
+        val segments = uri.encodedPath?.split('/')?.filter { it.isNotEmpty() } ?: return null
+        val rawId = segments.getOrNull(1) ?: return null
+        if (!SAF_SEGMENT.matches(rawId) || !hasValidEscapedUtf8(rawId)) return null
+        return SafIdentity(authority, DocumentsContract.getTreeDocumentId(uri))
+    }
+
     private fun compareReferences(method: String, args: Map<String, Any?>): Any? = when (method) {
         "sameAndroidTree" -> {
-            val stored = safIdentity(args["stored"] as? String, tree = true)
-            val selected = safIdentity(args["selected"] as? String, tree = true)
+            val stored = treeComparisonIdentity(args["stored"] as? String)
+            val selected = treeComparisonIdentity(args["selected"] as? String)
             if (stored == null || selected == null) null else stored == selected
         }
         "sameAndroidProvider" -> {

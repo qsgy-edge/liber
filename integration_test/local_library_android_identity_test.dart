@@ -8,6 +8,42 @@ import 'package:liber/local/platform_library_access.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('SAF tree comparisons follow root URI identity', (tester) async {
+    const provider = 'content://com.example.books';
+    const selected = '$provider/tree/primary%3AB';
+    final access = PlatformLibraryAccess();
+    for (final alias in [
+      '$selected/',
+      '$provider//tree//primary%3AB/document/other',
+      '$provider/%74ree/primary:B?ignored=1',
+    ]) {
+      expect(
+        await access.sameAndroidTree(alias, selected),
+        isTrue,
+        reason: alias,
+      );
+    }
+    expect(
+      await access.sameAndroidTree('$provider/tree/%FF', selected),
+      isNull,
+    );
+    expect(
+      await access.sameAndroidTree('$provider/document/retired', selected),
+      isNull,
+    );
+    expect(
+      await access.sameAndroidTree('$provider/tree/other', selected),
+      isFalse,
+    );
+    expect(
+      await access.sameAndroidTree(
+        '$provider/tree/%EF%BF%BD',
+        '$provider/tree/\uFFFD',
+      ),
+      isTrue,
+    );
+  }, skip: !Platform.isAndroid);
+
   testWidgets(
     'SAF document IDs containing U+FFFD reserve aliases across trees',
     skip: !Platform.isAndroid,
