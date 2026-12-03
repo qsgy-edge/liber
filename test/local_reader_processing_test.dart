@@ -249,18 +249,23 @@ void main() {
     expect(reader.hasPrevious, isFalse);
   });
 
-  test('长章首单元只有标题、后面还有原始正文时不显示标题', () async {
+  test('长章首单元只有标题时直接显示正文，翻页不返回空白单元', () async {
     final opened = await openBook(
-      text: '第1章 起点\n正文很长，后面还有很多字。\n',
+      text: '第1章 起点\n正文很长，后面还有很多字。\n第2章 下一章\n甲行\n',
       processing: literalProcessing([]),
       unitCodeUnits: 7,
     );
     addTearDown(opened.store.close);
+    final reader = opened.reader;
 
-    expect(opened.reader.text, isEmpty);
-    expect(opened.reader.hasNext, isTrue);
-    await opened.reader.next();
-    expect(opened.reader.text, '　　正文很长，后面还有很多字。');
+    expect(reader.error, isNull);
+    expect(reader.text, '　　正文很长，后面还有很多字。');
+    await reader.previous();
+    expect(reader.text, '　　正文很长，后面还有很多字。');
+    await reader.next();
+    expect(reader.text, '　　甲行');
+    await reader.previous();
+    expect(reader.text, '　　正文很长，后面还有很多字。');
   });
 
   test('整章原始正文被规则删完仍不显示原文或标题', () async {
