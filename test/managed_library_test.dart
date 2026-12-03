@@ -1136,9 +1136,9 @@ void main() {
       },
     );
 
-    for (final knownAlias in [true, false]) {
+    for (final retainedShape in ['matching', 'unknown', 'mismatched key']) {
       test(
-        'previous-copy cleanup refuses a stale ${knownAlias ? 'matching' : 'unknown'} retained document',
+        'previous-copy cleanup verifies a stale $retainedShape retained document',
         () async {
           access.rootFailures[oldTree.locator] = LibraryAccessError.io;
           await reconnect(
@@ -1153,12 +1153,13 @@ void main() {
           await store.putLocalFile(
             LocalFilesCompanion.insert(
               rootId: old.id,
-              relativePath: knownAlias ? file.key : 'unproven',
-              locator: Value(
-                knownAlias
-                    ? '${oldTree.locator}/document/${Uri.encodeComponent(file.key)}'
-                    : 'content://provider/unfamiliar',
-              ),
+              relativePath: retainedShape == 'matching' ? file.key : 'unproven',
+              locator: Value(switch (retainedShape) {
+                'matching' =>
+                  '${oldTree.locator}/document/${Uri.encodeComponent(file.key)}',
+                'mismatched key' => retained.locator,
+                _ => 'content://provider/unfamiliar',
+              }),
             ),
           );
           final before = Map.of(access.bytes);
@@ -3759,7 +3760,8 @@ Matcher accessError(LibraryAccessError code) =>
 
 /// Contract fake: real SQLite publication with injectable IO failures. This is
 /// not provider/descriptor or native streaming-byte execution evidence.
-class MemoryLibraryAccess implements LibraryAccess {
+class MemoryLibraryAccess
+    implements LibraryAccess, AndroidLibraryIdentityAccess {
   final roots = <String, LibraryLocation>{};
   final files = <String, LibraryFileReference>{};
   final bytes = <String, String>{};
@@ -3853,6 +3855,63 @@ class MemoryLibraryAccess implements LibraryAccess {
     files[member.locator] = member;
     bytes[member.locator] = bytes[file.locator]!;
     return member;
+  }
+
+  // Model the SAF identities of this fixture's Android URIs without IO.
+  static (String, String)? _safId(String? locator, String type) {
+    final uri = locator == null ? null : Uri.tryParse(locator);
+    if (uri == null || uri.scheme != 'content') return null;
+    final segments = uri.pathSegments;
+    return switch (segments) {
+      [final kind, final id] when kind == type => (uri.authority, id),
+      ['tree', _, 'document', final id] when type == 'document' => (
+        uri.authority,
+        id,
+      ),
+      _ => null,
+    };
+  }
+
+  @override
+  Future<bool?> sameAndroidTree(String stored, String selected) async {
+    final a = _safId(stored, 'tree');
+    final b = _safId(selected, 'tree');
+    return a == null || b == null ? null : a == b;
+  }
+
+  @override
+  Future<bool> sameAndroidProvider(String tree, String document) async {
+    final authority = _safId(tree, 'tree')?.$1;
+    return authority != null && authority == _safId(document, 'document')?.$1;
+  }
+
+  @override
+  Future<Map<String, String>> matchingAndroidDocuments(
+    List<String> stored,
+    List<LibraryFileReference> selected,
+  ) async {
+    final keys = {
+      for (final file in selected) ?_safId(file.locator, 'document'): file.key,
+    };
+    return {
+      for (final locator in stored) locator: ?keys[_safId(locator, 'document')],
+    };
+  }
+
+  @override
+  Future<bool> differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  ) async {
+    final a = _safId(stored.locator, 'document');
+    final b = _safId(inspected.locator, 'document');
+    return a != null &&
+        b != null &&
+        a.$2 == stored.key &&
+        _safId(stored.root?.locator, 'tree')?.$1 == a.$1 &&
+        b.$2 == inspected.key &&
+        inspected.identity == '${b.$1}:${b.$2}' &&
+        a != b;
   }
 
   Never fail(LibraryAccessError code) =>

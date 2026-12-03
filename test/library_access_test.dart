@@ -18,6 +18,87 @@ void main() {
   });
 
   test(
+    'Android identity hints pass opaque references to the channel',
+    () async {
+      final access = PlatformLibraryAccess(channel: channel);
+      const tree = LibraryLocation(
+        kind: LibraryLocationKind.android,
+        locator: 'opaque stored tree',
+        identity: 'opaque tree identity',
+        displayName: 'tree',
+      );
+      const stored = LibraryFileReference(
+        kind: LibraryLocationKind.android,
+        locator: 'opaque stored locator',
+        key: 'opaque stored key',
+        name: 'stored.txt',
+        root: tree,
+      );
+      const selected = LibraryFileReference(
+        kind: LibraryLocationKind.android,
+        locator: 'opaque selected locator',
+        key: 'opaque selected key',
+        name: 'selected.txt',
+        identity: 'opaque document identity',
+      );
+      final compared = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        compared.add(call.method);
+        switch (call.method) {
+          case 'sameAndroidTree':
+            expect(call.arguments, {
+              'stored': tree.locator,
+              'selected': 'different tree spelling',
+            });
+            return null;
+          case 'sameAndroidProvider':
+            expect(call.arguments, {
+              'tree': tree.locator,
+              'document': selected.locator,
+            });
+            return true;
+          case 'matchingAndroidDocuments':
+            expect(call.arguments, {
+              'stored': [stored.locator],
+              'selected': [
+                {'locator': selected.locator, 'key': selected.key},
+              ],
+            });
+            return {stored.locator: selected.key};
+          case 'differentAndroidDocument':
+            expect(call.arguments, {
+              'stored': stored.toJson(),
+              'inspected': selected.toJson(),
+            });
+            return false;
+          default:
+            fail('Unexpected provider operation: ${call.method}');
+        }
+      });
+
+      expect(
+        await access.sameAndroidTree(tree.locator, 'different tree spelling'),
+        isNull,
+      );
+      expect(
+        await access.sameAndroidProvider(tree.locator, selected.locator),
+        isTrue,
+      );
+      expect(
+        await access.matchingAndroidDocuments([stored.locator], [selected]),
+        {stored.locator: selected.key},
+      );
+      expect(await access.differentAndroidDocument(stored, selected), isFalse);
+      expect(compared, [
+        'sameAndroidTree',
+        'sameAndroidProvider',
+        'matchingAndroidDocuments',
+        'differentAndroidDocument',
+      ]);
+    },
+  );
+
+  test(
     'filesystem receipts prove actual containment and preserve outside files',
     () async {
       final scratch = await Directory.systemTemp.createTemp('liber-access-');

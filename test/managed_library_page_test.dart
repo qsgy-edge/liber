@@ -38,6 +38,23 @@ class PickerAccess extends PlatformLibraryAccess {
   }
 
   @override
+  Future<bool?> sameAndroidTree(String stored, String selected) =>
+      memory.sameAndroidTree(stored, selected);
+  @override
+  Future<bool> sameAndroidProvider(String tree, String document) =>
+      memory.sameAndroidProvider(tree, document);
+  @override
+  Future<Map<String, String>> matchingAndroidDocuments(
+    List<String> stored,
+    List<LibraryFileReference> selected,
+  ) => memory.matchingAndroidDocuments(stored, selected);
+  @override
+  Future<bool> differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  ) => memory.differentAndroidDocument(stored, inspected);
+
+  @override
   Future<LibraryLocation> inspectRoot(
     LibraryLocation root, {
     bool writable = false,

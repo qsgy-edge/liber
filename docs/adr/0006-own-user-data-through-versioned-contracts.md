@@ -47,8 +47,11 @@ transaction switch the managed root and re-key the current files and books. The
 old root and historical associations remain, the file index is rebuilt on
 access, and all book IDs and progress are retained. No book files are copied or
 deleted, and a cancelled or failed attempt does not change library associations
-or settings. The system picker handles folder grants separately from this
-transaction.
+or settings. An empty Android managed root is the exception: if it has no
+stored associations and the new tree would not duplicate a registered root,
+Liber can retain the managed root ID after verifying the new tree is writable,
+without requiring access to the old tree. The system picker handles folder
+grants separately from the store transaction.
 
 File access is authorized independently of book identity. Android document keys
 and URIs remain opaque; Apple roots retain scoped bookmarks. Original import

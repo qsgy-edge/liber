@@ -18,6 +18,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.FileNotFoundException
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -80,6 +81,8 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
                         .forEach { jobs.remove(it.key, it.value) }
                     execute(result) { try { copy(args, job) } finally { job.finished = true } }
                 }
+                "sameAndroidTree", "sameAndroidProvider", "matchingAndroidDocuments", "differentAndroidDocument" ->
+                    execute(result) { compareReferences(call.method, args) }
                 "inspectRoot", "list", "stat", "fileInRoot", "fingerprint", "acquireRead",
                 "deleteFile", "renameFile", "replaceFile" -> execute(result) { dispatch(call.method, args) }
                 else -> result.notImplemented()
@@ -261,6 +264,84 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
             throw Failure("unsupported", "SAF does not guarantee recoverable atomic replacement")
         }
         else -> throw Failure("unsupported", "Unknown operation")
+    }
+
+    // These are comparisons of known reference spellings, not grant or
+    // membership checks. An unknown stored shape must not rule out a match.
+    private data class SafIdentity(val authority: String, val id: String) {
+        val identity: String get() = "$authority:$id"
+    }
+
+    private fun safIdentity(locator: String?, tree: Boolean): SafIdentity? {
+        if (locator.isNullOrEmpty()) return null
+        val uri = Uri.parse(locator)
+        if (uri.scheme != "content" || uri.encodedQuery != null || uri.encodedFragment != null) return null
+        val authority = uri.authority?.takeIf { it.isNotEmpty() && '\uFFFD' !in it } ?: return null
+        val path = uri.encodedPath ?: return null
+        if (tree) {
+            if (!SAF_SEGMENT.matches(uri.encodedAuthority.orEmpty()) ||
+                !SAF_TREE_PATH.matches(path) || !DocumentsContract.isTreeUri(uri)) return null
+        } else if (!SAF_DOCUMENT_AUTHORITY.matches(uri.encodedAuthority.orEmpty()) ||
+            !SAF_DOCUMENT_PATH.matches(path)) return null
+        if (!hasValidEscapedUtf8(path)) return null
+        val id = if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+        return SafIdentity(authority, id)
+    }
+
+    // The shape check already guarantees %HH syntax. Validate each escaped
+    // byte run before Uri's lenient decode can conflate malformed bytes with U+FFFD.
+    private fun hasValidEscapedUtf8(path: String): Boolean = try {
+        for (match in SAF_PERCENT_RUN.findAll(path)) {
+            val escapes = match.value
+            ByteArray(escapes.length / 3) { index ->
+                val start = index * 3 + 1
+                escapes.substring(start, start + 2).toInt(16).toByte()
+            }.decodeToString(throwOnInvalidSequence = true)
+        }
+        true
+    } catch (_: CharacterCodingException) {
+        false
+    }
+
+    private fun compareReferences(method: String, args: Map<String, Any?>): Any? = when (method) {
+        "sameAndroidTree" -> {
+            val stored = safIdentity(args["stored"] as? String, tree = true)
+            val selected = safIdentity(args["selected"] as? String, tree = true)
+            if (stored == null || selected == null) null else stored == selected
+        }
+        "sameAndroidProvider" -> {
+            val tree = safIdentity(args["tree"] as? String, tree = true)
+            val document = safIdentity(args["document"] as? String, tree = false)
+            tree != null && document != null && tree.authority == document.authority
+        }
+        "matchingAndroidDocuments" -> {
+            val selected = args["selected"] as? List<*> ?: throw Failure("io", "Invalid selected references")
+            val stored = args["stored"] as? List<*> ?: throw Failure("io", "Invalid stored locators")
+            val keys = mutableMapOf<SafIdentity, String>()
+            for (value in selected) {
+                val file = map(value, "selected document")
+                val identity = safIdentity(file["locator"] as? String, tree = false) ?: continue
+                keys[identity] = string(file, "key")
+            }
+            val matches = mutableMapOf<String, String>()
+            for (value in stored) {
+                val locator = value as? String ?: throw Failure("io", "Invalid stored locator")
+                val key = keys[safIdentity(locator, tree = false)] ?: continue
+                matches[locator] = key
+            }
+            matches
+        }
+        "differentAndroidDocument" -> {
+            val stored = map(args["stored"], "stored document")
+            val inspected = map(args["inspected"], "inspected document")
+            val reference = safIdentity(stored["locator"] as? String, tree = false)
+            val actual = safIdentity(inspected["locator"] as? String, tree = false)
+            val root = stored["root"]?.let { map(it, "stored root") }
+            reference != null && actual != null && reference.id == stored["key"] &&
+                safIdentity(root?.get("locator") as? String, tree = true)?.authority == reference.authority &&
+                actual.id == inspected["key"] && actual.identity == inspected["identity"] && reference != actual
+        }
+        else -> throw Failure("unsupported", "Unknown comparison")
     }
 
     private fun rootMap(uri: Uri): Map<String, Any?> {
@@ -516,5 +597,12 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         private const val FIRST_PICK_REQUEST = 0x4c000000
         private const val LAST_PICK_REQUEST = 0x4cffffff
         private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // DocumentsContract ID accessors alone also accept trailing segments.
+        private const val ENCODED_SEGMENT = "(?:%[0-9a-fA-F]{2}|[^%/?#\\s])++"
+        private val SAF_SEGMENT = Regex(ENCODED_SEGMENT)
+        private val SAF_TREE_PATH = Regex("/tree/$ENCODED_SEGMENT")
+        private val SAF_DOCUMENT_PATH = Regex("(?:/tree/$ENCODED_SEGMENT)?/document/$ENCODED_SEGMENT")
+        private val SAF_DOCUMENT_AUTHORITY = Regex("[A-Za-z0-9_.-]+")
+        private val SAF_PERCENT_RUN = Regex("(?:%[0-9a-fA-F]{2})++")
     }
 }
