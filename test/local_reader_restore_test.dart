@@ -45,6 +45,7 @@ void main() {
       const ReaderWindow(
         text: text,
         textOffset: 100,
+        lineCodeUnitOffset: 100,
         lineIndex: 7,
         atEnd: true,
       ),
@@ -60,6 +61,7 @@ void main() {
       const ReaderWindow(
         text: 'wo\nthree',
         textOffset: 201,
+        lineCodeUnitOffset: 200,
         lineIndex: 3,
         atEnd: true,
       ),

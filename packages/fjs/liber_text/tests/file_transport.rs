@@ -117,6 +117,56 @@ fn owned_file_sparse_seek_uses_the_supplied_anchor() {
     assert_eq!(window.byte_offset, deep);
 }
 
+#[test]
+fn windows_report_utf16_line_starts_from_noninitial_anchors_across_transports() {
+    let scratch = Scratch::new("line-offset");
+    let path = scratch.0.join("book");
+    fs::write(&path, "\u{feff}甲📚\r\né\n书📚\n").unwrap();
+    let anchor = Anchor {
+        byte_offset: 12,
+        code_unit_offset: 5,
+        line_index: 1,
+    };
+    for (offset, line_start, line_byte, line_index, unit) in [
+        (3, 0, 3, 0, "\r"),
+        (4, 0, 3, 0, "\n"),
+        (5, 5, 12, 1, "é"),
+        (6, 5, 12, 1, "\n"),
+        (7, 7, 15, 2, "书"),
+        (8, 7, 15, 2, "�"),
+        (9, 7, 15, 2, "�"),
+        (10, 7, 15, 2, "\n"),
+    ] {
+        let expected = read_window(&path, "UTF-8", None, offset, 1, 128).unwrap();
+        assert_eq!(expected.code_unit_offset, offset);
+        assert_eq!(expected.line_code_unit_offset, line_start);
+        assert_eq!(expected.byte_offset, line_byte);
+        assert_eq!(expected.line_index, line_index);
+        assert_eq!(expected.text, unit);
+        let anchor = (offset >= anchor.code_unit_offset).then_some(anchor);
+        assert_eq!(
+            read_window_file(positioned_file(&path), "UTF-8", anchor, offset, 1, 128).unwrap(),
+            expected
+        );
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let file = positioned_file(&path);
+            assert_eq!(
+                read_window_fd(file.as_raw_fd(), "UTF-8", anchor, offset, 1, 128).unwrap(),
+                expected
+            );
+        }
+    }
+    assert_eq!(
+        read_window(&path, "UTF-8", Some(anchor), 11, 1, 128),
+        Err(TextError::OffsetOutOfRange {
+            offset: 11,
+            code_unit_length: 11,
+        })
+    );
+}
+
 #[cfg(not(unix))]
 #[test]
 fn descriptors_are_explicitly_unsupported_off_unix() {

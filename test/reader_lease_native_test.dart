@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:fjs/fjs.dart' show TextEngineError_Io;
+import 'package:fjs/fjs.dart'
+    show TextEngineError_Io, TextEngineError_OffsetOutOfRange;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/library_access.dart';
 import 'package:liber/local/reader_engine.dart';
@@ -49,6 +50,17 @@ void main() {
         expect(window.text, content.substring(4, 16));
         expect(acquired, 2);
         expect(released, 2);
+        await expectLater(
+          engine.readWindow(
+            path: 'content://stale-original-reference',
+            encoding: index.encoding,
+            textOffset: index.codeUnitLength,
+            maxCodeUnits: 1,
+          ),
+          throwsA(isA<TextEngineError_OffsetOutOfRange>()),
+        );
+        expect(acquired, 3);
+        expect(released, 3);
         expect(await file.readAsString(), content);
       } finally {
         await deleteTempDirectory(scratch);

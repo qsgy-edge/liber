@@ -170,48 +170,35 @@ class ReaderLines {
     }
   }
 
-  /// The line containing [textOffset], with the window its start was found in.
+  /// The line containing [textOffset], with a window of its prefix.
   Future<WindowedLine> lineAt(int textOffset) async {
-    final anchor = anchorBefore(textOffset);
-    var line = ReaderLine(
-      start: anchor?.codeUnitOffset ?? 0,
-      lineIndex: anchor?.lineIndex ?? 0,
+    final atIndexedEnd = textOffset == index.codeUnitLength && textOffset > 0;
+    // A real EOF is not readable. Inspect its preceding unit to distinguish
+    // the virtual line after LF from an unterminated final line.
+    var target = atIndexedEnd
+        ? await read(textOffset - 1, maxCodeUnits: 2)
+        : await read(textOffset);
+    if (atIndexedEnd) {
+      if (!target.atEnd) {
+        // The indexed length was not the real EOF.
+        target = await read(textOffset);
+      } else if (target.text == '\n') {
+        return WindowedLine(
+          line: ReaderLine(start: textOffset, lineIndex: target.lineIndex + 1),
+          window: target,
+        );
+      }
+    }
+    final line = ReaderLine(
+      start: target.lineCodeUnitOffset,
+      lineIndex: target.lineIndex,
     );
-    if (textOffset >= 0 &&
-        textOffset < index.codeUnitLength &&
-        textOffset - line.start >= windowCodeUnits) {
-      // Native windows report the line containing their first code unit; an
-      // LF still belongs to the preceding line. Equal indices prove the sparse
-      // anchor is the target line's start without walking its whole prefix.
-      final target = await read(textOffset, maxCodeUnits: 1);
-      if (target.textOffset == textOffset &&
-          target.text.isNotEmpty &&
-          target.lineIndex == line.lineIndex) {
-        return WindowedLine(line: line, window: await read(line.start));
-      }
-    }
-    var offset = line.start;
-    WindowedLine? found;
-    while (true) {
-      final window = await read(offset);
-      found ??= WindowedLine(line: line, window: window);
-      for (var unit = 0; unit < window.text.length; unit++) {
-        final start = window.textOffset + unit + 1;
-        if (start > textOffset) break;
-        if (window.text.codeUnitAt(unit) == 0x0a) {
-          line = ReaderLine(start: start, lineIndex: line.lineIndex + 1);
-          found = WindowedLine(line: line, window: window);
-        }
-      }
-      final end = window.textOffset + window.text.length;
-      if (window.atEnd ||
-          end > textOffset ||
-          end <= offset ||
-          end >= index.codeUnitLength) {
-        return found!;
-      }
-      offset = end;
-    }
+    return WindowedLine(
+      line: line,
+      window: !atIndexedEnd && target.textOffset == line.start
+          ? target
+          : await read(line.start),
+    );
   }
 
   /// The start of line [lineIndex], or null when the file has fewer lines than

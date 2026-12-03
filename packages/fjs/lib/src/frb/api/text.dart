@@ -391,7 +391,10 @@ class TextWindow {
   /// The code-unit offset the window starts at.
   final PlatformInt64 codeUnitOffset;
 
-  /// The byte offset the window starts at.
+  /// The code-unit offset of the line containing the window's first unit.
+  final PlatformInt64 lineCodeUnitOffset;
+
+  /// The byte offset of the line containing the window's first unit.
   final PlatformInt64 byteOffset;
 
   /// The line the window starts in.
@@ -403,6 +406,7 @@ class TextWindow {
   const TextWindow({
     required this.text,
     required this.codeUnitOffset,
+    required this.lineCodeUnitOffset,
     required this.byteOffset,
     required this.lineIndex,
     required this.atEnd,
@@ -412,6 +416,7 @@ class TextWindow {
   int get hashCode =>
       text.hashCode ^
       codeUnitOffset.hashCode ^
+      lineCodeUnitOffset.hashCode ^
       byteOffset.hashCode ^
       lineIndex.hashCode ^
       atEnd.hashCode;
@@ -423,6 +428,7 @@ class TextWindow {
           runtimeType == other.runtimeType &&
           text == other.text &&
           codeUnitOffset == other.codeUnitOffset &&
+          lineCodeUnitOffset == other.lineCodeUnitOffset &&
           byteOffset == other.byteOffset &&
           lineIndex == other.lineIndex &&
           atEnd == other.atEnd;

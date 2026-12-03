@@ -6629,14 +6629,15 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   TextWindow dco_decode_text_window(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return TextWindow(
       text: dco_decode_String(arr[0]),
       codeUnitOffset: dco_decode_i_64(arr[1]),
-      byteOffset: dco_decode_i_64(arr[2]),
-      lineIndex: dco_decode_i_64(arr[3]),
-      atEnd: dco_decode_bool(arr[4]),
+      lineCodeUnitOffset: dco_decode_i_64(arr[2]),
+      byteOffset: dco_decode_i_64(arr[3]),
+      lineIndex: dco_decode_i_64(arr[4]),
+      atEnd: dco_decode_bool(arr[5]),
     );
   }
 
@@ -7971,12 +7972,14 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_text = sse_decode_String(deserializer);
     var var_codeUnitOffset = sse_decode_i_64(deserializer);
+    var var_lineCodeUnitOffset = sse_decode_i_64(deserializer);
     var var_byteOffset = sse_decode_i_64(deserializer);
     var var_lineIndex = sse_decode_i_64(deserializer);
     var var_atEnd = sse_decode_bool(deserializer);
     return TextWindow(
         text: var_text,
         codeUnitOffset: var_codeUnitOffset,
+        lineCodeUnitOffset: var_lineCodeUnitOffset,
         byteOffset: var_byteOffset,
         lineIndex: var_lineIndex,
         atEnd: var_atEnd);
@@ -9230,6 +9233,7 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.text, serializer);
     sse_encode_i_64(self.codeUnitOffset, serializer);
+    sse_encode_i_64(self.lineCodeUnitOffset, serializer);
     sse_encode_i_64(self.byteOffset, serializer);
     sse_encode_i_64(self.lineIndex, serializer);
     sse_encode_bool(self.atEnd, serializer);

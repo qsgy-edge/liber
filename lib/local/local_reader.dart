@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:fjs/fjs.dart' show ConvertTarget;
+import 'package:fjs/fjs.dart'
+    show ConvertTarget, TextEngineError_OffsetOutOfRange;
 
 import '../domain/contracts.dart';
 import '../source/content_processing.dart';
@@ -272,15 +273,16 @@ class LocalReader {
       final facts = await library.fileIndex(book);
       final stored = await library.progressRecordOf(book.id);
       var index = facts.describes(modifiedAt) ? _asIndex(facts) : null;
-      var restored = index == null || stored == null
-          ? null
-          : await _resolve(index, stored);
-      if (restored != null && restored.changed) {
-        // The modification time said the stored index was current, but the
-        // anchor is not where the record says: the file was edited without its
-        // timestamp moving, and the anchors, the length and the encoding have to
-        // be re-derived before the position can be trusted again.
-        index = null;
+      RestoredPosition? restored;
+      if (index != null && index.codeUnitLength > 0 && stored != null) {
+        try {
+          restored = await _resolve(index, stored);
+          if (restored.changed) index = null;
+        } on TextEngineError_OffsetOutOfRange {
+          // A matching mtime did not make the cached length or anchors valid.
+          // Run the same restore once against a fresh index, not a clamp.
+          index = null;
+        }
       }
       _indexLacksToc = index != null;
       if (index == null) {
@@ -293,7 +295,9 @@ class LocalReader {
           anchors: pass.anchors,
         );
         index = pass;
-        restored = stored == null ? null : await _resolve(pass, stored);
+        restored = stored == null || pass.codeUnitLength == 0
+            ? null
+            : await _resolve(pass, stored);
       }
       if (index.codeUnitLength == 0) {
         _error = '文件是空的';
@@ -761,9 +765,10 @@ class LocalReader {
   Future<int> _endOfHeading(ReaderChapter chapter, int regionEnd) async {
     final lines = _lines!;
     if (regionEnd - chapter.codeUnitOffset > unitCodeUnits &&
-        lines.anchorBefore(regionEnd - 1)?.lineIndex == chapter.lineIndex) {
-      // A giant last line has no next line anchor. Use the tail's line index
-      // rather than walking every page just to find that there is no body.
+        (lines.anchorBefore(regionEnd - 1)?.lineIndex ?? 0) <=
+            chapter.lineIndex) {
+      // Unless an anchor already proves there is body after the heading,
+      // check the actual tail line without walking every heading page.
       final tail = await lines.read(regionEnd - 1, maxCodeUnits: 1);
       if (tail.lineIndex == chapter.lineIndex) return regionEnd;
     }
@@ -859,6 +864,7 @@ class LocalReader {
       window = ReaderWindow(
         text: unit.processedText.substring(start, end),
         textOffset: start,
+        lineCodeUnitOffset: _processedLineStartAt(unit.processedText, start),
         lineIndex: _processedLineIndex(unit.processedText, start),
         atEnd: end >= length,
       );
@@ -906,6 +912,7 @@ class LocalReader {
     return ReaderWindow(
       text: window.text.substring(pageStart, cutAt(end)),
       textOffset: probeStart + pageStart,
+      lineCodeUnitOffset: 0,
       lineIndex: 0,
       atEnd: end == length,
     );
