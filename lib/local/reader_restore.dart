@@ -65,6 +65,11 @@ Iterable<({int start, int lineIndex, String text})> windowLines(
 bool anchorMatches(String linePrefix, String anchor) =>
     linePrefix.length >= anchor.length && linePrefix.startsWith(anchor);
 
+/// A completed read proved that a cached index extends past the actual EOF.
+class EarlyReaderEof implements Exception {
+  const EarlyReaderEof();
+}
+
 /// The bounded line lookups the restore's line tiers and the reader's paging
 /// need.
 ///
@@ -77,6 +82,7 @@ class ReaderLines {
     required this.path,
     required this.index,
     this.windowCodeUnits = 4096,
+    this.rejectEarlyEof = false,
   });
 
   final ReaderEngine engine;
@@ -85,6 +91,9 @@ class ReaderLines {
 
   /// How many code units one window holds when a caller does not say.
   final int windowCodeUnits;
+
+  /// While opening from a cached index, an observed early EOF requires a retry.
+  final bool rejectEarlyEof;
 
   /// The nearest stored anchor at or before [textOffset]; null when the index
   /// has no anchors at all.
@@ -126,14 +135,21 @@ class ReaderLines {
   /// [textOffset] has to be inside the file: the last position a window can
   /// start at is `codeUnitLength - 1`, which is the caller's clamp, not this
   /// method's silent one.
-  Future<ReaderWindow> read(int textOffset, {int? maxCodeUnits}) =>
-      engine.readWindow(
-        path: path,
-        encoding: index.encoding,
-        textOffset: textOffset,
-        maxCodeUnits: maxCodeUnits ?? windowCodeUnits,
-        anchor: anchorBefore(textOffset),
-      );
+  Future<ReaderWindow> read(int textOffset, {int? maxCodeUnits}) async {
+    final window = await engine.readWindow(
+      path: path,
+      encoding: index.encoding,
+      textOffset: textOffset,
+      maxCodeUnits: maxCodeUnits ?? windowCodeUnits,
+      anchor: anchorBefore(textOffset),
+    );
+    if (rejectEarlyEof &&
+        window.atEnd &&
+        window.textOffset + window.text.length < index.codeUnitLength) {
+      throw const EarlyReaderEof();
+    }
+    return window;
+  }
 
   /// Line starts from [from], in order, each with the window that holds it. The
   /// walk reads one bounded window at a time and stops at the end of the file,
@@ -170,20 +186,35 @@ class ReaderLines {
     }
   }
 
-  /// The line containing [textOffset], with the window its start was found in.
+  /// The line containing [textOffset], with a window of its prefix.
   Future<WindowedLine> lineAt(int textOffset) async {
-    final anchor = anchorBefore(textOffset);
-    WindowedLine? found;
-    await for (final line in linesFrom(
-      ReaderLine(
-        start: anchor?.codeUnitOffset ?? 0,
-        lineIndex: anchor?.lineIndex ?? 0,
-      ),
-    )) {
-      if (line.line.start > textOffset) break;
-      found = line;
+    final atIndexedEnd = textOffset == index.codeUnitLength && textOffset > 0;
+    // A real EOF is not readable. Inspect its preceding unit to distinguish
+    // the virtual line after LF from an unterminated final line.
+    var target = atIndexedEnd
+        ? await read(textOffset - 1, maxCodeUnits: 2)
+        : await read(textOffset);
+    if (atIndexedEnd) {
+      if (target.text.length == 2) {
+        // The indexed length was not the real EOF.
+        target = await read(textOffset);
+      } else if (target.text == '\n') {
+        return WindowedLine(
+          line: ReaderLine(start: textOffset, lineIndex: target.lineIndex + 1),
+          window: target,
+        );
+      }
     }
-    return found!;
+    final line = ReaderLine(
+      start: target.lineCodeUnitOffset,
+      lineIndex: target.lineIndex,
+    );
+    return WindowedLine(
+      line: line,
+      window: !atIndexedEnd && target.textOffset == line.start
+          ? target
+          : await read(line.start),
+    );
   }
 
   /// The start of line [lineIndex], or null when the file has fewer lines than
@@ -303,7 +334,7 @@ class PositionRestore {
   /// field, and nothing here contradicts it.
   Future<RestoredPosition?> _exact() async {
     final length = lines.index.codeUnitLength;
-    if (stored.textOffset >= length) return null;
+    if (stored.textOffset < 0 || stored.textOffset >= length) return null;
     if (stored.textLength != 0 && stored.textLength != length) return null;
     final line = await lines.lineAt(stored.textOffset);
     final anchor = stored.anchor;

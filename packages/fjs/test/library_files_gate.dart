@@ -159,7 +159,7 @@ Future<void> main(List<String> arguments) async {
           await textIndexFile(path: book.path, options: textDefaultOptions());
       const offset = 80000;
       final anchor = index.anchors.lastWhere((a) => a.codeUnitOffset <= offset);
-      final window = await textReadWindow(
+      final window = await textReadWindowV2(
           request: TextWindowRequest(
         path: book.path,
         encoding: index.encoding,
@@ -182,7 +182,7 @@ Future<void> main(List<String> arguments) async {
             () => textIndexFd(fd: -1, options: textDefaultOptions()),
             unsupported);
         await expectError(
-            () => textReadWindowFd(
+            () => textReadWindowFdV2(
                     request: TextDescriptorWindowRequest(
                   fd: -1,
                   encoding: 'UTF-8',

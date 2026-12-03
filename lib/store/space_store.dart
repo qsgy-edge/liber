@@ -1089,6 +1089,18 @@ class SpaceStore {
 
   Future<List<LocalRoot>> allLocalRoots() => db.select(db.localRoots).get();
 
+  /// Includes unshelved books, import correlations and files without a book.
+  Future<bool> hasLocalRootAssociations(String rootId) async {
+    final books = db.select(db.books)
+      ..where((b) => b.rootId.equals(rootId) | b.originalRootId.equals(rootId))
+      ..limit(1);
+    if (await books.getSingleOrNull() != null) return true;
+    final files = db.select(db.localFiles)
+      ..where((f) => f.rootId.equals(rootId))
+      ..limit(1);
+    return await files.getSingleOrNull() != null;
+  }
+
   Future<LocalFile> putLocalFile(LocalFilesCompanion file) async {
     await db.into(db.localFiles).insertOnConflictUpdate(file);
     final stored = db.select(db.localFiles)

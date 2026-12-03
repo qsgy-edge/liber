@@ -11,7 +11,8 @@ import 'library_access.dart';
 
 /// Flutter's SDK-granted document boundary plus ordinary desktop selection.
 /// Book identity, conflict choices and store publication stay in LocalLibrary.
-class PlatformLibraryAccess implements LibraryAccess {
+class PlatformLibraryAccess
+    implements LibraryAccess, AndroidLibraryIdentityAccess {
   PlatformLibraryAccess({
     MethodChannel? channel,
     FileSystemLibraryAccess? filesystem,
@@ -75,6 +76,49 @@ class PlatformLibraryAccess implements LibraryAccess {
 
   Future<LibraryFileReference> sourcePath(String path) =>
       _filesystem.source(path);
+
+  @override
+  Future<bool?> sameAndroidTree(String stored, String selected) async =>
+      (await _invoke('sameAndroidTree', {
+            'stored': stored,
+            'selected': selected,
+          }))
+          as bool?;
+
+  @override
+  Future<bool> sameAndroidProvider(String tree, String document) async =>
+      (await _invoke('sameAndroidProvider', {
+            'tree': tree,
+            'document': document,
+          }))
+          as bool;
+
+  @override
+  Future<Map<String, String>> matchingAndroidDocuments(
+    List<String> stored,
+    List<LibraryFileReference> selected,
+  ) async => Map<String, String>.from(
+    _map(
+      await _invoke('matchingAndroidDocuments', {
+        'stored': stored,
+        'selected': [
+          for (final file in selected)
+            {'locator': file.locator, 'key': file.key},
+        ],
+      }),
+    ),
+  );
+
+  @override
+  Future<bool> differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  ) async =>
+      (await _invoke('differentAndroidDocument', {
+            'stored': stored.toJson(),
+            'inspected': inspected.toJson(),
+          }))
+          as bool;
 
   @override
   Future<LibraryLocation> inspectRoot(

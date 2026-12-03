@@ -2040,6 +2040,18 @@ abstract class AppLocalizations {
   /// **'已复制 {count} 本到书库，无法读取的文件仍待关联。'**
   String libraryAdopted(int count);
 
+  /// No description provided for @libraryReconnectMovedFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新关联书库'**
+  String get libraryReconnectMovedFolder;
+
+  /// No description provided for @libraryReconnectMovedBook.
+  ///
+  /// In zh, this message translates to:
+  /// **'旧目录无法读取。请选择新目录中《{title}》的文件，所有文件验证通过后才会更改书库。'**
+  String libraryReconnectMovedBook(String title);
+
   /// No description provided for @libraryRelink.
   ///
   /// In zh, this message translates to:

@@ -18,6 +18,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.FileNotFoundException
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -33,9 +34,11 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     private val io = Executors.newSingleThreadExecutor()
     private val jobs = ConcurrentHashMap<String, CopyJob>()
     private val leases = mutableMapOf<String, ParcelFileDescriptor>()
-    private var picker: Pair<Boolean, MethodChannel.Result>? = null
+    private var nextPickRequest = FIRST_PICK_REQUEST
+    private var picker: PendingPicker? = null
     @Volatile private var closed = false
 
+    private data class PendingPicker(val requestCode: Int, val directory: Boolean, val result: MethodChannel.Result)
     private class Failure(val code: String, message: String, val details: Any? = null) : Exception(message)
     private class CopyJob {
         val cancelled = AtomicBoolean(false)
@@ -78,6 +81,8 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
                         .forEach { jobs.remove(it.key, it.value) }
                     execute(result) { try { copy(args, job) } finally { job.finished = true } }
                 }
+                "sameAndroidTree", "sameAndroidProvider", "matchingAndroidDocuments", "differentAndroidDocument" ->
+                    execute(result) { compareReferences(call.method, args) }
                 "inspectRoot", "list", "stat", "fileInRoot", "fingerprint", "acquireRead",
                 "deleteFile", "renameFile", "replaceFile" -> execute(result) { dispatch(call.method, args) }
                 else -> result.notImplemented()
@@ -119,18 +124,30 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         val systemPicker = if (directory) null else systemFilePicker(intent)
-        picker = directory to result
         try {
             if (systemPicker != null) {
+                val explicitIntent = Intent(intent).setComponent(systemPicker)
+                val requestCode = registerPickerAttempt(directory, result)
                 try {
-                    activity.startActivityForResult(Intent(intent).setComponent(systemPicker), PICK_REQUEST)
+                    activity.startActivityForResult(explicitIntent, requestCode)
                     return
                 } catch (_: ActivityNotFoundException) {
                     // The resolved activity may have become unavailable before launch.
+                } catch (_: SecurityException) {
+                    // Let Android resolve the ordinary intent if the explicit launch is denied.
                 }
             }
-            activity.startActivityForResult(intent, PICK_REQUEST)
+            val requestCode = registerPickerAttempt(directory, result)
+            activity.startActivityForResult(intent, requestCode)
         } catch (error: Exception) { picker = null; throw error }
+    }
+
+    private fun registerPickerAttempt(directory: Boolean, result: MethodChannel.Result): Int {
+        // A launch that throws can still enqueue a cancellation, so never reuse its request code.
+        if (nextPickRequest > LAST_PICK_REQUEST) throw Failure("io", "Document picker request codes exhausted")
+        val requestCode = nextPickRequest++
+        picker = PendingPicker(requestCode, directory, result)
+        return requestCode
     }
 
     private fun systemFilePicker(intent: Intent): ComponentName? {
@@ -146,15 +163,15 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != PICK_REQUEST) return false
-        val pending = picker ?: return true
+        if (requestCode !in FIRST_PICK_REQUEST until nextPickRequest) return false
+        val pending = picker?.takeIf { it.requestCode == requestCode } ?: return true
         picker = null
-        if (resultCode == Activity.RESULT_CANCELED) { pending.second.success(null); return true }
+        if (resultCode == Activity.RESULT_CANCELED) { pending.result.success(null); return true }
         if (resultCode != Activity.RESULT_OK || data == null) {
-            fail(pending.second, Failure("io", "Picker returned no document")); return true
+            fail(pending.result, Failure("io", "Picker returned no document")); return true
         }
-        execute(pending.second) {
-            if (pending.first) {
+        execute(pending.result) {
+            if (pending.directory) {
                 val uri = data.data ?: throw Failure("io", "Picker returned no tree")
                 val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 if (flags != READ_WRITE || data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0)
@@ -247,6 +264,119 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
             throw Failure("unsupported", "SAF does not guarantee recoverable atomic replacement")
         }
         else -> throw Failure("unsupported", "Unknown operation")
+    }
+
+    // These are comparisons of known reference spellings, not grant or
+    // membership checks. An unknown stored shape must not rule out a match.
+    private data class SafIdentity(val authority: String, val id: String) {
+        val identity: String get() = "$authority:$id"
+    }
+
+    private fun safIdentity(locator: String?, tree: Boolean): SafIdentity? {
+        if (locator.isNullOrEmpty()) return null
+        val uri = Uri.parse(locator)
+        if (uri.scheme != "content" || uri.encodedQuery != null || uri.encodedFragment != null) return null
+        val authority = uri.authority?.takeIf { it.isNotEmpty() && '\uFFFD' !in it } ?: return null
+        val path = uri.encodedPath ?: return null
+        if (tree) {
+            if (!SAF_SEGMENT.matches(uri.encodedAuthority.orEmpty()) ||
+                !SAF_TREE_PATH.matches(path) || !DocumentsContract.isTreeUri(uri)) return null
+        } else if (!SAF_DOCUMENT_AUTHORITY.matches(uri.encodedAuthority.orEmpty()) ||
+            !SAF_DOCUMENT_PATH.matches(path)) return null
+        if (!hasValidEscapedUtf8(path)) return null
+        val id = if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+        return SafIdentity(authority, id)
+    }
+
+    // The shape check already guarantees %HH syntax. Validate each escaped
+    // byte run before Uri's lenient decode can conflate malformed bytes with U+FFFD.
+    private fun hasValidEscapedUtf8(path: String): Boolean = try {
+        for (match in SAF_PERCENT_RUN.findAll(path)) {
+            val escapes = match.value
+            ByteArray(escapes.length / 3) { index ->
+                val start = index * 3 + 1
+                escapes.substring(start, start + 2).toInt(16).toByte()
+            }.decodeToString(throwOnInvalidSequence = true)
+        }
+        true
+    } catch (_: CharacterCodingException) {
+        false
+    }
+
+    // Root IDs are opaque: spaces, backslashes and extra path segments are
+    // accepted by Android. Validate only the effective raw identity components.
+    private fun validTreeComponent(raw: String): Boolean = try {
+        if (!SAF_RAW_COMPONENT.matches(raw) || !hasValidEscapedUtf8(raw)) false else {
+            raw.encodeToByteArray(throwOnInvalidSequence = true)
+            true
+        }
+    } catch (_: CharacterCodingException) {
+        false
+    }
+
+    private fun treeAuthority(uri: Uri): String? {
+        val raw = uri.encodedAuthority?.takeIf { it.isNotEmpty() } ?: return null
+        if (!validTreeComponent(raw)) return null
+        return uri.authority?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun treeComparisonIdentity(uri: Uri): SafIdentity? {
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return null
+        val authority = treeAuthority(uri) ?: return null
+        val segments = uri.encodedPath?.split('/')?.filter { it.isNotEmpty() } ?: return null
+        val rawId = segments.getOrNull(1) ?: return null
+        if (!validTreeComponent(rawId)) return null
+        return SafIdentity(authority, DocumentsContract.getTreeDocumentId(uri))
+    }
+
+    private fun sameTree(stored: String?, selected: String?): Boolean? {
+        if (selected.isNullOrEmpty()) return null
+        val target = treeComparisonIdentity(Uri.parse(selected)) ?: return null
+        if (stored.isNullOrEmpty()) return false
+        val uri = Uri.parse(stored)
+        if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) return false
+        val authority = treeAuthority(uri) ?: return null
+        if (authority != target.authority) return false
+        return treeComparisonIdentity(uri)?.let { it == target }
+    }
+
+    private fun compareReferences(method: String, args: Map<String, Any?>): Any? = when (method) {
+        "sameAndroidTree" -> {
+            sameTree(args["stored"] as? String, args["selected"] as? String)
+        }
+        "sameAndroidProvider" -> {
+            val tree = safIdentity(args["tree"] as? String, tree = true)
+            val document = safIdentity(args["document"] as? String, tree = false)
+            tree != null && document != null && tree.authority == document.authority
+        }
+        "matchingAndroidDocuments" -> {
+            val selected = args["selected"] as? List<*> ?: throw Failure("io", "Invalid selected references")
+            val stored = args["stored"] as? List<*> ?: throw Failure("io", "Invalid stored locators")
+            val keys = mutableMapOf<SafIdentity, String>()
+            for (value in selected) {
+                val file = map(value, "selected document")
+                val identity = safIdentity(file["locator"] as? String, tree = false) ?: continue
+                keys[identity] = string(file, "key")
+            }
+            val matches = mutableMapOf<String, String>()
+            for (value in stored) {
+                val locator = value as? String ?: throw Failure("io", "Invalid stored locator")
+                val key = keys[safIdentity(locator, tree = false)] ?: continue
+                matches[locator] = key
+            }
+            matches
+        }
+        "differentAndroidDocument" -> {
+            val stored = map(args["stored"], "stored document")
+            val inspected = map(args["inspected"], "inspected document")
+            val reference = safIdentity(stored["locator"] as? String, tree = false)
+            val actual = safIdentity(inspected["locator"] as? String, tree = false)
+            val root = stored["root"]?.let { map(it, "stored root") }
+            reference != null && actual != null && reference.id == stored["key"] &&
+                safIdentity(root?.get("locator") as? String, tree = true)?.authority == reference.authority &&
+                actual.id == inspected["key"] && actual.identity == inspected["identity"] && reference != actual
+        }
+        else -> throw Failure("unsupported", "Unknown comparison")
     }
 
     private fun rootMap(uri: Uri): Map<String, Any?> {
@@ -469,7 +599,7 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
-        picker?.second?.error("cancelled", "Activity closed", null)
+        picker?.result?.error("cancelled", "Activity closed", null)
         picker = null
         jobs.values.forEach { it.cancelled.set(true) }
         synchronized(leases) { leases.values.forEach { it.close() }; leases.clear() }
@@ -497,7 +627,18 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
     }
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     companion object {
-        private const val PICK_REQUEST = 0x4c12
+        // FlutterActivity uses platform Int request codes. This range is above plugin codes and
+        // ART identity hashes used by Flutter's ProcessTextPlugin.
+        private const val FIRST_PICK_REQUEST = 0x4c000000
+        private const val LAST_PICK_REQUEST = 0x4cffffff
         private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // DocumentsContract ID accessors alone also accept trailing segments.
+        private const val ENCODED_SEGMENT = "(?:%[0-9a-fA-F]{2}|[^%/?#\\s])++"
+        private val SAF_SEGMENT = Regex(ENCODED_SEGMENT)
+        private val SAF_RAW_COMPONENT = Regex("(?:%[0-9a-fA-F]{2}|[^%])++")
+        private val SAF_TREE_PATH = Regex("/tree/$ENCODED_SEGMENT")
+        private val SAF_DOCUMENT_PATH = Regex("(?:/tree/$ENCODED_SEGMENT)?/document/$ENCODED_SEGMENT")
+        private val SAF_DOCUMENT_AUTHORITY = Regex("[A-Za-z0-9_.-]+")
+        private val SAF_PERCENT_RUN = Regex("(?:%[0-9a-fA-F]{2})++")
     }
 }

@@ -1,6 +1,10 @@
 import 'dart:io';
 
-import 'package:fjs/fjs.dart' show TextEngineError_Io;
+import 'package:fjs/fjs.dart'
+    show
+        TextEngineError_Io,
+        TextEngineError_OffsetOutOfRange,
+        TextSeparatorSpan;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/library_access.dart';
 import 'package:liber/local/reader_engine.dart';
@@ -49,6 +53,29 @@ void main() {
         expect(window.text, content.substring(4, 16));
         expect(acquired, 2);
         expect(released, 2);
+        await expectLater(
+          engine.readWindow(
+            path: 'content://stale-original-reference',
+            encoding: index.encoding,
+            textOffset: index.codeUnitLength,
+            maxCodeUnits: 1,
+          ),
+          throwsA(isA<TextEngineError_OffsetOutOfRange>()),
+        );
+        expect(acquired, 3);
+        expect(released, 3);
+        expect(
+          await engine.scanSeparatorRange(
+            path: 'content://stale-original-reference',
+            encoding: index.encoding,
+            textOffset: content.indexOf('\n'),
+            length: 1,
+            trimChars: '\n',
+          ),
+          const TextSeparatorSpan(length: 1, endsWithLf: true),
+        );
+        expect(acquired, 4);
+        expect(released, 4);
         expect(await file.readAsString(), content);
       } finally {
         await deleteTempDirectory(scratch);
@@ -87,6 +114,17 @@ void main() {
           throwsA(isA<TextEngineError_Io>()),
         );
         expect(released, 2);
+        await expectLater(
+          engine.scanSeparatorRange(
+            path: 'ignored-old-path',
+            encoding: 'UTF-8',
+            textOffset: 0,
+            length: 10,
+            trimChars: ' ',
+          ),
+          throwsA(isA<TextEngineError_Io>()),
+        );
+        expect(released, 3);
       } finally {
         await deleteTempDirectory(scratch);
       }

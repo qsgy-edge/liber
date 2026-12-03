@@ -137,6 +137,14 @@ book IDs, shelf membership, and progress under
 [`docs/user-data-contract.md`](docs/user-data-contract.md) and
 [ADR 0006](docs/adr/0006-own-user-data-through-versioned-contracts.md).
 
+If the old Android library tree is unavailable and you select a different tree,
+choose the corresponding file for each managed book. Every file must be a
+verified member of the new tree, match the recorded SHA-256 and be distinct and
+unowned. The library only switches after all books pass; it does not copy or
+remove any book files. Cancelling or failing verification keeps the previous
+library associations and settings. Cancelling the reconnect does not revoke the
+folder grant made in the system picker.
+
 On Linux, quit Liber and wait for its WebKit background processes to exit before
 manually moving, renaming, or replacing the installation data directory or any
 of its parent directories. The app's single-instance lock does not prevent these

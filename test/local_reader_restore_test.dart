@@ -45,6 +45,7 @@ void main() {
       const ReaderWindow(
         text: text,
         textOffset: 100,
+        lineCodeUnitOffset: 100,
         lineIndex: 7,
         atEnd: true,
       ),
@@ -60,6 +61,7 @@ void main() {
       const ReaderWindow(
         text: 'wo\nthree',
         textOffset: 201,
+        lineCodeUnitOffset: 200,
         lineIndex: 3,
         atEnd: true,
       ),
@@ -129,6 +131,54 @@ void main() {
       fixture.lines.anchorAtLine(third.lineIndex + 1)!.lineIndex,
       third.lineIndex,
     );
+  });
+
+  test(
+    'deep line lookup preserves LF, following line, EOF and ordinary lines',
+    () async {
+      final text = '${'a' * 12}\nordinary\n';
+      final engine = FakeEngine(text);
+      final lines = ReaderLines(
+        engine: engine,
+        path: 'book.txt',
+        windowCodeUnits: 4,
+        index: ReaderIndex(
+          encoding: engine.encoding,
+          codeUnitLength: text.length,
+          anchors: [(byteOffset: 0, codeUnitOffset: 0, lineIndex: 0)],
+        ),
+      );
+      for (final (offset, start, index, prefix) in [
+        (8, 0, 0, 'aaaa'),
+        (12, 0, 0, 'aaaa'),
+        (13, 13, 1, 'ord'),
+        (20, 13, 1, 'ord'),
+        (text.length, text.length, 2, ''),
+      ]) {
+        final found = await lines.lineAt(offset);
+        expect(found.line.start, start);
+        expect(found.line.lineIndex, index);
+        expect(found.text, startsWith(prefix));
+      }
+    },
+  );
+
+  test('indexed EOF can be the final code unit of the current file', () async {
+    final engine = FakeEngine('a\nx');
+    final lines = ReaderLines(
+      engine: engine,
+      path: 'book.txt',
+      index: ReaderIndex(
+        encoding: engine.encoding,
+        codeUnitLength: 2,
+        anchors: anchorsOf('a\n'),
+      ),
+    );
+
+    final found = await lines.lineAt(2);
+    expect(found.line.start, 2);
+    expect(found.line.lineIndex, 1);
+    expect(found.text, 'x');
   });
 
   test('第一档：长度与锚点都还对上，位置不动', () async {

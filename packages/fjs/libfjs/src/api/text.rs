@@ -241,7 +241,9 @@ pub struct TextWindow {
     pub text: String,
     /// The code-unit offset the window starts at.
     pub code_unit_offset: i64,
-    /// The byte offset the window starts at.
+    /// The code-unit offset of the line containing the window's first unit.
+    pub line_code_unit_offset: i64,
+    /// The byte offset of the line containing the window's first unit.
     pub byte_offset: i64,
     /// The line the window starts in.
     pub line_index: i64,
@@ -324,8 +326,9 @@ fn convert_index(index: engine::Index) -> TextIndex {
     }
 }
 
-/// Reads a bounded window of a local file.
-pub fn text_read_window(request: TextWindowRequest) -> Result<TextWindow, TextEngineError> {
+/// Reads a bounded window of a local file. The version is part of FRB's
+/// startup hash: v2 includes the line's byte offset in `TextWindow`.
+pub fn text_read_window_v2(request: TextWindowRequest) -> Result<TextWindow, TextEngineError> {
     let anchor = request.anchor.map(|anchor| engine::Anchor {
         byte_offset: units(anchor.byte_offset),
         code_unit_offset: units(anchor.code_unit_offset),
@@ -346,6 +349,7 @@ fn convert_window(window: engine::Window) -> TextWindow {
     TextWindow {
         text: window.text,
         code_unit_offset: window.code_unit_offset as i64,
+        line_code_unit_offset: window.line_code_unit_offset as i64,
         byte_offset: window.byte_offset as i64,
         line_index: window.line_index as i64,
         at_end: window.at_end,
@@ -391,8 +395,8 @@ pub fn text_index_fd(fd: i32, options: TextIndexOptions) -> Result<TextIndex, Te
     Ok(convert_index(engine::index_fd(fd, &options)?))
 }
 
-/// Reads using a duplicate; non-Unix platforms explicitly refuse descriptors.
-pub fn text_read_window_fd(
+/// The descriptor form of `text_read_window_v2`; non-Unix refuses descriptors.
+pub fn text_read_window_fd_v2(
     request: TextDescriptorWindowRequest,
 ) -> Result<TextWindow, TextEngineError> {
     let anchor = request.anchor.map(|anchor| engine::Anchor {
@@ -408,4 +412,48 @@ pub fn text_read_window_fd(
         units(request.max_code_units) as usize,
         units(request.max_scan_bytes),
     )?))
+}
+
+/// The length and line terminator of a separator proved by the scan.
+pub struct TextSeparatorSpan {
+    /// Length in UTF-16 code units, including a terminating LF if present.
+    pub length: i64,
+    /// Whether the last code unit is LF.
+    pub ends_with_lf: bool,
+}
+
+/// A bounded-memory raw separator scan, using a path or a borrowed descriptor.
+pub fn text_scan_separator_range_v2(
+    path: String,
+    fd: Option<i32>,
+    encoding: String,
+    anchor: Option<TextAnchor>,
+    code_unit_offset: i64,
+    length: i64,
+    trim_chars: String,
+    stop_at_lf: bool,
+    max_scan_bytes: i64,
+) -> Result<Option<TextSeparatorSpan>, TextEngineError> {
+    let anchor = anchor.map(|anchor| engine::Anchor {
+        byte_offset: units(anchor.byte_offset),
+        code_unit_offset: units(anchor.code_unit_offset),
+        line_index: units(anchor.line_index),
+    });
+    Ok(engine::scan_separator_range(
+        std::path::Path::new(&path),
+        fd,
+        &encoding,
+        anchor,
+        units(code_unit_offset),
+        units(length) as usize,
+        engine::SeparatorScanOptions {
+            trim_chars: &trim_chars,
+            stop_at_lf,
+            max_scan_bytes: units(max_scan_bytes),
+        },
+    )?
+    .map(|span| TextSeparatorSpan {
+        length: span.length as i64,
+        ends_with_lf: span.ends_with_lf,
+    }))
 }

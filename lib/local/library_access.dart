@@ -231,6 +231,32 @@ abstract interface class LibraryAccess {
   Future<LibraryReadLease> acquireRead(LibraryFileReference file);
 }
 
+/// Android-only identity hints for already known references. These operations
+/// do not inspect grants, query providers, or establish file membership.
+abstract interface class AndroidLibraryIdentityAccess {
+  /// Compares native root references without provider I/O. With a usable
+  /// selected tree, false proves the stored reference is not that tree, true
+  /// proves equal tree identity, and null leaves a possible match unresolved.
+  /// An unusable selected reference also returns null.
+  Future<bool?> sameAndroidTree(String stored, String selected);
+
+  Future<bool> sameAndroidProvider(String tree, String document);
+
+  /// For each recognized stored locator, the opaque key of any matching
+  /// selected document. Unrecognized shapes contribute no match.
+  Future<Map<String, String>> matchingAndroidDocuments(
+    List<String> stored,
+    List<LibraryFileReference> selected,
+  );
+
+  /// True only when the stored rooted reference and inspected document are
+  /// self-consistent and demonstrably unrelated.
+  Future<bool> differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  );
+}
+
 String _string(Map<Object?, Object?> json, String key) {
   final value = json[key];
   if (value is! String || value.isEmpty) {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/library_access.dart';
@@ -7,6 +8,7 @@ import 'package:liber/local/platform_library_access.dart';
 import 'package:liber/main.dart';
 import 'package:liber/store/database.dart';
 import 'package:liber/store/legado_full_backup.dart';
+import 'package:liber/store/local_library.dart';
 import 'package:liber/store/space_store.dart';
 import 'package:liber/store/workspace.dart';
 import 'package:drift/drift.dart' show Value;
@@ -22,17 +24,45 @@ class PickerAccess extends PlatformLibraryAccess {
   final MemoryLibraryAccess memory;
   LibraryLocation? selectedDirectory;
   List<LibraryFileReference>? selectedFiles;
+  int filePickerCalls = 0;
   final directoryEntries = <String, List<LibraryFileReference>>{};
+  Future<void> Function(LibraryFileReference)? beforeStat;
+  LibraryAccessFailure? writableRootFailure;
 
   @override
   Future<LibraryLocation?> pickDirectory() async => selectedDirectory;
   @override
-  Future<List<LibraryFileReference>?> pickFiles() async => selectedFiles;
+  Future<List<LibraryFileReference>?> pickFiles() async {
+    filePickerCalls++;
+    return selectedFiles;
+  }
+
+  @override
+  Future<bool?> sameAndroidTree(String stored, String selected) =>
+      memory.sameAndroidTree(stored, selected);
+  @override
+  Future<bool> sameAndroidProvider(String tree, String document) =>
+      memory.sameAndroidProvider(tree, document);
+  @override
+  Future<Map<String, String>> matchingAndroidDocuments(
+    List<String> stored,
+    List<LibraryFileReference> selected,
+  ) => memory.matchingAndroidDocuments(stored, selected);
+  @override
+  Future<bool> differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  ) => memory.differentAndroidDocument(stored, inspected);
+
   @override
   Future<LibraryLocation> inspectRoot(
     LibraryLocation root, {
     bool writable = false,
-  }) => memory.inspectRoot(root, writable: writable);
+  }) async {
+    if (writableRootFailure case final error? when writable) throw error;
+    return memory.inspectRoot(root, writable: writable);
+  }
+
   @override
   Future<List<LibraryFileReference>> list(
     LibraryLocation root, {
@@ -42,8 +72,11 @@ class PickerAccess extends PlatformLibraryAccess {
       ? List.of(directoryEntries[directory.locator]!)
       : await memory.list(root, directory: directory);
   @override
-  Future<LibraryFileReference?> stat(LibraryFileReference file) =>
-      memory.stat(file);
+  Future<LibraryFileReference?> stat(LibraryFileReference file) async {
+    await beforeStat?.call(file);
+    return memory.stat(file);
+  }
+
   @override
   Future<LibraryFileReference?> fileInRoot(
     LibraryLocation root,
@@ -64,6 +97,36 @@ class PickerAccess extends PlatformLibraryAccess {
   @override
   Future<LibraryReadLease> acquireRead(LibraryFileReference file) =>
       memory.acquireRead(file);
+}
+
+// The backup importer reads the selected path itself, just as in the app.
+final class _PickedBackup extends PlatformFile {
+  _PickedBackup(this.uri);
+  @override
+  final Uri uri;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BackupPicker extends FilePickerPlatform {
+  _BackupPicker(this.backup);
+  final File backup;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    void Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => _PickedBackup(backup.uri);
 }
 
 Future<void> waitFor(WidgetTester tester, bool Function() condition) async {
@@ -117,6 +180,172 @@ void main() {
         scratch = await Directory.systemTemp.createTemp('liber-library-ui-'),
   );
   tearDown(() => deleteTempDirectory(scratch));
+
+  testWidgets(
+    'backup import refreshes committed views without probing existing files',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        final io = MemoryLibraryAccess();
+        final access = PickerAccess(io)..selectedDirectory = io.addRoot('one');
+        access.selectedFiles = [io.addFile('source-one', 'book.txt', 'bytes')];
+        final store = await openPage(tester, scratch, access);
+        try {
+          await importCurrentSelection(tester);
+          final existing = (await store.localBooks()).single;
+          final managedFile = (await store.localFile(
+            existing.rootId!,
+            existing.relativePath!,
+          ))!;
+          var existingFileStats = 0;
+          access.beforeStat = (file) async {
+            if (file.locator == managedFile.locator) existingFileStats++;
+          };
+          final backup = File('${scratch.path}/backup.zip');
+          await backup.writeAsBytes(
+            backupZip(books: [localBook('content://provider/document/live')]),
+          );
+          final originalPicker = FilePickerPlatform.instance;
+          addTearDown(() => FilePickerPlatform.instance = originalPicker);
+          FilePickerPlatform.instance = _BackupPicker(backup);
+          await tester.tap(find.text('Migration'));
+          await tester.pump();
+          await tester.tap(find.text('Choose a Legado backup'));
+          await waitFor(
+            tester,
+            () => (find.text('Import preview ready').evaluate().isNotEmpty),
+          );
+          final imported = (await store.localBooks()).singleWhere(
+            (book) => book.id != existing.id,
+          );
+          await tester.tap(find.text('Local library'));
+          await tester.pump();
+          await waitFor(
+            tester,
+            () => find
+                .byKey(ValueKey('library-relink-action-${imported.id}'))
+                .evaluate()
+                .isNotEmpty,
+          );
+          await tester.tap(find.text('Bookshelf'));
+          await tester.pump();
+          await waitFor(
+            tester,
+            () => find.text(imported.title).evaluate().isNotEmpty,
+          );
+          expect(existingFileStats, 0);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await store.close();
+        }
+      });
+    },
+  );
+
+  testWidgets('shows an Android root write error while the folder lists', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final io = MemoryLibraryAccess();
+      final folder = io.addRoot('managed');
+      final book = io.addFile('listed', 'listed.txt', 'body', root: folder);
+      final seeded = await (await Workspace.open(root: scratch)).openSpace();
+      final registration = await LocalLibrary(seeded, access: io)
+          .selectLocation(
+            folder,
+            transfer: LibraryTransfer(id: 'startup-folder'),
+            resolveConflict: (_) async =>
+                throw StateError('Unexpected conflict'),
+          );
+      await seeded.close();
+      final access = PickerAccess(io)
+        ..selectedDirectory = folder
+        ..writableRootFailure = const LibraryAccessFailure(
+          LibraryAccessError.io,
+          'Provider write probe failed',
+        );
+      final store = await openPage(tester, scratch, access);
+      try {
+        await waitFor(
+          tester,
+          () => find
+              .byKey(ValueKey('library-entry-${book.key}'))
+              .evaluate()
+              .isNotEmpty,
+        );
+        final warning = find.textContaining(
+          '${folder.displayName}: Provider write probe failed',
+        );
+        expect(warning, findsOneWidget);
+        expect(
+          await store.setting(LocalLibrary.managedRootKey),
+          registration.root.id,
+        );
+        expect((await store.allLocalRoots()).single.needsRelink, isFalse);
+
+        access.writableRootFailure = null;
+        await tester.tap(find.text('Change library folder'));
+        await tester.pump();
+        await waitFor(tester, () => idle(tester));
+        expect(warning, findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await store.close();
+      }
+    });
+  });
+
+  testWidgets('backup import exposes the relink action without restarting', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      final store = await openPage(
+        tester,
+        scratch,
+        PickerAccess(MemoryLibraryAccess()),
+      );
+      try {
+        final backup = File('${scratch.path}/backup.zip');
+        await backup.writeAsBytes(
+          backupZip(books: [localBook('content://provider/document/live')]),
+        );
+        final originalPicker = FilePickerPlatform.instance;
+        addTearDown(() => FilePickerPlatform.instance = originalPicker);
+        FilePickerPlatform.instance = _BackupPicker(backup);
+
+        await tester.tap(find.text('Migration'));
+        await tester.pump();
+        await tester.tap(find.text('Choose a Legado backup'));
+        await waitFor(
+          tester,
+          () => find.text('Import preview ready').evaluate().isNotEmpty,
+        );
+        final imported = (await store.localBooks()).single;
+        await tester.tap(find.text('Local library'));
+        await tester.pump();
+        final action = find.byKey(
+          ValueKey('library-relink-action-${imported.id}'),
+        );
+        await waitFor(tester, () => action.evaluate().isNotEmpty);
+        expect(tester.widget<TextButton>(action).onPressed, isNotNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await store.close();
+      }
+    });
+  });
 
   testWidgets(
     'a migrated local book is reconnected by its own explicit file selection',
@@ -293,6 +522,136 @@ void main() {
       });
     },
   );
+
+  for (final outcome in ['success', 'picker cancel', 'verification failure']) {
+    testWidgets(
+      'Change library folder from an unavailable Android root: $outcome',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.runAsync(() async {
+          final io = MemoryLibraryAccess();
+          final old = io.addRoot(
+            'provider:primary:Old',
+            locator: 'content://provider/tree/primary%3AOld',
+          );
+          final renamed = io.addRoot(
+            'provider:primary:Renamed',
+            locator: 'content://provider/tree/primary%3ARenamed',
+          );
+          final source = io.addFile(
+            'primary:Old/old.txt',
+            'Managed novel.txt',
+            'novel text',
+            root: old,
+          );
+          final chosen = io.addFile(
+            'primary:Renamed/new.txt',
+            'different name.txt',
+            outcome == 'verification failure' ? 'wrong text' : 'novel text',
+            root: renamed,
+          );
+          final seeded = await (await Workspace.open(
+            root: scratch,
+          )).openSpace();
+          final library = LocalLibrary(seeded, access: io);
+          final transfer = LibraryTransfer(id: 'seed');
+          Future<LibraryConflictChoice> unexpected(
+            LibraryImportConflict conflict,
+          ) => throw StateError('Unexpected conflict: ${conflict.name}');
+          final oldRoot = (await library.selectLocation(
+            old,
+            transfer: transfer,
+            resolveConflict: unexpected,
+          )).root;
+          final admitted = (await library.importFiles(
+            [source],
+            transfer: transfer,
+            resolveConflict: unexpected,
+          )).single;
+          final before = (await seeded.bookById(admitted.id))!;
+          final fileBefore = await seeded.localFile(oldRoot.id, source.key);
+          expect(before.needsRelink, isFalse);
+          await seeded.close();
+
+          io.rootFailures[old.locator] = LibraryAccessError.io;
+          final access = PickerAccess(io)
+            ..selectedDirectory = renamed
+            ..selectedFiles = outcome == 'picker cancel' ? null : [chosen];
+          final store = await openPage(tester, scratch, access);
+          try {
+            final listingError = find.text(
+              'The operation failed: Provider returned no metadata cursor',
+            );
+            await waitFor(tester, () => listingError.evaluate().isNotEmpty);
+            expect(await store.bookById(admitted.id), before);
+            expect(await store.allLocalRoots(), [oldRoot]);
+            await tester.tap(find.text('Change library folder'));
+            await tester.pump();
+            final dialog = find.byType(AlertDialog);
+            await waitFor(tester, () => dialog.evaluate().isNotEmpty);
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(
+              find.descendant(
+                of: dialog,
+                matching: find.textContaining(admitted.title),
+              ),
+              findsOneWidget,
+            );
+            expect(access.filePickerCalls, 0);
+            await tester.tap(
+              find.descendant(
+                of: dialog,
+                matching: find.text("Select this book's file"),
+              ),
+            );
+            await tester.pump();
+            await waitFor(tester, () => idle(tester));
+            expect(access.filePickerCalls, 1);
+            if (outcome == 'success') {
+              expect(listingError, findsNothing);
+              final current = (await store.bookById(admitted.id))!;
+              expect(current.rootId, isNot(oldRoot.id));
+              expect(current.relativePath, chosen.key);
+              expect(
+                find.text(
+                  'Library folder updated. Books and reading progress are preserved.',
+                ),
+                findsOneWidget,
+              );
+              expect(find.text(chosen.name), findsWidgets);
+            } else {
+              expect(listingError, findsOneWidget);
+              expect(await store.bookById(admitted.id), before);
+              expect(await store.localFile(oldRoot.id, source.key), fileBefore);
+              expect(await store.allLocalRoots(), [oldRoot]);
+              expect(
+                await store.setting(LocalLibrary.managedRootKey),
+                oldRoot.id,
+              );
+              expect(
+                find.text(
+                  outcome == 'picker cancel'
+                      ? 'Operation cancelled.'
+                      : 'Copy verification failed. The previous content is kept; try importing again.',
+                ),
+                findsOneWidget,
+              );
+            }
+            expect(io.copyCount, 0);
+            expect(io.deleted, isEmpty);
+            expect(tester.takeException(), isNull);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump();
+            await store.close();
+            await Future<void>.delayed(const Duration(milliseconds: 80));
+          }
+        });
+      },
+    );
+  }
 
   testWidgets('recursive discovery finds nested books without importing them', (
     tester,

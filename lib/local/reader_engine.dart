@@ -21,20 +21,24 @@ class ReaderChapter {
   final int lineIndex;
 }
 
-/// One bounded read: the text, the code-unit offset it starts at, the line it
-/// starts in, and whether it ends at the end of the file.
+/// One bounded read: its text, its start, the line containing its first unit,
+/// and whether it ends at the end of the file.
 ///
 /// [text] is at most the window the caller asked for — never a document (D4).
 class ReaderWindow {
   const ReaderWindow({
     required this.text,
     required this.textOffset,
+    required this.lineCodeUnitOffset,
     required this.lineIndex,
     required this.atEnd,
   });
 
   final String text;
   final int textOffset;
+
+  /// The line start in the same UTF-16 coordinate space as [textOffset].
+  final int lineCodeUnitOffset;
   final int lineIndex;
   final bool atEnd;
 }
@@ -93,8 +97,24 @@ abstract interface class ReaderEngine {
   String render(String text, ConvertTarget? script);
 }
 
+/// A bounded-memory forward scan, for engines that can resume inside a line
+/// without repeatedly seeking back to its start.
+abstract interface class ReaderSeparatorScanner {
+  /// Returns a span only when every scanned unit is in [trimChars]. A scan
+  /// covers [length] units, or stops at the first LF when [stopAtLf] is set.
+  Future<TextSeparatorSpan?> scanSeparatorRange({
+    required String path,
+    required String encoding,
+    required int textOffset,
+    required int length,
+    required String trimChars,
+    bool stopAtLf = false,
+    ReaderAnchor? anchor,
+  });
+}
+
 /// [TextEngine] behind [ReaderEngine].
-class NativeReaderEngine implements ReaderEngine {
+class NativeReaderEngine implements ReaderEngine, ReaderSeparatorScanner {
   const NativeReaderEngine({this.acquireRead});
 
   /// A fresh SDK grant/descriptor for each asynchronous text operation.
@@ -145,13 +165,7 @@ class NativeReaderEngine implements ReaderEngine {
       path: actualPath,
       fd: fd,
       encoding: encoding,
-      anchor: anchor == null
-          ? null
-          : TextAnchor(
-              byteOffset: anchor.byteOffset,
-              codeUnitOffset: anchor.codeUnitOffset,
-              lineIndex: anchor.lineIndex,
-            ),
+      anchor: _textAnchor(anchor),
       codeUnitOffset: textOffset,
       maxCodeUnits: maxCodeUnits,
       maxScanBytes: maxScanBytes,
@@ -159,10 +173,43 @@ class NativeReaderEngine implements ReaderEngine {
     return ReaderWindow(
       text: window.text,
       textOffset: window.codeUnitOffset,
+      lineCodeUnitOffset: window.lineCodeUnitOffset,
       lineIndex: window.lineIndex,
       atEnd: window.atEnd,
     );
   });
+
+  @override
+  Future<TextSeparatorSpan?> scanSeparatorRange({
+    required String path,
+    required String encoding,
+    required int textOffset,
+    required int length,
+    required String trimChars,
+    bool stopAtLf = false,
+    ReaderAnchor? anchor,
+  }) => _withRead(
+    path,
+    (actualPath, fd) => TextEngine.scanSeparatorRange(
+      path: actualPath,
+      fd: fd,
+      encoding: encoding,
+      anchor: _textAnchor(anchor),
+      codeUnitOffset: textOffset,
+      length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
+      maxScanBytes: maxScanBytes,
+    ),
+  );
+
+  static TextAnchor? _textAnchor(ReaderAnchor? anchor) => anchor == null
+      ? null
+      : TextAnchor(
+          byteOffset: anchor.byteOffset,
+          codeUnitOffset: anchor.codeUnitOffset,
+          lineIndex: anchor.lineIndex,
+        );
 
   Future<T> _withRead<T>(
     String path,

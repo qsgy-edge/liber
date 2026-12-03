@@ -91,6 +91,9 @@ final class LibraryMigrationResult {
 typedef LibraryConflictResolver =
     Future<LibraryConflictChoice> Function(LibraryImportConflict);
 
+typedef AndroidLibraryFileResolver =
+    Future<LibraryFileReference?> Function(ShelfBook book);
+
 /// One space's managed library and its older external references. Bytes are
 /// verified before a single store publication; old bytes survive publication.
 class LocalLibrary {
@@ -98,18 +101,27 @@ class LocalLibrary {
     : access = access ?? const FileSystemLibraryAccess();
   final SpaceStore store;
   final LibraryAccess access;
+
+  AndroidLibraryIdentityAccess? get _androidIdentity => switch (access) {
+    final AndroidLibraryIdentityAccess comparison => comparison,
+    _ => null,
+  };
   static const activeRootKey = 'local.active_root';
   static const managedRootKey = 'local.managed_root';
   LocalRoot? _root;
   LocalRoot? _managedRoot;
   String? _currentPath;
   List<LocalBook> _books = const [];
+  List<({String name, LibraryAccessFailure error})> _rootInspectionFailures =
+      const [];
   Future<void> _mutations = Future.value();
   LocalRoot? get root => _root;
   LocalRoot? get managedRoot => _managedRoot;
   LibraryLocation? get managedLocation => _location(_managedRoot);
   String? get currentPath => _currentPath;
   List<LocalBook> get books => List.unmodifiable(_books);
+  List<({String name, LibraryAccessFailure error})>
+  get rootInspectionFailures => _rootInspectionFailures;
 
   Future<T> _serialize<T>(Future<T> Function() action) {
     final result = _mutations.then((_) => action());
@@ -122,8 +134,13 @@ class LocalLibrary {
 
   Future<void> load() => _serialize(_load);
 
+  /// Refreshes committed rows without querying providers or changing relink state.
+  Future<void> refreshCommittedRows() => _serialize(_refresh);
+
   Future<void> _load() async {
     final managedId = await store.setting(managedRootKey);
+    final rootFailures =
+        <String, ({String name, LibraryAccessFailure error})>{};
     for (final row in await store.allLocalRoots()) {
       final location = _location(row);
       LibraryLocation? actual;
@@ -134,6 +151,12 @@ class LocalLibrary {
             writable: row.id == managedId,
           );
         } on LibraryAccessFailure catch (error) {
+          if (location.kind == LibraryLocationKind.android &&
+              error.code == LibraryAccessError.io) {
+            // A provider I/O error does not establish that a file is missing.
+            rootFailures[row.id] = (name: row.displayName, error: error);
+            continue;
+          }
           if (!_unreachable(error)) rethrow;
         }
       }
@@ -175,7 +198,8 @@ class LocalLibrary {
     }
     final roots = await _rootsById();
     for (final book in await store.localBooks()) {
-      if (await store.localFile(book.rootId!, book.relativePath!) != null) {
+      if (rootFailures.containsKey(book.rootId) ||
+          await store.localFile(book.rootId!, book.relativePath!) != null) {
         continue;
       }
       final reference = _reference(
@@ -194,6 +218,7 @@ class LocalLibrary {
       await store.setBookRelink(book.id, stat == null || stat.directory);
     }
     await _refresh();
+    _rootInspectionFailures = List.unmodifiable(rootFailures.values);
   }
 
   Future<void> _refresh() async {
@@ -618,22 +643,141 @@ class LocalLibrary {
     }
   }
 
+  /// [resolveAndroidFile] confirms each current book's file only when a
+  /// different Android tree replaces one that could not be inspected.
   Future<LibraryMigrationResult> selectLocation(
     LibraryLocation location, {
     required LibraryTransfer transfer,
     required LibraryConflictResolver resolveConflict,
+    AndroidLibraryFileResolver? resolveAndroidFile,
   }) => _serialize(() async {
     transfer.checkCancelled();
     final actual = await access.inspectRoot(location, writable: true);
     final roots = await _rootsById();
     final old = roots[await store.setting(managedRootKey)];
     final oldLocation = _location(old);
+    final selectingAndroidTree =
+        oldLocation?.kind == LibraryLocationKind.android &&
+        actual.kind == LibraryLocationKind.android;
+    final oldTreeMatch =
+        selectingAndroidTree && oldLocation!.locator != actual.locator
+        ? await _androidIdentity?.sameAndroidTree(
+            oldLocation.locator,
+            actual.locator,
+          )
+        : null;
+    if (old != null &&
+        selectingAndroidTree &&
+        oldLocation!.locator != actual.locator &&
+        oldTreeMatch != true &&
+        !await store.hasLocalRootAssociations(old.id)) {
+      // Native comparisons rule out distinct trees without provider access.
+      // Unknown tree-shaped references on the same provider remain ambiguous.
+      LocalRoot? matching;
+      for (final root in roots.values) {
+        if (root.id == old.id) continue;
+        final registered = _location(root);
+        if (registered == null ||
+            registered.kind != LibraryLocationKind.android) {
+          continue;
+        }
+        final comparison = await _androidIdentity?.sameAndroidTree(
+          registered.locator,
+          actual.locator,
+        );
+        if (comparison == false) continue;
+        if (comparison == null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
+        }
+        try {
+          if (!(await access.inspectRoot(registered)).sameLocation(actual)) {
+            throw const LibraryAccessFailure(
+              LibraryAccessError.collision,
+              'Cannot verify the registered library location',
+            );
+          }
+        } on LibraryAccessFailure catch (error) {
+          if (!_unreachable(error)) rethrow;
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
+        }
+        if (matching != null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Multiple registered library locations match',
+          );
+        }
+        matching = root;
+      }
+      // An unknown current locator with the same cached identity still follows
+      // renewal when no other registration matched; the cache never skips the
+      // destination check above.
+      if (matching != null ||
+          oldTreeMatch != null ||
+          !oldLocation.sameLocation(actual)) {
+        final selected = await store.transaction(() async {
+          if (await store.hasLocalRootAssociations(old.id)) return null;
+          transfer.checkCancelled();
+          final root = await _saveRoot(matching?.id ?? old.id, actual);
+          await store.putSetting(managedRootKey, root.id);
+          await store.putSetting(activeRootKey, root.id);
+          transfer.checkCancelled();
+          return root;
+        });
+        if (selected != null) {
+          await _refresh();
+          return LibraryMigrationResult._(
+            this,
+            root: selected,
+            previousFiles: const [],
+          );
+        }
+        if (matching != null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Managed library changed while selecting a registered location',
+          );
+        }
+      }
+    }
     LibraryLocation? inspectedOld;
     if (oldLocation != null) {
       try {
         inspectedOld = await access.inspectRoot(oldLocation);
       } on LibraryAccessFailure catch (error) {
+        if (selectingAndroidTree &&
+            oldLocation.locator != actual.locator &&
+            !oldLocation.sameLocation(actual) &&
+            (error.code == LibraryAccessError.io || _unreachable(error)) &&
+            resolveAndroidFile != null &&
+            await _androidIdentity?.sameAndroidTree(
+                  oldLocation.locator,
+                  actual.locator,
+                ) !=
+                true) {
+          final books = (await store.localBooks())
+              .where((book) => book.rootId == old!.id)
+              .toList();
+          if (books.isNotEmpty) {
+            return _reselectAndroid(
+              books,
+              actual,
+              transfer,
+              resolveAndroidFile,
+            );
+          }
+        }
         if (!_unreachable(error)) rethrow;
+        if (selectingAndroidTree &&
+            !oldLocation.sameLocation(actual) &&
+            await store.hasLocalRootAssociations(old!.id)) {
+          rethrow;
+        }
       }
     }
     final same =
@@ -768,6 +912,220 @@ class LocalLibrary {
     }
   });
 
+  Future<LibraryMigrationResult> _reselectAndroid(
+    List<ShelfBook> books,
+    LibraryLocation selected,
+    LibraryTransfer transfer,
+    AndroidLibraryFileResolver resolveFile,
+  ) async {
+    final chosen = <(ShelfBook, LocalFile, LibraryFileReference)>[];
+    for (final book in books) {
+      transfer.checkCancelled();
+      final stored = await store.localFile(book.rootId!, book.relativePath!);
+      if (stored?.bookId != book.id || (stored?.sha256 ?? '').isEmpty) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.verification,
+          'Restore the original library: book bytes were not recorded',
+        );
+      }
+      final file = await resolveFile(book);
+      transfer.checkCancelled();
+      if (file == null) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.cancelled,
+          'Library file selection cancelled',
+        );
+      }
+      chosen.add((book, stored!, file));
+    }
+
+    // Later picker dialogs leave earlier documents open to external changes.
+    // Do not use any membership or hash from before the last dialog closed.
+    final verified = <(ShelfBook, LocalFile, LibraryFileReference)>[];
+    for (final (book, stored, file) in chosen) {
+      transfer.checkCancelled();
+      final member = file.kind != selected.kind || file.directory
+          ? null
+          : await access.fileInRoot(selected, file);
+      if (member == null || member.directory || !_sameFile(member, file)) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.verification,
+          'Selected book membership could not be verified',
+        );
+      }
+      for (final (other, _, prior) in verified) {
+        if (member.key == prior.key || _sameFile(member, prior)) {
+          throw _ownedTarget(
+            book,
+            other,
+            member.locator,
+            'The same selected document cannot serve two books',
+          );
+        }
+      }
+      verified.add((book, stored, member));
+    }
+    transfer.checkCancelled();
+    final recoveringKeys = {
+      for (final (book, stored, file) in verified)
+        (book.id, stored.rootId, stored.relativePath): file.key,
+    };
+    final owners = await _ownersOf(selected, [
+      for (final (_, _, file) in verified) file,
+    ], recoveringKeys: recoveringKeys);
+    for (final (book, stored, file) in verified) {
+      transfer.checkCancelled();
+      final owner = owners[file.key];
+      if (owner != null) {
+        throw _ownedTarget(
+          book,
+          owner,
+          file.locator,
+          'Selected library file already belongs to a book',
+        );
+      }
+      if ((await access.fingerprint(file)).sha256 != stored.sha256) {
+        throw const LibraryAccessFailure(
+          LibraryAccessError.verification,
+          'Selected book differs from the recorded library file',
+        );
+      }
+    }
+
+    final root = await store.transaction(() async {
+      transfer.checkCancelled();
+      final id =
+          await _androidRecoveryRootId(selected, verified, recoveringKeys) ??
+          mintId('root');
+      transfer.checkCancelled();
+      final selectedRoot = await _saveRoot(id, selected);
+      for (final (book, stored, file) in verified) {
+        await store.removeLocalFile(stored.rootId, stored.relativePath);
+        await store.putLocalFile(
+          LocalFilesCompanion.insert(
+            rootId: id,
+            relativePath: file.key,
+            locator: Value(file.locator),
+            name: Value(file.name),
+            importName: Value(stored.importName),
+            sha256: Value(stored.sha256),
+            format: Value(stored.format),
+            bookId: Value(book.id),
+          ),
+        );
+        await store.putBook(
+          BooksCompanion(
+            id: Value(book.id),
+            title: Value(book.title),
+            rootId: Value(id),
+            relativePath: Value(file.key),
+            needsRelink: const Value(false),
+          ),
+        );
+      }
+      await store.putSetting(managedRootKey, id);
+      await store.putSetting(activeRootKey, id);
+      transfer.checkCancelled();
+      return selectedRoot;
+    });
+    await _refresh();
+    return LibraryMigrationResult._(this, root: root, previousFiles: const []);
+  }
+
+  Future<String?> _androidRecoveryRootId(
+    LibraryLocation selected,
+    List<(ShelfBook, LocalFile, LibraryFileReference)> verified,
+    Map<(String, String, String), String> recoveringKeys,
+  ) async {
+    const collision = LibraryAccessFailure(
+      LibraryAccessError.collision,
+      'Selected library would overlap an existing library association',
+    );
+    final roots = await _rootsById();
+    final comparison = _androidIdentity;
+    final locations = <String, LibraryLocation>{};
+    String? targetId;
+    for (final root in roots.values) {
+      final location = _location(root);
+      if (location == null || location.kind != LibraryLocationKind.android) {
+        continue;
+      }
+      locations[root.id] = location;
+      final sameTree = await comparison?.sameAndroidTree(
+        location.locator,
+        selected.locator,
+      );
+      if (sameTree == false) continue;
+      if (sameTree == null) throw collision;
+      if (targetId != null) throw collision;
+      targetId = root.id;
+    }
+    if (targetId != null) {
+      if ((await store.localBooks()).any((book) => book.rootId == targetId)) {
+        throw collision;
+      }
+      for (final (book, _, file) in verified) {
+        final historical = await store.localBookByOriginalKey(
+          targetId,
+          file.key,
+        );
+        if (historical != null && historical.id != book.id) {
+          throw _ownedTarget(
+            book,
+            historical,
+            file.locator,
+            'Selected library file has another book’s original association',
+          );
+        }
+      }
+    }
+
+    final selectedFiles = [for (final (_, _, file) in verified) file];
+    final byKey = {for (final file in selectedFiles) file.key: file};
+    final byLocator = {
+      for (final file in selectedFiles) file.locator: file.key,
+    };
+    for (final MapEntry(key: rootId, value: location) in locations.entries) {
+      final storedFiles = await store.localFilesOf(rootId);
+      final locators = [for (final stored in storedFiles) ?stored.locator];
+      final byDocument = locators.isEmpty
+          ? null
+          : await comparison?.matchingAndroidDocuments(locators, selectedFiles);
+      for (final stored in storedFiles) {
+        final recoveringKey =
+            recoveringKeys[(stored.bookId, rootId, stored.relativePath)];
+        final file = byKey[stored.relativePath];
+        if (rootId == targetId && file != null) throw collision;
+        final locator = stored.locator;
+        if (locator != null) {
+          final locatorKey = byLocator[locator];
+          final documentKey = byDocument?[locator];
+          if ((locatorKey != null && locatorKey != recoveringKey) ||
+              (documentKey != null && documentKey != recoveringKey)) {
+            throw collision;
+          }
+        } else if (file != null &&
+            file.key != recoveringKey &&
+            comparison != null &&
+            await comparison.sameAndroidProvider(
+              location.locator,
+              file.locator,
+            )) {
+          // An opaque key without a URI is only relevant after native
+          // inspection verifies which provider owns that stored grant.
+          final actual = await access.inspectRoot(location);
+          if (await comparison.sameAndroidProvider(
+            actual.locator,
+            file.locator,
+          )) {
+            throw collision;
+          }
+        }
+      }
+    }
+    return targetId;
+  }
+
   /// Explicitly reselects an unavailable filesystem library. A relative key
   /// only locates a candidate: recorded bytes and actual membership must match
   /// before any of the old root/file facts can be published at the new path.
@@ -889,7 +1247,10 @@ class LocalLibrary {
         row.relativePath!,
         await store.localFile(row.rootId!, row.relativePath!),
       );
-      final current = file == null ? null : await access.stat(file);
+      if (file == null || await _differentAndroidDocument(file, actual)) {
+        continue;
+      }
+      final current = await access.stat(file);
       if (current != null && _sameFile(current, actual)) {
         throw const LibraryAccessFailure(
           LibraryAccessError.permission,
@@ -900,7 +1261,11 @@ class LocalLibrary {
     for (final root in roots.values) {
       for (final stored in await store.localFilesOf(root.id)) {
         final reference = _reference(root, stored.relativePath, stored);
-        final current = reference == null ? null : await access.stat(reference);
+        if (reference == null ||
+            await _differentAndroidDocument(reference, actual)) {
+          continue;
+        }
+        final current = await access.stat(reference);
         if (current != null && _sameFile(current, actual)) {
           throw const LibraryAccessFailure(
             LibraryAccessError.permission,
@@ -1169,9 +1534,25 @@ class LocalLibrary {
       );
 
   Future<LocalRoot?> _matchingRoot(LibraryLocation actual) async {
+    final comparison = actual.kind == LibraryLocationKind.android
+        ? _androidIdentity
+        : null;
     for (final root in await store.allLocalRoots()) {
       final location = _location(root);
       if (location == null || location.kind != actual.kind) continue;
+      if (comparison != null) {
+        final sameTree = await comparison.sameAndroidTree(
+          location.locator,
+          actual.locator,
+        );
+        if (sameTree == false) continue;
+        if (sameTree == null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
+        }
+      }
       try {
         if ((await access.inspectRoot(location)).sameLocation(actual)) {
           return root;
@@ -1182,6 +1563,15 @@ class LocalLibrary {
     }
     return null;
   }
+
+  Future<bool> _differentAndroidDocument(
+    LibraryFileReference stored,
+    LibraryFileReference inspected,
+  ) async =>
+      stored.kind == LibraryLocationKind.android &&
+      inspected.kind == LibraryLocationKind.android &&
+      await _androidIdentity?.differentAndroidDocument(stored, inspected) ==
+          true;
 
   Future<void> _markRelink(ShelfBook row, bool missing) =>
       store.transaction(() async {
@@ -1202,10 +1592,13 @@ class LocalLibrary {
   /// Root IDs can alias one directory after relocation. Stored locators only
   /// narrow the lookup; inspected access and canonical membership prove which
   /// current book owns a listed file. Unrelated roots are never probed.
+  /// Android recovery can omit only the unavailable association replaced by
+  /// each positively identified member, not that book's claims on other files.
   Future<Map<String, ShelfBook>> _ownersOf(
     LibraryLocation destination,
-    List<LibraryFileReference> files,
-  ) async {
+    List<LibraryFileReference> files, {
+    Map<(String, String, String), String> recoveringKeys = const {},
+  }) async {
     final owners = <String, ShelfBook>{};
     final roots = await _rootsById();
     final inspectedRoots = <String, LibraryLocation>{};
@@ -1220,15 +1613,22 @@ class LocalLibrary {
       }
       final stored = await store.localFile(root.id, book.relativePath!);
       final reference = _reference(root, book.relativePath!, stored);
+      final recoveringKey =
+          recoveringKeys[(book.id, root.id, book.relativePath!)];
+      final candidates = recoveringKey == null
+          ? files
+          : files.where((file) => file.key != recoveringKey);
       final sameDirectory = _sameLocator(
         location.kind,
         location.locator,
         destination.locator,
       );
-      final sameKey = sameDirectory ? byKey[book.relativePath] : null;
+      final sameKey = sameDirectory && book.relativePath != recoveringKey
+          ? byKey[book.relativePath]
+          : null;
       final sameLocator = reference == null
           ? null
-          : files
+          : candidates
                 .where(
                   (file) =>
                       _sameLocator(file.kind, file.locator, reference.locator),
@@ -1236,7 +1636,7 @@ class LocalLibrary {
                 .firstOrNull;
       final nativeKey = location.kind != LibraryLocationKind.android
           ? null
-          : files
+          : candidates
                 .where(
                   (file) => _nativeRootHint(location, book.relativePath, file),
                 )
@@ -1292,7 +1692,11 @@ class LocalLibrary {
         );
       }
       final listed = byKey[actual.key];
-      if (listed == null || !_sameFile(actual, listed)) continue;
+      if (actual.key == recoveringKey ||
+          listed == null ||
+          !_sameFile(actual, listed)) {
+        continue;
+      }
       final previous = owners[actual.key];
       if (previous != null && previous.id != book.id) {
         throw LibraryAccessFailure(
