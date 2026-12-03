@@ -18,6 +18,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.FileNotFoundException
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -282,11 +283,24 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
                 !SAF_TREE_PATH.matches(path) || !DocumentsContract.isTreeUri(uri)) return null
         } else if (!SAF_DOCUMENT_AUTHORITY.matches(uri.encodedAuthority.orEmpty()) ||
             !SAF_DOCUMENT_PATH.matches(path)) return null
-        // Android's Uri decoder substitutes malformed UTF-8; don't turn it
-        // into a different provider document for the purposes of a comparison.
-        if (uri.pathSegments.any { '\uFFFD' in it }) return null
+        if (!hasValidEscapedUtf8(path)) return null
         val id = if (tree) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
         return SafIdentity(authority, id)
+    }
+
+    // The shape check already guarantees %HH syntax. Validate each escaped
+    // byte run before Uri's lenient decode can conflate malformed bytes with U+FFFD.
+    private fun hasValidEscapedUtf8(path: String): Boolean = try {
+        for (match in SAF_PERCENT_RUN.findAll(path)) {
+            val escapes = match.value
+            ByteArray(escapes.length / 3) { index ->
+                val start = index * 3 + 1
+                escapes.substring(start, start + 2).toInt(16).toByte()
+            }.decodeToString(throwOnInvalidSequence = true)
+        }
+        true
+    } catch (_: CharacterCodingException) {
+        false
     }
 
     private fun compareReferences(method: String, args: Map<String, Any?>): Any? = when (method) {
@@ -589,5 +603,6 @@ internal class LocalLibraryChannel(private val activity: Activity, messenger: Bi
         private val SAF_TREE_PATH = Regex("/tree/$ENCODED_SEGMENT")
         private val SAF_DOCUMENT_PATH = Regex("(?:/tree/$ENCODED_SEGMENT)?/document/$ENCODED_SEGMENT")
         private val SAF_DOCUMENT_AUTHORITY = Regex("[A-Za-z0-9_.-]+")
+        private val SAF_PERCENT_RUN = Regex("(?:%[0-9a-fA-F]{2})++")
     }
 }
