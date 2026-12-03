@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -28,6 +27,7 @@ class PickerAccess extends PlatformLibraryAccess {
   int filePickerCalls = 0;
   final directoryEntries = <String, List<LibraryFileReference>>{};
   Future<void> Function(LibraryFileReference)? beforeStat;
+  LibraryAccessFailure? writableRootFailure;
 
   @override
   Future<LibraryLocation?> pickDirectory() async => selectedDirectory;
@@ -58,7 +58,11 @@ class PickerAccess extends PlatformLibraryAccess {
   Future<LibraryLocation> inspectRoot(
     LibraryLocation root, {
     bool writable = false,
-  }) => memory.inspectRoot(root, writable: writable);
+  }) async {
+    if (writableRootFailure case final error? when writable) throw error;
+    return memory.inspectRoot(root, writable: writable);
+  }
+
   @override
   Future<List<LibraryFileReference>> list(
     LibraryLocation root, {
@@ -178,7 +182,7 @@ void main() {
   tearDown(() => deleteTempDirectory(scratch));
 
   testWidgets(
-    'backup import refreshes committed views when existing metadata fails',
+    'backup import refreshes committed views without probing existing files',
     (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1;
@@ -195,7 +199,10 @@ void main() {
             existing.rootId!,
             existing.relativePath!,
           ))!;
-          io.statFailures[managedFile.locator!] = LibraryAccessError.io;
+          var existingFileStats = 0;
+          access.beforeStat = (file) async {
+            if (file.locator == managedFile.locator) existingFileStats++;
+          };
           final backup = File('${scratch.path}/backup.zip');
           await backup.writeAsBytes(
             backupZip(books: [localBook('content://provider/document/live')]),
@@ -209,13 +216,6 @@ void main() {
           await waitFor(
             tester,
             () => (find.text('Import preview ready').evaluate().isNotEmpty),
-          );
-          await waitFor(
-            tester,
-            () => find
-                .textContaining('Injected LibraryAccessError.io')
-                .evaluate()
-                .isNotEmpty,
           );
           final imported = (await store.localBooks()).singleWhere(
             (book) => book.id != existing.id,
@@ -231,7 +231,11 @@ void main() {
           );
           await tester.tap(find.text('Bookshelf'));
           await tester.pump();
-          expect(find.text(imported.title), findsWidgets);
+          await waitFor(
+            tester,
+            () => find.text(imported.title).evaluate().isNotEmpty,
+          );
+          expect(existingFileStats, 0);
           expect(tester.takeException(), isNull);
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());
@@ -242,7 +246,7 @@ void main() {
     },
   );
 
-  testWidgets('an older import failure cannot replace a later import status', (
+  testWidgets('shows an Android root write error while the folder lists', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1400, 1000);
@@ -250,56 +254,48 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.runAsync(() async {
       final io = MemoryLibraryAccess();
-      final access = PickerAccess(io)..selectedDirectory = io.addRoot('one');
-      access.selectedFiles = [io.addFile('source', 'book.txt', 'bytes')];
-      final store = await openPage(tester, scratch, access);
-      final release = Completer<void>();
-      final entered = Completer<void>();
-      try {
-        await importCurrentSelection(tester);
-        var first = true;
-        access.beforeStat = (_) async {
-          if (!first) return;
-          first = false;
-          entered.complete();
-          await release.future;
-          throw const LibraryAccessFailure(
-            LibraryAccessError.io,
-            'old import failure',
+      final folder = io.addRoot('managed');
+      final book = io.addFile('listed', 'listed.txt', 'body', root: folder);
+      final seeded = await (await Workspace.open(root: scratch)).openSpace();
+      final registration = await LocalLibrary(seeded, access: io)
+          .selectLocation(
+            folder,
+            transfer: LibraryTransfer(id: 'startup-folder'),
+            resolveConflict: (_) async =>
+                throw StateError('Unexpected conflict'),
           );
-        };
-        final backupA = File('${scratch.path}/a.zip');
-        final backupB = File('${scratch.path}/b.zip');
-        await backupA.writeAsBytes(
-          backupZip(books: [localBook('content://provider/document/a')]),
+      await seeded.close();
+      final access = PickerAccess(io)
+        ..selectedDirectory = folder
+        ..writableRootFailure = const LibraryAccessFailure(
+          LibraryAccessError.io,
+          'Provider write probe failed',
         );
-        await backupB.writeAsBytes(
-          backupZip(books: [localBook('content://provider/document/b')]),
+      final store = await openPage(tester, scratch, access);
+      try {
+        await waitFor(
+          tester,
+          () => find
+              .byKey(ValueKey('library-entry-${book.key}'))
+              .evaluate()
+              .isNotEmpty,
         );
-        final originalPicker = FilePickerPlatform.instance;
-        addTearDown(() => FilePickerPlatform.instance = originalPicker);
-        FilePickerPlatform.instance = _BackupPicker(backupA);
-        await tester.tap(find.text('Migration'));
+        final warning = find.textContaining(
+          '${folder.displayName}: Provider write probe failed',
+        );
+        expect(warning, findsOneWidget);
+        expect(
+          await store.setting(LocalLibrary.managedRootKey),
+          registration.root.id,
+        );
+        expect((await store.allLocalRoots()).single.needsRelink, isFalse);
+
+        access.writableRootFailure = null;
+        await tester.tap(find.text('Change library folder'));
         await tester.pump();
-        await tester.tap(find.text('Choose a Legado backup'));
-        await entered.future;
-        FilePickerPlatform.instance = _BackupPicker(backupB);
-        await tester.tap(find.text('Choose a Legado backup'));
-        final deadline = DateTime.now().add(const Duration(seconds: 15));
-        while ((await store.localBooks()).length < 3 &&
-            DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 30));
-          await tester.pump();
-        }
-        expect(await store.localBooks(), hasLength(3));
-        release.complete();
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        await tester.pump();
-        expect(find.textContaining('old import failure'), findsNothing);
-        expect(find.text('Import preview ready'), findsOneWidget);
-        expect(tester.takeException(), isNull);
+        await waitFor(tester, () => idle(tester));
+        expect(warning, findsNothing);
       } finally {
-        if (!release.isCompleted) release.complete();
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await store.close();

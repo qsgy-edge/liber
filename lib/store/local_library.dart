@@ -112,12 +112,16 @@ class LocalLibrary {
   LocalRoot? _managedRoot;
   String? _currentPath;
   List<LocalBook> _books = const [];
+  List<({String name, LibraryAccessFailure error})> _rootInspectionFailures =
+      const [];
   Future<void> _mutations = Future.value();
   LocalRoot? get root => _root;
   LocalRoot? get managedRoot => _managedRoot;
   LibraryLocation? get managedLocation => _location(_managedRoot);
   String? get currentPath => _currentPath;
   List<LocalBook> get books => List.unmodifiable(_books);
+  List<({String name, LibraryAccessFailure error})>
+  get rootInspectionFailures => _rootInspectionFailures;
 
   Future<T> _serialize<T>(Future<T> Function() action) {
     final result = _mutations.then((_) => action());
@@ -135,7 +139,8 @@ class LocalLibrary {
 
   Future<void> _load() async {
     final managedId = await store.setting(managedRootKey);
-    final unreadableAndroidRoots = <String>{};
+    final rootFailures =
+        <String, ({String name, LibraryAccessFailure error})>{};
     for (final row in await store.allLocalRoots()) {
       final location = _location(row);
       LibraryLocation? actual;
@@ -148,9 +153,8 @@ class LocalLibrary {
         } on LibraryAccessFailure catch (error) {
           if (location.kind == LibraryLocationKind.android &&
               error.code == LibraryAccessError.io) {
-            // A provider metadata error is not evidence that any file is
-            // missing. Keep the snapshot; listing still reports the error.
-            unreadableAndroidRoots.add(row.id);
+            // A provider I/O error does not establish that a file is missing.
+            rootFailures[row.id] = (name: row.displayName, error: error);
             continue;
           }
           if (!_unreachable(error)) rethrow;
@@ -194,7 +198,7 @@ class LocalLibrary {
     }
     final roots = await _rootsById();
     for (final book in await store.localBooks()) {
-      if (unreadableAndroidRoots.contains(book.rootId) ||
+      if (rootFailures.containsKey(book.rootId) ||
           await store.localFile(book.rootId!, book.relativePath!) != null) {
         continue;
       }
@@ -214,6 +218,7 @@ class LocalLibrary {
       await store.setBookRelink(book.id, stat == null || stat.directory);
     }
     await _refresh();
+    _rootInspectionFailures = List.unmodifiable(rootFailures.values);
   }
 
   Future<void> _refresh() async {
