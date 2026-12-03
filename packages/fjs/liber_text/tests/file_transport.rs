@@ -167,6 +167,67 @@ fn windows_report_utf16_line_starts_from_noninitial_anchors_across_transports() 
     );
 }
 
+#[test]
+fn separator_scan_uses_utf16_anchors_across_transports() {
+    let scratch = Scratch::new("separator-range");
+    let path = scratch.0.join("book");
+    let prefix = "heading\r\n";
+    let body = " \u{3000}\r\n\t";
+    let text = format!("\u{feff}{prefix}{body}正文");
+    let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::write(&path, bytes).unwrap();
+    let anchor = Anchor {
+        byte_offset: 2 + 2 * prefix.len() as u64,
+        code_unit_offset: prefix.len() as u64,
+        line_index: 1,
+    };
+    let length = body.encode_utf16().count();
+    for (length, stop_at_lf, expected) in [
+        (
+            length,
+            false,
+            Some(SeparatorSpan {
+                length,
+                ends_with_lf: false,
+            }),
+        ),
+        (length + 1, false, None),
+        (
+            length + 1,
+            true,
+            Some(SeparatorSpan {
+                length: 4,
+                ends_with_lf: true,
+            }),
+        ),
+    ] {
+        let scan = |path: &Path, fd| {
+            scan_separator_range(
+                path,
+                fd,
+                "UTF-16LE",
+                Some(anchor),
+                anchor.code_unit_offset,
+                length,
+                SeparatorScanOptions {
+                    trim_chars: " \t\r\n\u{3000}",
+                    stop_at_lf,
+                    max_scan_bytes: 128,
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(scan(&path, None), expected);
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let file = positioned_file(&path);
+            assert_eq!(scan(Path::new("unused"), Some(file.as_raw_fd())), expected);
+            assert!(file.metadata().is_ok());
+        }
+    }
+}
+
 #[cfg(not(unix))]
 #[test]
 fn descriptors_are_explicitly_unsupported_off_unix() {
@@ -174,6 +235,20 @@ fn descriptors_are_explicitly_unsupported_off_unix() {
         detect_encoding_fd(-1).unwrap_err(),
         index_fd(0, &IndexOptions::default()).unwrap_err(),
         read_window_fd(0, "UTF-8", None, 0, 1, 1).unwrap_err(),
+        scan_separator_range(
+            Path::new("unused"),
+            Some(0),
+            "UTF-8",
+            None,
+            0,
+            1,
+            SeparatorScanOptions {
+                trim_chars: " ",
+                stop_at_lf: false,
+                max_scan_bytes: 1,
+            },
+        )
+        .unwrap_err(),
     ] {
         assert!(matches!(error, TextError::Io(ref message) if message.contains("unsupported")));
     }

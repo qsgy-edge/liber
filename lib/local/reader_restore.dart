@@ -65,6 +65,11 @@ Iterable<({int start, int lineIndex, String text})> windowLines(
 bool anchorMatches(String linePrefix, String anchor) =>
     linePrefix.length >= anchor.length && linePrefix.startsWith(anchor);
 
+/// A completed read proved that a cached index extends past the actual EOF.
+class EarlyReaderEof implements Exception {
+  const EarlyReaderEof();
+}
+
 /// The bounded line lookups the restore's line tiers and the reader's paging
 /// need.
 ///
@@ -77,6 +82,7 @@ class ReaderLines {
     required this.path,
     required this.index,
     this.windowCodeUnits = 4096,
+    this.rejectEarlyEof = false,
   });
 
   final ReaderEngine engine;
@@ -85,6 +91,9 @@ class ReaderLines {
 
   /// How many code units one window holds when a caller does not say.
   final int windowCodeUnits;
+
+  /// While opening from a cached index, an observed early EOF requires a retry.
+  final bool rejectEarlyEof;
 
   /// The nearest stored anchor at or before [textOffset]; null when the index
   /// has no anchors at all.
@@ -126,14 +135,21 @@ class ReaderLines {
   /// [textOffset] has to be inside the file: the last position a window can
   /// start at is `codeUnitLength - 1`, which is the caller's clamp, not this
   /// method's silent one.
-  Future<ReaderWindow> read(int textOffset, {int? maxCodeUnits}) =>
-      engine.readWindow(
-        path: path,
-        encoding: index.encoding,
-        textOffset: textOffset,
-        maxCodeUnits: maxCodeUnits ?? windowCodeUnits,
-        anchor: anchorBefore(textOffset),
-      );
+  Future<ReaderWindow> read(int textOffset, {int? maxCodeUnits}) async {
+    final window = await engine.readWindow(
+      path: path,
+      encoding: index.encoding,
+      textOffset: textOffset,
+      maxCodeUnits: maxCodeUnits ?? windowCodeUnits,
+      anchor: anchorBefore(textOffset),
+    );
+    if (rejectEarlyEof &&
+        window.atEnd &&
+        window.textOffset + window.text.length < index.codeUnitLength) {
+      throw const EarlyReaderEof();
+    }
+    return window;
+  }
 
   /// Line starts from [from], in order, each with the window that holds it. The
   /// walk reads one bounded window at a time and stops at the end of the file,

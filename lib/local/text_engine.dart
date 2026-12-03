@@ -62,7 +62,7 @@ class TextEngine {
   }) async {
     await NativeLibrary.ready;
     if (fd != null) {
-      return textReadWindowFd(
+      return textReadWindowFdV2(
         request: TextDescriptorWindowRequest(
           fd: fd,
           encoding: encoding,
@@ -73,7 +73,7 @@ class TextEngine {
         ),
       );
     }
-    return textReadWindow(
+    return textReadWindowV2(
       request: TextWindowRequest(
         path: path,
         encoding: encoding,
@@ -82,6 +82,32 @@ class TextEngine {
         maxCodeUnits: maxCodeUnits,
         maxScanBytes: maxScanBytes,
       ),
+    );
+  }
+
+  /// Checks the raw separator range with one forward decode and no text buffer.
+  static Future<TextSeparatorSpan?> scanSeparatorRange({
+    required String path,
+    required String encoding,
+    required int codeUnitOffset,
+    required int length,
+    required String trimChars,
+    bool stopAtLf = false,
+    required int maxScanBytes,
+    TextAnchor? anchor,
+    int? fd,
+  }) async {
+    await NativeLibrary.ready;
+    return textScanSeparatorRangeV2(
+      path: path,
+      fd: fd,
+      encoding: encoding,
+      anchor: anchor,
+      codeUnitOffset: codeUnitOffset,
+      length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
+      maxScanBytes: maxScanBytes,
     );
   }
 

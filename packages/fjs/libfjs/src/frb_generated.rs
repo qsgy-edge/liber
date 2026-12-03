@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2087631881;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 925712812;
 
 // Section: executor
 
@@ -7752,7 +7752,7 @@ fn wire__crate__api__text__text_index_file_impl(
         },
     )
 }
-fn wire__crate__api__text__text_read_window_impl(
+fn wire__crate__api__text__text_read_window_fd_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -7760,40 +7760,7 @@ fn wire__crate__api__text__text_read_window_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "text_read_window",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_request = <crate::api::text::TextWindowRequest>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
-                    let output_ok = crate::api::text::text_read_window(api_request)?;
-                    Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__text__text_read_window_fd_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "text_read_window_fd",
+            debug_name: "text_read_window_fd_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -7812,7 +7779,91 @@ fn wire__crate__api__text__text_read_window_fd_impl(
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
-                    let output_ok = crate::api::text::text_read_window_fd(api_request)?;
+                    let output_ok = crate::api::text::text_read_window_fd_v2(api_request)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__text__text_read_window_v2_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "text_read_window_v2",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_request = <crate::api::text::TextWindowRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
+                    let output_ok = crate::api::text::text_read_window_v2(api_request)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__text__text_scan_separator_range_v2_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "text_scan_separator_range_v2",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            let api_fd = <Option<i32>>::sse_decode(&mut deserializer);
+            let api_encoding = <String>::sse_decode(&mut deserializer);
+            let api_anchor = <Option<crate::api::text::TextAnchor>>::sse_decode(&mut deserializer);
+            let api_code_unit_offset = <i64>::sse_decode(&mut deserializer);
+            let api_length = <i64>::sse_decode(&mut deserializer);
+            let api_trim_chars = <String>::sse_decode(&mut deserializer);
+            let api_stop_at_lf = <bool>::sse_decode(&mut deserializer);
+            let api_max_scan_bytes = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::text::TextEngineError>((move || {
+                    let output_ok = crate::api::text::text_scan_separator_range_v2(
+                        api_path,
+                        api_fd,
+                        api_encoding,
+                        api_anchor,
+                        api_code_unit_offset,
+                        api_length,
+                        api_trim_chars,
+                        api_stop_at_lf,
+                        api_max_scan_bytes,
+                    )?;
                     Ok(output_ok)
                 })())
             }
@@ -9013,6 +9064,19 @@ impl SseDecode for Option<crate::api::text::TextAnchor> {
     }
 }
 
+impl SseDecode for Option<crate::api::text::TextSeparatorSpan> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::text::TextSeparatorSpan>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9223,6 +9287,18 @@ impl SseDecode for crate::api::text::TextIndexOptions {
             anchor_stride_bytes: var_anchorStrideBytes,
             toc_rules: var_tocRules,
             max_scan_bytes: var_maxScanBytes,
+        };
+    }
+}
+
+impl SseDecode for crate::api::text::TextSeparatorSpan {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_length = <i64>::sse_decode(deserializer);
+        let mut var_endsWithLf = <bool>::sse_decode(deserializer);
+        return crate::api::text::TextSeparatorSpan {
+            length: var_length,
+            ends_with_lf: var_endsWithLf,
         };
     }
 }
@@ -9662,8 +9738,16 @@ fn pde_ffi_dispatcher_primary_impl(
         171 => wire__crate__api__text__text_encode_bytes_impl(port, ptr, rust_vec_len, data_len),
         172 => wire__crate__api__text__text_index_fd_impl(port, ptr, rust_vec_len, data_len),
         173 => wire__crate__api__text__text_index_file_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__text__text_read_window_impl(port, ptr, rust_vec_len, data_len),
-        175 => wire__crate__api__text__text_read_window_fd_impl(port, ptr, rust_vec_len, data_len),
+        174 => {
+            wire__crate__api__text__text_read_window_fd_v2_impl(port, ptr, rust_vec_len, data_len)
+        }
+        175 => wire__crate__api__text__text_read_window_v2_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__text__text_scan_separator_range_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         _ => unreachable!(),
     }
 }
@@ -10834,6 +10918,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::text::TextIndexOptions>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::text::TextSeparatorSpan {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.length.into_into_dart().into_dart(),
+            self.ends_with_lf.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::text::TextSeparatorSpan
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::text::TextSeparatorSpan>
+    for crate::api::text::TextSeparatorSpan
+{
+    fn into_into_dart(self) -> crate::api::text::TextSeparatorSpan {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::text::TextWindow {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11738,6 +11843,16 @@ impl SseEncode for Option<crate::api::text::TextAnchor> {
     }
 }
 
+impl SseEncode for Option<crate::api::text::TextSeparatorSpan> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::text::TextSeparatorSpan>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11908,6 +12023,14 @@ impl SseEncode for crate::api::text::TextIndexOptions {
         <i64>::sse_encode(self.anchor_stride_bytes, serializer);
         <Vec<String>>::sse_encode(self.toc_rules, serializer);
         <i64>::sse_encode(self.max_scan_bytes, serializer);
+    }
+}
+
+impl SseEncode for crate::api::text::TextSeparatorSpan {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.length, serializer);
+        <bool>::sse_encode(self.ends_with_lf, serializer);
     }
 }
 

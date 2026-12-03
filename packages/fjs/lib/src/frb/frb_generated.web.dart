@@ -272,6 +272,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   TextIndexOptions dco_decode_box_autoadd_text_index_options(dynamic raw);
 
   @protected
+  TextSeparatorSpan dco_decode_box_autoadd_text_separator_span(dynamic raw);
+
+  @protected
   TextWindowRequest dco_decode_box_autoadd_text_window_request(dynamic raw);
 
   @protected
@@ -432,6 +435,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   TextAnchor? dco_decode_opt_box_autoadd_text_anchor(dynamic raw);
 
   @protected
+  TextSeparatorSpan? dco_decode_opt_box_autoadd_text_separator_span(
+      dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -473,6 +480,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   TextIndexOptions dco_decode_text_index_options(dynamic raw);
+
+  @protected
+  TextSeparatorSpan dco_decode_text_separator_span(dynamic raw);
 
   @protected
   TextWindow dco_decode_text_window(dynamic raw);
@@ -700,6 +710,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
       SseDeserializer deserializer);
 
   @protected
+  TextSeparatorSpan sse_decode_box_autoadd_text_separator_span(
+      SseDeserializer deserializer);
+
+  @protected
   TextWindowRequest sse_decode_box_autoadd_text_window_request(
       SseDeserializer deserializer);
 
@@ -876,6 +890,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
       SseDeserializer deserializer);
 
   @protected
+  TextSeparatorSpan? sse_decode_opt_box_autoadd_text_separator_span(
+      SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -918,6 +936,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   TextIndexOptions sse_decode_text_index_options(SseDeserializer deserializer);
+
+  @protected
+  TextSeparatorSpan sse_decode_text_separator_span(
+      SseDeserializer deserializer);
 
   @protected
   TextWindow sse_decode_text_window(SseDeserializer deserializer);
@@ -1166,6 +1188,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
       TextIndexOptions self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_text_separator_span(
+      TextSeparatorSpan self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_text_window_request(
       TextWindowRequest self, SseSerializer serializer);
 
@@ -1350,6 +1376,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
       TextAnchor? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_text_separator_span(
+      TextSeparatorSpan? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -1396,6 +1426,10 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   @protected
   void sse_encode_text_index_options(
       TextIndexOptions self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_separator_span(
+      TextSeparatorSpan self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_window(TextWindow self, SseSerializer serializer);

@@ -761,13 +761,136 @@ pub fn read_window_file(
 }
 
 fn read_window_file_worker(
-    mut file: impl Read + Seek,
+    file: impl Read + Seek,
     encoding_name: &str,
     anchor: Option<Anchor>,
     code_unit_offset: u64,
     max_code_units: usize,
     max_scan_bytes: u64,
 ) -> Result<Window> {
+    let mut window = Vec::new();
+    let (start, read) = read_range_file_worker(
+        file,
+        encoding_name,
+        anchor,
+        code_unit_offset,
+        max_code_units,
+        max_scan_bytes,
+        |units| {
+            window.extend_from_slice(units);
+            true
+        },
+    )?;
+    #[cfg(test)]
+    tests::record_window_buffers(
+        WINDOW_CHUNK_BYTES,
+        (WINDOW_CHUNK_BYTES + 8 + window.capacity()) * size_of::<u16>(),
+    );
+    Ok(Window {
+        text: String::from_utf16_lossy(&window),
+        code_unit_offset,
+        line_code_unit_offset: start.code_unit_offset,
+        byte_offset: start.byte_offset,
+        line_index: start.line_index,
+        at_end: read < max_code_units,
+    })
+}
+
+/// The scanned separator, in UTF-16 units, including a terminating LF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeparatorSpan {
+    pub length: usize,
+    pub ends_with_lf: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct SeparatorScanOptions<'a> {
+    pub trim_chars: &'a str,
+    pub stop_at_lf: bool,
+    pub max_scan_bytes: u64,
+}
+
+/// Checks a raw separator range in one forward decode, without retaining text.
+/// With `stop_at_lf` the first complete line suffices. A short read without a
+/// terminator is not proof that the requested range is all separators.
+pub fn scan_separator_range(
+    path: &Path,
+    fd: Option<i32>,
+    encoding_name: &str,
+    anchor: Option<Anchor>,
+    code_unit_offset: u64,
+    length: usize,
+    options: SeparatorScanOptions<'_>,
+) -> Result<Option<SeparatorSpan>> {
+    let file = match fd {
+        Some(fd) => duplicate_descriptor(fd)?,
+        None => File::open(path).map_err(io_error)?,
+    };
+    scan_separator_range_file_worker(
+        file,
+        encoding_name,
+        anchor,
+        code_unit_offset,
+        length,
+        options,
+    )
+}
+
+fn scan_separator_range_file_worker(
+    file: impl Read + Seek,
+    encoding_name: &str,
+    anchor: Option<Anchor>,
+    code_unit_offset: u64,
+    length: usize,
+    options: SeparatorScanOptions<'_>,
+) -> Result<Option<SeparatorSpan>> {
+    let mut trim_units: Vec<u16> = options.trim_chars.encode_utf16().collect();
+    trim_units.sort_unstable();
+    let mut only_separators = true;
+    let mut checked = 0;
+    let mut ends_with_lf = false;
+    let (_, read) = read_range_file_worker(
+        file,
+        encoding_name,
+        anchor,
+        code_unit_offset,
+        length,
+        options.max_scan_bytes,
+        |units| {
+            for &unit in units {
+                if trim_units.binary_search(&unit).is_err() {
+                    only_separators = false;
+                    return false;
+                }
+                checked += 1;
+                ends_with_lf = unit == 10;
+                if options.stop_at_lf && ends_with_lf {
+                    return false;
+                }
+            }
+            true
+        },
+    )?;
+    Ok(
+        (only_separators && (read == length || (options.stop_at_lf && ends_with_lf))).then_some(
+            SeparatorSpan {
+                length: checked,
+                ends_with_lf,
+            },
+        ),
+    )
+}
+
+/// Calls consume on decoded fragments until the range fills, EOF, or a stop.
+fn read_range_file_worker(
+    mut file: impl Read + Seek,
+    encoding_name: &str,
+    anchor: Option<Anchor>,
+    code_unit_offset: u64,
+    max_code_units: usize,
+    max_scan_bytes: u64,
+    mut consume: impl FnMut(&[u16]) -> bool,
+) -> Result<(Anchor, usize)> {
     let encoding = resolve_encoding(encoding_name)?;
     file.rewind().map_err(io_error)?;
     let skip = if anchor.is_some() {
@@ -804,8 +927,8 @@ fn read_window_file_worker(
     let mut line_code_unit_offset = start.code_unit_offset;
     let mut line_index = start.line_index;
     let mut code_unit_position = start.code_unit_offset;
-    let mut window = Vec::new();
-    let mut window_start = None;
+    let mut consumed = 0;
+    let mut range_start = None;
     while !eof {
         // Keep a trailing half-unit from an odd UTF-16 read so the raw LF
         // search always starts aligned relative to the anchor (or BOM).
@@ -840,23 +963,27 @@ fn read_window_file_worker(
         input_start = fragment_end;
         byte_position += read as u64;
         let mut units = &scratch[..written];
-        if window_start.is_none() {
+        if range_start.is_none() {
             let skip = (code_unit_offset - code_unit_position).min(code_units(units)) as usize;
             code_unit_position += skip as u64;
             units = &units[skip..];
             if !units.is_empty() {
-                window_start = Some((line_byte_offset, line_code_unit_offset, line_index));
+                range_start = Some(Anchor {
+                    byte_offset: line_byte_offset,
+                    code_unit_offset: line_code_unit_offset,
+                    line_index,
+                });
             }
         }
-        if window_start.is_some() {
-            let take = units.len().min(max_code_units - window.len());
-            window.extend_from_slice(&units[..take]);
-            if window.len() == max_code_units {
+        if range_start.is_some() {
+            let take = units.len().min(max_code_units - consumed);
+            consumed += take;
+            if !consume(&units[..take]) || consumed == max_code_units {
                 break; // Exact fill does not probe EOF, including a zero-length window.
             }
         }
         if newline.is_some() || eof {
-            if window_start.is_none() {
+            if range_start.is_none() {
                 // Charge complete skipped lines only, not bytes in the target line.
                 let scanned_bytes = byte_position - start.byte_offset;
                 if scanned_bytes > max_scan_bytes {
@@ -871,25 +998,13 @@ fn read_window_file_worker(
             line_byte_offset = byte_position;
         }
     }
-    let Some((byte_offset, line_code_unit_offset, line_index)) = window_start else {
-        return Err(TextError::OffsetOutOfRange {
-            offset: code_unit_offset,
-            code_unit_length: code_unit_position,
-        });
-    };
     #[cfg(test)]
-    tests::record_window_buffers(
-        input.len(),
-        (scratch.len() + window.capacity()) * size_of::<u16>(),
-    );
-    Ok(Window {
-        text: String::from_utf16_lossy(&window),
-        code_unit_offset,
-        line_code_unit_offset,
-        byte_offset,
-        line_index,
-        at_end: window.len() < max_code_units,
-    })
+    tests::record_window_buffers(input.len(), scratch.len() * size_of::<u16>());
+    let start = range_start.ok_or(TextError::OffsetOutOfRange {
+        offset: code_unit_offset,
+        code_unit_length: code_unit_position,
+    })?;
+    Ok((start, consumed))
 }
 
 /// Compiles the TOC rules, dropping the ones that do not compile: the frozen
@@ -970,6 +1085,80 @@ mod tests {
             let (raw, decoded) = peaks.get();
             peaks.set((raw.max(raw_bytes), decoded.max(decoded_bytes)));
         });
+    }
+
+    #[test]
+    fn scan_separator_range_decodes_one_long_line_once_with_bounded_buffers() {
+        let scratch = Scratch::new("separators");
+        let path = scratch.0.join("book");
+        let length = 1024 * 1024;
+        let mut text = b"heading\r\n".to_vec();
+        let start = text.len();
+        text.extend_from_slice("\t\u{3000}".as_bytes());
+        text.resize(text.len() + length - 2, b' ');
+        fs::write(&path, &text).unwrap();
+        let anchor = Anchor {
+            byte_offset: start as u64,
+            code_unit_offset: start as u64,
+            line_index: 1,
+        };
+        let scan = |length, bytes_read: &mut usize, trim_chars, stop_at_lf| {
+            scan_separator_range_file_worker(
+                CountingFile {
+                    file: File::open(&path).unwrap(),
+                    bytes_read,
+                    read_limit: 4095,
+                },
+                "UTF-8",
+                Some(anchor),
+                start as u64,
+                length,
+                SeparatorScanOptions {
+                    trim_chars,
+                    stop_at_lf,
+                    max_scan_bytes: 1,
+                },
+            )
+            .unwrap()
+        };
+        let shape_trim = " \t\r\n\u{3000}";
+        let line_trim = " \t\r\n\u{3000}\u{a0}";
+        let mut bytes_read = 0;
+        WINDOW_BUFFER_PEAKS.set((0, 0));
+        assert_eq!(
+            scan(length, &mut bytes_read, shape_trim, false),
+            Some(SeparatorSpan {
+                length,
+                ends_with_lf: false,
+            })
+        );
+        assert_eq!(bytes_read, text.len() - start);
+        let expected_buffers = (
+            WINDOW_CHUNK_BYTES,
+            (WINDOW_CHUNK_BYTES + 8) * size_of::<u16>(),
+        );
+        assert_eq!(WINDOW_BUFFER_PEAKS.get(), expected_buffers);
+        assert_eq!(scan(length + 1, &mut 0, shape_trim, false), None);
+        assert_eq!(scan(length + 1, &mut 0, shape_trim, true), None);
+
+        text.splice(start..start + 1, "\u{a0}".bytes());
+        text.extend_from_slice(b"\r\nvisible");
+        fs::write(&path, &text).unwrap();
+        let mut bytes_read = 0;
+        assert_eq!(scan(length, &mut bytes_read, shape_trim, false), None);
+        assert_eq!(bytes_read, 4095);
+        assert_eq!(scan(length + 9, &mut 0, line_trim, false), None);
+        let mut bytes_read = 0;
+        WINDOW_BUFFER_PEAKS.set((0, 0));
+        assert_eq!(
+            scan(length + 9, &mut bytes_read, line_trim, true),
+            Some(SeparatorSpan {
+                length: length + 2,
+                ends_with_lf: true,
+            })
+        );
+        assert_eq!(bytes_read, text.len() - start);
+        assert_eq!(WINDOW_BUFFER_PEAKS.get(), expected_buffers);
     }
 
     #[test]

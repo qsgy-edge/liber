@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/native.dart';
-import 'package:fjs/fjs.dart' show ConvertTarget;
+import 'package:fjs/fjs.dart' show ConvertTarget, TextSeparatorSpan;
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/local/local_reader.dart';
 import 'package:liber/local/reader_engine.dart';
@@ -105,10 +105,11 @@ class FakeEngine implements ReaderEngine {
 
 /// An engine that records what a reader asked a real engine for: the assertion
 /// that no path hands the engine a whole document.
-class RecordingEngine implements ReaderEngine {
+class RecordingEngine implements ReaderEngine, ReaderSeparatorScanner {
   RecordingEngine(this.engine);
 
-  final ReaderEngine engine;
+  final NativeReaderEngine engine;
+  int separatorScans = 0;
 
   /// Every window the reader asked for, in order.
   final List<({int textOffset, int maxCodeUnits, bool anchored})> reads = [];
@@ -144,6 +145,28 @@ class RecordingEngine implements ReaderEngine {
       encoding: encoding,
       textOffset: textOffset,
       maxCodeUnits: maxCodeUnits,
+      anchor: anchor,
+    );
+  }
+
+  @override
+  Future<TextSeparatorSpan?> scanSeparatorRange({
+    required String path,
+    required String encoding,
+    required int textOffset,
+    required int length,
+    required String trimChars,
+    bool stopAtLf = false,
+    ReaderAnchor? anchor,
+  }) {
+    separatorScans += 1;
+    return engine.scanSeparatorRange(
+      path: path,
+      encoding: encoding,
+      textOffset: textOffset,
+      length: length,
+      trimChars: trimChars,
+      stopAtLf: stopAtLf,
       anchor: anchor,
     );
   }
