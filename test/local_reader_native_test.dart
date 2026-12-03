@@ -1120,6 +1120,55 @@ void main() {
     }
   }
 
+  test(
+    'cached reopen on an oversized heading shows its first body page',
+    () async {
+      const intro = 'intro\n';
+      final heading = '${'a' * 30000} 第1章 标题';
+      const body = '两人同行。\r\n他们过桥。\r\n';
+      final raw = '$intro$heading\r\n${body}第2章 后续\r\n后来。';
+      await file.writeAsString(raw);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader makeReader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([]),
+        pageCodeUnits: 32,
+        unitCodeUnits: 64,
+        readChunkCodeUnits: 64,
+      );
+      await makeReader().open();
+      final stored = recordAt(
+        raw,
+        intro.length,
+        chapterKey: '6',
+        chapterIndex: 0,
+      );
+      await space.library.saveProgressRecord(space.book.id, stored);
+
+      engine.reads.clear();
+      final reader = makeReader();
+      await reader.open();
+      expect(reader.error, isNull);
+      expect(reader.text, '　　两人同行。\n　　他们过桥。');
+      expect(reader.notices, [LocalReaderNotice.readerDeletedPosition]);
+      expect(
+        (await space.library.progressRecordOf(space.book.id))!.textOffset,
+        stored.textOffset,
+      );
+      expect(reader.position!.textOffset, intro.length + heading.length + 2);
+      expect(reader.position!.chapterKey, '6');
+      expect(engine.largestRead, lessThanOrEqualTo(64));
+      await reader.next();
+      expect(reader.text, '　　后来。');
+      await reader.previous();
+      expect(reader.text, '　　两人同行。\n　　他们过桥。');
+    },
+  );
+
   for (final (changed, notice) in [
     (true, LocalReaderNotice.readerRestoreLineIndex),
     (false, LocalReaderNotice.readerRestoreRelocated),
@@ -1182,6 +1231,54 @@ void main() {
       },
     );
   }
+
+  test(
+    'cached reopen retries when the first body unit disproves the length',
+    () async {
+      const retained = '两人同行。\n他们过桥。\n';
+      final original = '$retained${'a' * 102400}';
+      await file.writeAsString(original);
+      await setCachedMtime(file);
+      final space = await admittedBook(file);
+      addTearDown(space.store.close);
+      final engine = RecordingEngine(const NativeReaderEngine());
+      LocalReader makeReader() => LocalReader(
+        engine: engine,
+        library: space.library,
+        book: space.book,
+        processing: literalProcessing([]),
+        pageCodeUnits: 32,
+      );
+      final initial = makeReader();
+      await initial.open();
+      expect(initial.error, isNull);
+      await initial.save();
+      expect(initial.position!.textLength, original.length);
+      expect(initial.position!.anchor, '两人同行。');
+
+      await file.writeAsString(retained);
+      await setCachedMtime(file);
+      expect(
+        (await space.library.fileIndex(space.book)).modifiedAt,
+        cachedMtimeMs,
+      );
+      final reader = makeReader();
+      await reader.open();
+      expect(reader.error, isNull);
+      expect(reader.text, '　　两人同行。\n　　他们过桥。');
+      expect(reader.notices, [LocalReaderNotice.readerRestoreRelocated]);
+      expect(engine.indexPasses, 2);
+      expect(
+        (await space.library.fileIndex(space.book)).textLength,
+        retained.length,
+      );
+      expect((await space.store.bookById(space.book.id))!.needsRelink, isTrue);
+      final saved = (await space.library.progressRecordOf(space.book.id))!;
+      expect(saved.textOffset, 0);
+      expect(saved.textLength, retained.length);
+      expect(saved.anchor, '两人同行。');
+    },
+  );
 
   test(
     'cached reopen derives the line start after a same-length LF move',
