@@ -654,36 +654,55 @@ class LocalLibrary {
     final selectingAndroidTree =
         oldLocation?.kind == LibraryLocationKind.android &&
         actual.kind == LibraryLocationKind.android;
+    final oldTreeMatch =
+        selectingAndroidTree && oldLocation!.locator != actual.locator
+        ? await _androidIdentity?.sameAndroidTree(
+            oldLocation.locator,
+            actual.locator,
+          )
+        : null;
     if (old != null &&
         selectingAndroidTree &&
         oldLocation!.locator != actual.locator &&
-        !oldLocation.sameLocation(actual) &&
+        (oldTreeMatch == false ||
+            (oldTreeMatch == null && !oldLocation.sameLocation(actual))) &&
         !await store.hasLocalRootAssociations(old.id)) {
-      // A different SAF tree needs no proof about the old provider when there
-      // are no stored associations to move. Check other registrations before
-      // replacing the empty root, including aliases with stale identities.
-      final possibleMatches = <LocalRoot>[];
+      // Only positive native matches (or the exact locator) can require grant
+      // inspection; stale identities and unrecognized URIs do not establish one.
+      LocalRoot? matching;
       for (final root in roots.values) {
         if (root.id == old.id) continue;
         final registered = _location(root);
         if (registered?.kind != LibraryLocationKind.android) continue;
-        if (registered!.sameLocation(actual) ||
+        if (registered!.locator != actual.locator &&
             await _androidIdentity?.sameAndroidTree(
                   registered.locator,
                   actual.locator,
                 ) !=
-                false) {
-          possibleMatches.add(root);
+                true) {
+          continue;
         }
-      }
-      final matching = possibleMatches.isEmpty
-          ? null
-          : await _matchingRoot(actual, roots: possibleMatches);
-      if (possibleMatches.isNotEmpty && matching == null) {
-        throw const LibraryAccessFailure(
-          LibraryAccessError.collision,
-          'Cannot verify the registered library location',
-        );
+        try {
+          if (!(await access.inspectRoot(registered)).sameLocation(actual)) {
+            throw const LibraryAccessFailure(
+              LibraryAccessError.collision,
+              'Cannot verify the registered library location',
+            );
+          }
+        } on LibraryAccessFailure catch (error) {
+          if (!_unreachable(error)) rethrow;
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Cannot verify the registered library location',
+          );
+        }
+        if (matching != null) {
+          throw const LibraryAccessFailure(
+            LibraryAccessError.collision,
+            'Multiple registered library locations match',
+          );
+        }
+        matching = root;
       }
       final selected = await store.transaction(() async {
         if (await store.hasLocalRootAssociations(old.id)) return null;

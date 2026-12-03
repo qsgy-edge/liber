@@ -652,6 +652,131 @@ void main() {
     expect(access.copyCount, 0);
   });
 
+  test(
+    'empty current root with stale identity selects registered alias',
+    () async {
+      final old = library.managedRoot!;
+      final oldTree = access.addRoot(
+        'provider:primary:Old',
+        locator: 'content://provider/tree/primary%3AOld',
+      );
+      final selected = access.addRoot(
+        'provider:primary:Third',
+        locator: 'content://provider/tree/primary%3AThird',
+      );
+      final alias = access.addRoot(
+        selected.identity,
+        locator: 'content://provider/tree/primary:Third',
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: old.id,
+          displayName: old.displayName,
+          kind: const Value('android'),
+          locator: Value(oldTree.locator),
+          identity: Value(selected.identity),
+        ),
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'registered',
+          displayName: alias.displayName,
+          kind: const Value('android'),
+          locator: Value(alias.locator),
+          identity: Value(alias.identity),
+        ),
+      );
+      access.inspectedRoots.clear();
+      final result = await select(selected);
+      expect(result.root.id, 'registered');
+      expect(access.inspectedRoots, isNot(contains(oldTree.locator)));
+      expect(
+        (await store.allLocalRoots()).where(
+          (r) => r.locator == selected.locator,
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'empty root ignores disproven stale identity on other registration',
+    () async {
+      final old = library.managedRoot!;
+      final selected = access.addRoot(
+        'provider:primary:Third',
+        locator: 'content://provider/tree/primary%3AThird',
+      );
+      final other = access.addRoot(
+        'other',
+        locator: 'content://provider/tree/Other',
+      );
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: 'other',
+          displayName: other.displayName,
+          kind: const Value('android'),
+          locator: Value(other.locator),
+          identity: Value(selected.identity),
+        ),
+      );
+      access.inspectedRoots.clear();
+      final result = await select(selected);
+      expect(result.root.id, old.id);
+      expect(access.inspectedRoots, [selected.locator]);
+    },
+  );
+
+  test('empty root ignores unsupported non-tree registration', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    await store.putLocalRoot(
+      LocalRootsCompanion.insert(
+        id: 'retired',
+        displayName: 'retired',
+        kind: const Value('android'),
+        locator: const Value('content://provider/document/retired'),
+      ),
+    );
+    access.inspectedRoots.clear();
+    final result = await select(selected);
+    expect(result.root.id, old.id);
+    expect(access.inspectedRoots, [selected.locator]);
+  });
+
+  test('empty root refuses multiple verified registered aliases', () async {
+    final old = library.managedRoot!;
+    final selected = access.addRoot(
+      'provider:primary:Third',
+      locator: 'content://provider/tree/primary%3AThird',
+    );
+    final alias = access.addRoot(
+      selected.identity,
+      locator: 'content://provider/tree/primary:Third',
+    );
+    for (final entry in [('one', selected), ('two', alias)]) {
+      await store.putLocalRoot(
+        LocalRootsCompanion.insert(
+          id: entry.$1,
+          displayName: entry.$2.displayName,
+          kind: const Value('android'),
+          locator: Value(entry.$2.locator),
+          identity: Value(entry.$2.identity),
+        ),
+      );
+    }
+    final before = await store.allLocalRoots();
+    await expectLater(
+      select(selected),
+      throwsA(accessError(LibraryAccessError.collision)),
+    );
+    expect(await store.allLocalRoots(), before);
+    expect(await store.setting(LocalLibrary.managedRootKey), old.id);
+  });
+
   for (final association in ['current book', 'original book', 'unowned file']) {
     for (final failure in [
       LibraryAccessError.io,
