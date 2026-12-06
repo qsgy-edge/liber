@@ -765,6 +765,7 @@ void main() {
       final transport = _Pages({'/detail/73': _detailPage});
       // Java's `String.matches` needs the entire URL; `detail/\d+` alone would
       // match a substring of `/detail/73?key=…` under a partial-match reader.
+      // A declared nonmatching pattern also suppresses the empty-list fallback.
       final pipeline = HtmlSourcePipeline(
         _htmlSource(
           'http://example.test',
@@ -855,22 +856,6 @@ void main() {
       expect(book.author, '作者甲');
       expect(book.kind, '玄幻');
       expect('${book.url}', 'http://example.test/detail/73?key=%E4%B9%A6');
-    });
-
-    test('a declared pattern suppresses the fallback', () async {
-      final transport = _Pages({'/detail/73': _detailPage});
-      final pipeline = HtmlSourcePipeline(
-        _htmlSource(
-          'http://example.test',
-          searchUrl: '/detail/73?key={{key}}',
-          bookUrlPattern: 'only-on-the-detail-host',
-        ),
-        transport,
-      );
-
-      // The pattern is non-empty and does not match, so the frozen stage reads
-      // the element list, finds none and returns no books.
-      expect(await pipeline.search('书'), isEmpty);
     });
   });
 

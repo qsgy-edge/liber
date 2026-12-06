@@ -87,26 +87,16 @@ void main() {
     },
   );
 
-  test('the unchanged default corpus keeps its 45-case identity', () async {
+  test('the committed legacy golden still compares 45 cases', () async {
     final report = await gate.runHtmlAdapterGate(
       libraryPath: nativeLibraryPath(),
+      goldenPath: 'tool/html_oracle/evidence/android-17-os4.0.0.31/golden.json',
     );
 
     expect(report['status'], 'pass');
     expect(report['corpusPath'], gate.legacyHtmlCorpusPath);
     expect(report['cases'], 45);
     expect(report['expectationMismatches'], isEmpty);
-  });
-
-  test('the committed legacy golden still compares 45 cases', () async {
-    final report = await gate.runHtmlAdapterGate(
-      libraryPath: nativeLibraryPath(),
-      corpusPath: gate.legacyHtmlCorpusPath,
-      goldenPath: 'tool/html_oracle/evidence/android-17-os4.0.0.31/golden.json',
-    );
-
-    expect(report['status'], 'pass');
-    expect(report['cases'], 45);
     expect(report['frozenMismatches'], isEmpty);
   });
 }

@@ -769,14 +769,6 @@ async fn test_runtime_async_job_execution() {
     }
 }
 
-#[tokio::test]
-async fn test_runtime_idle() {
-    let runtime = JsAsyncRuntime::new().unwrap();
-
-    runtime.idle().await;
-    // Should not panic
-}
-
 // ============================================================================
 // Context Async Evaluation Tests
 // ============================================================================

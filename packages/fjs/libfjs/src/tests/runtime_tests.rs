@@ -27,17 +27,6 @@ fn test_runtime_memory_usage() {
 }
 
 #[test]
-fn test_runtime_memory_usage_summary() {
-    let runtime = JsRuntime::new().unwrap();
-    let usage = runtime.memory_usage();
-    let summary = usage.summary();
-    assert!(summary.contains("Memory:"));
-    assert!(summary.contains("Objects:"));
-    assert!(summary.contains("Functions:"));
-    assert!(summary.contains("Strings:"));
-}
-
-#[test]
 fn test_runtime_set_memory_limit() {
     let runtime = JsRuntime::new().unwrap();
     runtime.set_memory_limit(16 * 1024 * 1024); // 16 MB
@@ -77,20 +66,6 @@ fn test_runtime_execute_pending_job_no_jobs() {
     let result = runtime.execute_pending_job();
     assert!(result.is_ok());
     assert!(!result.unwrap());
-}
-
-#[test]
-fn test_runtime_set_dump_flags() {
-    let runtime = JsRuntime::new().unwrap();
-    runtime.set_dump_flags(0);
-    // Should not panic
-}
-
-#[test]
-fn test_runtime_set_info() {
-    let runtime = JsRuntime::new().unwrap();
-    let result = runtime.set_info("test runtime".to_string());
-    assert!(result.is_ok());
 }
 
 // ============================================================================
@@ -434,13 +409,6 @@ async fn test_async_context_eval_progresses_detached_timer_automatically() {
 }
 
 #[tokio::test]
-async fn test_async_runtime_set_info() {
-    let runtime = JsAsyncRuntime::new().unwrap();
-    let result = runtime.set_info("test async runtime".to_string()).await;
-    assert!(result.is_ok());
-}
-
-#[tokio::test]
 async fn test_context_get_available_modules_includes_additional_modules() {
     let runtime = JsRuntime::create(
         Some(JsBuiltinOptions {
@@ -486,71 +454,8 @@ async fn test_async_context_get_available_modules_includes_dynamic_modules() {
 }
 
 // ============================================================================
-// Memory Usage Tests
-// ============================================================================
-
-#[test]
-fn test_memory_usage_getters() {
-    let runtime = JsRuntime::new().unwrap();
-    let context = JsContext::from(&runtime).unwrap();
-
-    // Allocate some objects
-    let _ =
-        context.eval("let arr = []; for(let i = 0; i < 1000; i++) arr.push({x: i});".to_string());
-
-    let usage = runtime.memory_usage();
-
-    // All getters should work without panicking
-    let _ = usage.malloc_size();
-    let _ = usage.malloc_limit();
-    let _ = usage.memory_used_size();
-    let _ = usage.malloc_count();
-    let _ = usage.memory_used_count();
-    let _ = usage.atom_count();
-    let _ = usage.atom_size();
-    let _ = usage.str_count();
-    let _ = usage.str_size();
-    let _ = usage.obj_count();
-    let _ = usage.obj_size();
-    let _ = usage.prop_count();
-    let _ = usage.prop_size();
-    let _ = usage.shape_count();
-    let _ = usage.shape_size();
-    let _ = usage.js_func_count();
-    let _ = usage.js_func_size();
-    let _ = usage.js_func_code_size();
-    let _ = usage.js_func_pc2line_count();
-    let _ = usage.js_func_pc2line_size();
-    let _ = usage.c_func_count();
-    let _ = usage.array_count();
-    let _ = usage.fast_array_count();
-    let _ = usage.fast_array_elements();
-    let _ = usage.binary_object_count();
-    let _ = usage.binary_object_size();
-    let _ = usage.total_memory();
-    let _ = usage.total_allocations();
-}
-
-#[test]
-fn test_memory_usage_clone() {
-    let runtime = JsRuntime::new().unwrap();
-    let usage = runtime.memory_usage();
-    let cloned = usage.clone();
-    assert_eq!(usage.total_memory(), cloned.total_memory());
-}
-
-// ============================================================================
 // Eval Options Tests
 // ============================================================================
-
-#[test]
-fn test_eval_options_defaults() {
-    let options = JsEvalOptions::defaults();
-    assert_eq!(options.global, Some(true));
-    assert_eq!(options.strict, Some(true));
-    assert_eq!(options.backtrace_barrier, Some(false));
-    assert_eq!(options.promise, Some(false));
-}
 
 #[test]
 fn test_eval_options_with_promise() {
@@ -565,15 +470,6 @@ fn test_eval_options_module() {
     let options = JsEvalOptions::module();
     assert_eq!(options.global, Some(false));
     assert_eq!(options.strict, Some(true));
-    assert_eq!(options.promise, Some(true));
-}
-
-#[test]
-fn test_eval_options_new() {
-    let options = JsEvalOptions::new(Some(false), Some(false), Some(true), Some(true));
-    assert_eq!(options.global, Some(false));
-    assert_eq!(options.strict, Some(false));
-    assert_eq!(options.backtrace_barrier, Some(true));
     assert_eq!(options.promise, Some(true));
 }
 

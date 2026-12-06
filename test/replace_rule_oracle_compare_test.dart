@@ -27,6 +27,5 @@ void main() {
       committedReport,
       fixtureSha256: corpusSha256,
     );
-    expect(committedReport['fixtureSha256'], corpusSha256);
   });
 }

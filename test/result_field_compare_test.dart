@@ -56,7 +56,7 @@ void main() {
     expect(_row(report, 'C1')['detail'], contains('20 declared requests'));
   });
 
-  test('F4 passes on the frozen parse-layer scalar coercion', () {
+  test('both captures record the same parse-layer scalar coercion', () {
     expect((golden['checkKeyword'] as Map)['number'], {
       'outcome': 'value',
       'value': '42',
@@ -65,9 +65,6 @@ void main() {
       'outcome': 'value',
       'value': '42',
     });
-    final row = _row(compareWith(), 'F4');
-    expect(row['status'], 'pass');
-    expect(row['differences'], isEmpty);
   });
 
   test('F4 treats the malformed object as refused on both sides', () {

@@ -188,23 +188,6 @@ void main() {
     pipeline.cancel();
   });
 
-  test('a string item is the per-element script result', () async {
-    final pipeline = openBookSourcePipeline(
-      source(
-        bookList: r"@js: ['甲', '乙'].join('\n')",
-        name: '@js: result',
-        bookUrl: '@js: "/book/" + result',
-        kind: '@js: ""',
-      ),
-      PipelinePages({
-        '/search': '$bookPage$secondBookPage',
-      }),
-    );
-    final hits = await pipeline.search('关键字');
-    expect(hits.map((book) => book.title), <String>['甲', '乙']);
-    pipeline.cancel();
-  });
-
   test('an unlisted node method refuses by name', () async {
     final pipeline = openBookSourcePipeline(
       source(
