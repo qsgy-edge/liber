@@ -48,22 +48,44 @@ call to a worker thread stays open if profiling shows a page large enough to mat
   mechanism next to the one the product already ships, with its own marshalling, lifetime and
   codegen problems.
 - **Approximating the rule families that belong to other tickets.** Rejected: rule
-  JavaScript and templates (#3), XPath, JSON rules and `$1` captures now fail with an
-  explicit unsupported error, the way the frozen reader fails on a rule it cannot evaluate,
-  instead of returning a value no frozen row would confirm.
+  The bare adapter refuses rule JavaScript and templates (#3), JSON rules and `$1` captures;
+  those forms do not fall through to approximate HTML extraction.
+
+## XPath engine (#22)
+
+Port the corpus-covered JsoupXpath 2.5.3 subset directly over the arena DOM, behind the
+same `html_analyze` jobs. A standard XPath engine would treat `/` as a W3C document root,
+change predicate indexing and deduplicate element unions. Running the Java engine would
+add a second runtime and DOM. The port uses the selected arena element as the nested
+root, retains its identity and preserves JsoupXpath's distinct child/descendant behavior,
+ordered results, text/attribute conversion, and the Legado wrapper's separate scalar and
+list merges and replacements. The existing HTML serialization and replacement engines
+are reused.
+
+Scope: child and descendant paths, `.` and `*`, attribute steps and predicates, integer
+and `last()` predicates, `contains`/`starts-with` on attributes, element `|`, `count()`
+on elements, `text()`, `allText()`, `html()` and `outerHtml()`. The HTML list context
+carries real elements only; non-element XPath results can be extracted as strings but
+cannot be used as a list of HTML element contexts. Unported axes, functions and
+expressions refuse by name. The port uses the shared HTML parser; the frozen XPath-only
+XML and standalone table-fragment parsing branches are outside this coverage.
+`AnalyzeByXPath` has no `getObject`; the frozen `AnalyzeRule` element paths call
+`getElements` instead.
+
+The #22 corpus uses its historical reference, `14dd2494` / jsoup 1.16.2, and does not
+extend the selected v1 reference claim. Expectations come from `AnalyzeByXPath.kt`,
+`AnalyzeRule.kt`, and inspection and Windows JVM probes of the released JsoupXpath
+2.5.3 dependency. The frozen APK comparison for XPath remains `not-run`.
 
 ## Consequences
 
 `lib/source/html_source_pipeline.dart` now declares each stage's rules as one
 `HtmlRuleBatch` (`lib/source/html_rule_adapter.dart`), and the old rule layer with its
 `text`/`textNodes`/`href`/`src` whitelist is gone, so `ownText`, `html`, `all` and every
-attribute name are reachable. `tool/html_oracle/fixtures.json` carries 35 rows for
-the extraction and selector families, and `tool/html_adapter_gate.dart` runs them through the
-adapter in CI; those rows are compared against values read from the frozen source until a
-device run produces the frozen golden, so they stay `not-run` in
-`docs/compatibility/book-source-capability-matrix.md` rather than becoming a compatibility
-claim. The adapter is also the seam the later families plug into: a family that is ported
-turns a failing row into a passing one without touching the pipeline.
+attribute name are reachable. `tool/html_oracle/fixtures.json` holds the current extraction
+and selector corpus, including XPath, run by `tool/html_adapter_gate.dart` in CI. The
+historical golden and its byte-pinned corpus are archived together; the capability matrix
+states which rows have frozen device comparisons.
 
 Provenance: ticket #12, with jsoup 1.16.2 and the frozen commit
 `14dd24945b2914ce2708b8abaa4ee67ceef892af` read as the reference.

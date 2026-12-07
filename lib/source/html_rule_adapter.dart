@@ -93,6 +93,14 @@ class HtmlRuleBatch {
   HtmlStringList elementsText(String id, String rule, HtmlElementSet context) =>
       HtmlStringList._(this, _add(id, rule, context.id, HtmlJobOutput.text));
 
+  /// A joined value per element, before the HTML entity pass.
+  HtmlStringList elementsTextRaw(
+    String id,
+    String rule,
+    HtmlElementSet context,
+  ) =>
+      HtmlStringList._(this, _add(id, rule, context.id, HtmlJobOutput.textRaw));
+
   /// List extraction scoped to each context. The `@html` item snapshot uses
   /// this output to preserve serialized entities before scalar evaluation.
   HtmlStringList elementsTextList(

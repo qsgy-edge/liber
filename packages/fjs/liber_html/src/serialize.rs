@@ -10,6 +10,14 @@ pub fn outer_html(dom: &Dom, id: NodeId) -> String {
     outer_html_with(dom, id, false)
 }
 
+pub(crate) fn inner_html(dom: &Dom, id: NodeId) -> String {
+    let mut accum = String::new();
+    for &child in dom.children(id) {
+        outer_html_into(dom, child, 0, false, &mut accum);
+    }
+    accum.trim_matches(|c| c <= ' ').to_owned()
+}
+
 /// `skip_scripts` reproduces the frozen `html` extraction, which drops every
 /// descendant `script` and `style` element before serializing.
 pub fn outer_html_with(dom: &Dom, id: NodeId, skip_scripts: bool) -> String {

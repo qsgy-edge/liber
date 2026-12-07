@@ -20,9 +20,9 @@ import 'package:pointycastle/export.dart';
 ///
 /// The first three positional arguments keep their meaning: `-` as the golden
 /// means destination-only, and the third argument is the report path the run
-/// refuses to overwrite. The fourth selects a corpus; it defaults to the
-/// unchanged `tool/html_oracle/fixtures.json`, whose 45-case invocation and
-/// committed goldens stay verbatim.
+/// refuses to overwrite. The fourth selects a corpus. Without it, a
+/// destination-only run uses the current fixtures, and a golden comparison
+/// uses the archived 45-case snapshot.
 ///
 /// `HTML-LIST-01` (`tool/html_oracle/list-fixtures.json`) is the independent
 /// nonempty-list family. Its metadata is at the corpus root and its frozen
@@ -40,7 +40,10 @@ import 'package:pointycastle/export.dart';
 /// (`lib/source/rule_field.dart` in front of the adapter), because its frozen
 /// entry point is `AnalyzeRule.getString` over a rule that carries an `@js:`
 /// segment, and the bare adapter deliberately refuses those (ticket #11).
-const legacyHtmlCorpusPath = 'tool/html_oracle/fixtures.json';
+const currentHtmlCorpusPath = 'tool/html_oracle/fixtures.json';
+const legacyHtmlCorpusPath =
+    'tool/html_oracle/evidence/android-17-os4.0.0.31/fixtures.json';
+const currentHtmlFixtureId = 'HTML-ADAPTER-02';
 const htmlListCorpusPath = 'tool/html_oracle/list-fixtures.json';
 
 /// The one immutable legacy corpus identity. A byte-identical copy is the same
@@ -109,12 +112,18 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
   required String libraryPath,
   String? goldenPath,
   File? output,
-  String corpusPath = legacyHtmlCorpusPath,
+  String? corpusPath,
 }) async {
   if (output != null && output.existsSync()) {
     throw StateError('Refusing to overwrite evidence: ${output.path}');
   }
-  final corpus = _readHtmlCorpus(corpusPath);
+  final corpus = _readHtmlCorpus(
+    corpusPath ??
+        (goldenPath == null ? currentHtmlCorpusPath : legacyHtmlCorpusPath),
+  );
+  if (goldenPath != null && corpus.family?.fixtureId == currentHtmlFixtureId) {
+    throw StateError('The current HTML corpus has no frozen golden');
+  }
   final selected =
       corpus.family?.fixtureId == selectedHtmlFixtureId ||
       corpus.family?.fixtureId == selectedHtmlListFixtureId;
@@ -309,7 +318,7 @@ Future<void> main(List<String> args) async {
       libraryPath: args[0],
       goldenPath: args.length > 1 && args[1] != '-' ? args[1] : null,
       output: output,
-      corpusPath: args.length > 3 ? args[3] : legacyHtmlCorpusPath,
+      corpusPath: args.length > 3 ? args[3] : null,
     );
     if (output == null) {
       stdout.writeln(const JsonEncoder.withIndent('  ').convert(report));
@@ -330,7 +339,7 @@ Future<void> main(List<String> args) async {
 
 /// The unchanged legacy corpus is the only corpus without family metadata, and
 /// only its pinned raw bytes are that corpus. A metadata-bearing corpus must
-/// name the one family this gate implements, carry typed integers, and have a
+/// name a known family, carry typed integers, and have a
 /// nonempty row set. Every corpus is rejected before a rule runs when it is
 /// empty or unknown; a same-byte legacy copy remains the legacy corpus.
 _HtmlCorpus _readHtmlCorpus(String path) {
@@ -357,15 +366,16 @@ _HtmlCorpus _readHtmlCorpus(String path) {
     final selected =
         fixtureId == selectedHtmlFixtureId ||
         fixtureId == selectedHtmlListFixtureId;
-    if ((!selected && fixtureId != htmlListFixtureId) ||
-        corpusVersion != htmlListCorpusVersion) {
+    final current = fixtureId == currentHtmlFixtureId;
+    if ((!selected && !current && fixtureId != htmlListFixtureId) ||
+        corpusVersion != (current ? 2 : htmlListCorpusVersion)) {
       throw FormatException(
         'Unknown HTML oracle corpus family: $fixtureId v$corpusVersion',
       );
     }
     final schemaVersion = json['schemaVersion'];
     if (schemaVersion is! int || schemaVersion != htmlOracleSchemaVersion) {
-      throw const FormatException('Unsupported HTML-LIST-01 schemaVersion');
+      throw FormatException('Unsupported $fixtureId schemaVersion');
     }
     if (selected) {
       final expectedHash = fixtureId == selectedHtmlFixtureId
@@ -378,12 +388,12 @@ _HtmlCorpus _readHtmlCorpus(String path) {
       }
     } else if (json['baselineCommit'] != htmlOracleBaselineCommit ||
         json['entryPoint'] != htmlOracleEntryPoint) {
-      throw const FormatException(
-        'HTML-LIST-01 baseline/entryPoint metadata does not match the oracle',
+      throw FormatException(
+        '$fixtureId baseline/entryPoint metadata does not match the oracle',
       );
     }
     family = (fixtureId: fixtureId, corpusVersion: corpusVersion);
-    _validateHtmlListRows(json, allowRulePath: selected);
+    _validateCorpusRows(json, fixtureId, allowRulePath: selected || current);
   } else if (_sha256(bytes) != legacyHtmlCorpusSha256) {
     throw const FormatException(
       'Unknown HTML oracle corpus: not the pinned legacy bytes',
@@ -402,71 +412,72 @@ _HtmlCorpus _readHtmlCorpus(String path) {
   return corpus;
 }
 
-/// Validates the independent list family's rows: unique nonempty ids, declared
+/// Validates a versioned corpus's rows: unique nonempty ids, declared
 /// documents/rules/methods, a supported HTML or JSON path, a present `expected`
 /// (an explicit null is legitimate) and the type that `expected` must have for
 /// its method.
-void _validateHtmlListRows(
-  Map<String, dynamic> json, {
+void _validateCorpusRows(
+  Map<String, dynamic> json,
+  String fixtureId, {
   bool allowRulePath = false,
 }) {
   final documents = json['documents'];
   final cases = json['cases'];
   if (documents is! Map || cases is! List) {
-    throw const FormatException('HTML-LIST-01 documents/cases are malformed');
+    throw FormatException('$fixtureId documents/cases are malformed');
   }
   final ids = <String>{};
   for (final raw in cases) {
     if (raw is! Map) {
-      throw const FormatException('HTML-LIST-01 case is not an object');
+      throw FormatException('$fixtureId case is not an object');
     }
     final entry = raw.cast<String, dynamic>();
     final id = entry['id'];
     if (id is! String || id.isEmpty) {
-      throw const FormatException('HTML-LIST-01 case id must be nonempty');
+      throw FormatException('$fixtureId case id must be nonempty');
     }
     if (!ids.add(id)) {
-      throw FormatException('Duplicate HTML-LIST-01 case id: $id');
+      throw FormatException('Duplicate $fixtureId case id: $id');
     }
     final document = entry['document'];
     if (document is! String || !documents.containsKey(document)) {
-      throw FormatException('HTML-LIST-01 case $id names an absent document');
+      throw FormatException('$fixtureId case $id names an absent document');
     }
     final body = documents[document];
     if (body is! String) {
       throw FormatException(
-        'HTML-LIST-01 case $id references a non-string document: $document',
+        '$fixtureId case $id references a non-string document: $document',
       );
     }
     final rule = entry['rule'];
     if (rule is! String || rule.isEmpty) {
-      throw FormatException('HTML-LIST-01 case $id has no rule');
+      throw FormatException('$fixtureId case $id has no rule');
     }
     final method = entry['method'] ?? 'getString';
     if (!_htmlOracleMethods.contains(method)) {
-      throw FormatException('HTML-LIST-01 case $id has unknown method');
+      throw FormatException('$fixtureId case $id has unknown method');
     }
     final path = entry['path'];
     if (path != null && path != 'json' && !(allowRulePath && path == 'rule')) {
       throw FormatException(
-        'HTML-LIST-01 case $id uses an unsupported path: $path',
+        '$fixtureId case $id uses an unsupported path: $path',
       );
     }
     if (!entry.containsKey('expected')) {
-      throw FormatException('HTML-LIST-01 case $id has no expected field');
+      throw FormatException('$fixtureId case $id has no expected field');
     }
     final expected = entry['expected'];
     if (method == 'getStringList' || method == 'getStringListUrl') {
       if (expected != null &&
           (expected is! List || expected.any((item) => item is! String))) {
         throw FormatException(
-          'HTML-LIST-01 list case $id expected value must be a list of '
+          '$fixtureId list case $id expected value must be a list of '
           'strings or null',
         );
       }
     } else if (expected != null && expected is! String) {
       throw FormatException(
-        'HTML-LIST-01 scalar case $id expected value must be a string or null',
+        '$fixtureId scalar case $id expected value must be a string or null',
       );
     }
   }

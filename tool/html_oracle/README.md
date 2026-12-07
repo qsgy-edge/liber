@@ -1,13 +1,18 @@
 # HTML rule oracle corpus
 
-`fixtures.json` is the extraction/selector row set the ticket 12 adapter is
-measured against: five HTML documents and one JSON document, with rows for
+`fixtures.json` (`HTML-ADAPTER-02`) is the current destination corpus: six
+HTML documents and one JSON document, with rows for
 ordered and bracket indices, `&&`/`||`/`%%` merges, the legacy
 `class.`/`tag.`/`text.` sub-syntax, every
 extraction operation, the Jsoup CSS extensions, and (ticket #11) the rule-field
 forms `@js:`, `<js>` and `{{...}}`. Ticket #65 adds six no-match `##` cases:
 ordinary and URL-mode scalar extraction, plus URL-mode list extraction, for
-both HTML and JSON.
+both HTML and JSON. The XPath cases cover both rule prefixes, child/descendant
+selection, elements, attributes, positions, text/HTML extraction, count, and
+scalar/list merge and replacement. Their expectations follow the historical
+`14dd2494` Legado wrapper and the published JsoupXpath 2.5.3 over jsoup 1.16.2;
+they are source-derived with Windows JVM spot checks. XPath device comparison
+is `not-run` (see [ADR 0008](../../docs/adr/0008-write-the-html-adapter-in-rust.md#xpath-engine-22)).
 
 A case may carry `"path": "rule"`: its frozen entry point is
 `AnalyzeRule.getString` over a rule that carries a script, so the destination
@@ -29,10 +34,11 @@ string rendering.
 dart run tool/html_adapter_gate.dart <fjs library> - <observations.json> [tool/html_oracle/fixtures.json | tool/html_oracle/list-fixtures.json]
 ```
 
-The fourth positional argument selects the corpus; an existing three-argument
-invocation keeps the original `tool/html_oracle/fixtures.json` and its exact
-45-case meaning. A corpus is refused before any rule runs when it declares no
-cases. The legacy corpus is recognized by its pinned raw bytes
+The fourth positional argument selects the corpus. Without it, `-` runs the
+current `fixtures.json`; supplying the legacy golden selects the 45-case
+snapshot archived beside it. The current corpus is destination-only and cannot
+be paired with a golden. A corpus is refused before any rule runs when it
+has no cases. The legacy corpus is recognized by its pinned raw bytes
 (`e4853a8d5653db658608d5cbc4db6907015e894731fa90ac911f7283cbb20342`), so a
 byte-identical copy is still the legacy corpus while a downgraded copy is
 unknown and refused. CI runs this gate on Windows, Linux and macOS; Android and
@@ -47,7 +53,8 @@ not the JSONPath grammar.
 ## Frozen side (executed)
 
 `tool/html_oracle/evidence/android-17-os4.0.0.31/` holds the executed frozen row:
-`golden.json` (45 observations), the `gate-report.json` comparison, the
+`golden.json` (45 observations), its byte-identical `fixtures.json` snapshot,
+the `gate-report.json` comparison, the
 `manifest.json` with the corpus, APK, harness-source and report hashes, and the
 `run.log`. Ticket #65 refreshed it in place as a superset of #51: its 39 shared
 ids keep their values and six no-match rows are added. The entry is
@@ -87,10 +94,8 @@ recorded in `docs/compatibility/book-source-capability-matrix.md`.
 
 `list-fixtures.json` is the independent nonempty-list family added for #138. It
 is `HTML-LIST-01`, corpus version 1, schema 1, at the same pinned baseline and
-entry point. The original `fixtures.json`, the committed 45-case golden, its
-gate report and its manifest are unchanged; the default invocation above still
-reads the original corpus and admits that golden by the same baseline/entry-point
-identity check.
+entry point. The 45-case golden, its archived corpus bytes, gate report and
+manifest retain their original identity.
 
 The family has 11 cases over three documents:
 
@@ -127,8 +132,8 @@ URL-list row instead of rendering it as a default list.
 
 `tool/nested_oracle/build.ps1` accepts an optional local `-HtmlCorpusPath`. It
 changes only the packaged `assets/html-fixtures.json`; every other asset and
-harness source is unchanged, so the default build still carries
-`tool/html_oracle/fixtures.json`. The collector reads the packaged asset bytes
+harness source is unchanged, so the default build still carries the archived
+45-case fixture bytes. The collector reads the packaged asset bytes
 and writes the measured binding in its report:
 
 ```json

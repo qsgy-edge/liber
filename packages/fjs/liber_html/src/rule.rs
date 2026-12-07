@@ -4,7 +4,7 @@
 //! `%%` merges, the `ElementsSingle` index syntax, and `getResultLast`'s
 //! extraction switch) and `AnalyzeRule.kt`'s `SourceRule` (`##` replacement and
 //! the mode prefixes). Rule families that belong to other tickets - rule-level
-//! JavaScript and templates, XPath, JSON, regex captures - fail loudly instead
+//! JavaScript and templates, JSON, regex captures - fail loudly instead
 //! of returning approximated values.
 
 use crate::dom::{Dom, NodeId, NodeKind};
@@ -51,6 +51,7 @@ impl From<selector::SelectError> for RuleError {
 pub enum Mode {
     Default,
     Css,
+    XPath,
 }
 
 #[derive(Debug, Clone)]
@@ -81,8 +82,12 @@ impl SourceRule {
         } else if let Some(rest) = trimmed.strip_prefix("@@") {
             mode = Mode::Default;
             body = rest.to_string();
-        } else if lower.starts_with("@xpath:") || trimmed.starts_with('/') {
-            return Err(RuleError::unsupported("暂不支持 XPath 规则"));
+        } else if lower.starts_with("@xpath:") {
+            mode = Mode::XPath;
+            body = trimmed[7..].trim().to_string();
+        } else if trimmed.starts_with('/') {
+            mode = Mode::XPath;
+            body = trimmed.to_string();
         } else if lower.starts_with("@json:") || trimmed.starts_with("$.") || trimmed.starts_with("$[") {
             return Err(RuleError::unsupported("暂不支持 JSON 规则解析"));
         } else if lower.starts_with("@js:") || lower.starts_with("<js>") {
@@ -325,6 +330,10 @@ fn split_rule(rule: &str, separators: &[&str]) -> Vec<String> {
 /// Frozen `RuleAnalyzer.splitRule("&&", "||", "%%")`: the found separator is
 /// the first one to appear, and only that separator splits the rest of the rule.
 fn split_merge(rule: &str) -> (Vec<String>, Option<String>) {
+    split_merge_using(rule, &["&&", "||", "%%"])
+}
+
+fn split_merge_using(rule: &str, separators: &[&str]) -> (Vec<String>, Option<String>) {
     let chars: Vec<char> = rule.chars().collect();
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
@@ -359,7 +368,7 @@ fn split_merge(rule: &str) -> (Vec<String>, Option<String>) {
         }
         if depth == 0 {
             let rest: String = chars[index..].iter().collect();
-            for separator in ["&&", "||", "%%"] {
+            for &separator in separators {
                 if rest.starts_with(separator) {
                     operator = Some(separator);
                     break 'outer;
@@ -375,6 +384,27 @@ fn split_merge(rule: &str) -> (Vec<String>, Option<String>) {
         }
         None => (vec![rule.trim().to_string()], None),
     }
+}
+
+fn xpath_string(dom: &Dom, context: NodeId, rule: &str) -> Result<(String, usize), RuleError> {
+    let (parts, merge) = split_merge_using(rule, &["&&", "||"]);
+    if merge.is_none() {
+        let values = crate::xpath::select(dom, context, rule)?.strings(dom);
+        return Ok((values.join("\n"), values.len()));
+    }
+    let mut values = Vec::new();
+    let mut count = 0;
+    for part in parts {
+        let (value, matched) = xpath_string(dom, context, &part)?;
+        if !value.is_empty() {
+            values.push(value);
+            count += matched;
+            if merge.as_deref() == Some("||") {
+                break;
+            }
+        }
+    }
+    Ok((values.join("\n"), count))
 }
 
 fn merge_values(results: &[Vec<String>], merge: Option<&str>) -> Vec<String> {
@@ -697,6 +727,22 @@ pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, R
         return Ok(Vec::new());
     }
     let source = SourceRule::parse(rule)?;
+    if source.mode == Mode::XPath {
+        let (parts, merge) = split_merge(&source.rule);
+        let mut results = Vec::new();
+        for part in &parts {
+            let crate::xpath::Matches::Elements(found) = crate::xpath::select(dom, context, part)? else {
+                return Err(RuleError::unsupported("XPath 列表规则必须返回 HTML 元素"));
+            };
+            if !found.is_empty() {
+                results.push(found);
+                if merge.as_deref() == Some("||") {
+                    break;
+                }
+            }
+        }
+        return Ok(merge_elements(&results, merge.as_deref()));
+    }
     let (parts, merge) = split_merge(&source.rule);
     let mut results: Vec<Vec<NodeId>> = Vec::new();
     if source.mode == Mode::Css {
@@ -824,6 +870,20 @@ pub fn string_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>
     if source.rule.is_empty() {
         return Ok(vec![dom.data(context)]);
     }
+    if source.mode == Mode::XPath {
+        let (parts, merge) = split_merge(&source.rule);
+        let mut results = Vec::new();
+        for part in parts {
+            let values = crate::xpath::select(dom, context, &part)?.strings(dom);
+            if !values.is_empty() {
+                results.push(values);
+                if merge.as_deref() == Some("||") {
+                    break;
+                }
+            }
+        }
+        return Ok(merge_values(&results, merge.as_deref()));
+    }
     let (parts, merge) = split_merge(&source.rule);
     let mut results: Vec<Vec<String>> = Vec::new();
     for part in &parts {
@@ -857,6 +917,15 @@ fn string_joined(
     rule: &str,
 ) -> Result<(String, usize), RuleError> {
     let source = SourceRule::parse(rule)?;
+    if source.mode == Mode::XPath && !source.rule.is_empty() {
+        let (value, count) = xpath_string(dom, context, &source.rule)?;
+        // XPath joins an empty match list to "", so replacement still runs.
+        let value = match &source.replace {
+            Some(replace) => apply_replace(&value, replace),
+            None => value,
+        };
+        return Ok((value, count));
+    }
     let values = string_list(dom, context, rule)?;
     let count = values.len();
     // The default getString sees null when jsoup matched nothing, so ## has no value to replace.

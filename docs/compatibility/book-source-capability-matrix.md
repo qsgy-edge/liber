@@ -40,7 +40,7 @@ Out of scope: UI reproduction, bookshelf/sync semantics, migration format, diffe
 
 ## Method
 
-Frozen side (read-only, no execution): `data/entities/BookSource.kt`, `data/entities/BaseSource.kt`, `data/entities/rule/{SearchRule,ExploreRule,BookInfoRule,TocRule,ContentRule,ReviewRule}.kt`, `model/analyzeRule/{AnalyzeRule,RuleAnalyzer,AnalyzeByJSoup,AnalyzeByXPath,AnalyzeByJSonPath,AnalyzeUrl}.kt`, `help/JsExtensions.kt`, `help/http/{HttpHelper,OkHttpUtils,CookieStore,CookieManager}.kt`, `model/webBook/{WebBook,BookChapterList,BookContent}.kt`.
+Frozen side (source inventory): `data/entities/BookSource.kt`, `data/entities/BaseSource.kt`, `data/entities/rule/{SearchRule,ExploreRule,BookInfoRule,TocRule,ContentRule,ReviewRule}.kt`, `model/analyzeRule/{AnalyzeRule,RuleAnalyzer,AnalyzeByJSoup,AnalyzeByXPath,AnalyzeByJSonPath,AnalyzeUrl}.kt`, `help/JsExtensions.kt`, `help/http/{HttpHelper,OkHttpUtils,CookieStore,CookieManager}.kt`, `model/webBook/{WebBook,BookChapterList,BookContent}.kt`.
 
 Product side: `lib/source/{html_rule_adapter,native_library,json_source_rules,html_source_pipeline,json_source_pipeline,source_url_rules,js_source_runtime,source_host_dispatcher,http_source_transport,online_reader_page}.dart`, plus the space store under `lib/store/` and the gates in `tool/`.
 
@@ -117,7 +117,8 @@ crate's tests plus the gate corpus (`tool/html_adapter_gate.dart`, run for the d
 
 | Capability | Frozen | Status |
 |---|---|---|
-| Mode prefixes | `AnalyzeRule.kt:526-560` | ✅ `@CSS:` and legacy bare, `@@` literal; ⛔ `@Json:` element rules, `@XPath:` and a leading `/` rejected with an explicit error |
+| Mode prefixes | `AnalyzeRule.kt:526-560` | ✅ `@CSS:` and legacy bare, `@@` literal; 🟡 case-insensitive `@XPath:` and leading `/` use the XPath subset below (frozen device `not-run`); ⛔ `@Json:` element rules in the bare HTML adapter |
+| `@XPath:` and leading `/` | `AnalyzeByXPath.kt`; JsoupXpath 2.5.3 | 🟡 #22: child/descendant, `.`/`*`, element selections and nested roots, attribute extraction and predicates, positions, element unions, `count()`, text and HTML extraction, and Legado scalar/list combination and replacement. Coverage and refusals: [ADR 0008](../adr/0008-write-the-html-adapter-in-rust.md#xpath-engine-22). Source-derived cases and Windows destination `pass`; frozen device `not-run`. |
 | Merge operators `&&`, `\|\|`, `%%` | `RuleAnalyzer.kt:165`, `AnalyzeByJSoup.kt:131-192` | ✅ ported, including the frozen quirk that the first separator found is the only one that splits |
 | `@` chain, `.N`, `!N`, `N:M` | `AnalyzeByJSoup.kt:159-190`, `303-460` | ✅ also the `[i, a:b:c]` list form with negative indices and steps |
 | `$1` regex captures in rules | `AnalyzeRule.kt:600-616` | ⛔ rejected by the adapter; the rule-JavaScript family is #3 |
@@ -132,6 +133,9 @@ crate's tests plus the gate corpus (`tool/html_adapter_gate.dart`, run for the d
 | Legacy sub-syntax `text.x@href` | `AnalyzeByJSoup.kt:319` | ✅ |
 | Legacy sub-syntax `class.x`, `@tag.x` | `AnalyzeByJSoup.kt:434+` | ✅ `class.x`, `tag.x`, `id.x`, `children.x`, `text.x` |
 | Jsoup CSS extensions (`:nth-child`, `:eq`, `:contains`, `:has`, …) | `AnalyzeByJSoup.kt:144` (real Jsoup `select`) | ✅ ported from jsoup 1.16.2 (`:lt`/`:gt`/`:eq`, the `nth-*` family, `:contains`/`:matches` variants, `:has`/`:not`, attribute operators, `:empty`/`:root`, `*|tag`); ⛔ `:matchText` rejected because it rewrites the tree |
+
+`AnalyzeByXPath` method coverage: `getString`, `getStringList` and the HTML-element
+subset of `getElements`; `getObject` belongs to `AnalyzeByJSonPath`.
 
 ### C. JavaScript host surface
 
@@ -216,7 +220,6 @@ Ordered by blocking impact on running real sources, then by sample frequency. Ea
 ## Open questions
 
 - ~~Which JSONPath subset the frozen `AnalyzeByJSonPath` actually accepts for the corpus, and how much of it must be emulated rather than approximated.~~ *Answered by #44: the accepted subset is json-path 2.9.0's, read out of that release and measured against the jar (`tool/jsonpath_probe/`), and the adapter implements the token forms, the slices and the filter operator set the used sources reach; the refused forms are named in the row above.*
-- ~~How the ticket 12 adapter should reproduce Jsoup-specific CSS and XPath behavior without vendoring Jsoup semantics.~~ *Answered for HTML/CSS by #12: the adapter is a Rust port of jsoup 1.16.2's selector engine and Legado's rule layer (ADR 0008). The XPath row is still open and needs its own decision.*
 - ~~Whether the login flow is needed for the Windows target or stays deferred with the security boundary (ticket 05).~~ *Answered by #60: the interactive login is implemented — the `loginUrl` script, the `loginUi` form, the login headers and `loginInfo` — while the user-confirmed browser and captcha hatches a login script may call stay #32's named refusal (ADR 0011 §4).*
 - ~~What the per-source concurrency limit should be, since the frozen contract compares concurrent batches and the product currently issues one request at a time.~~ *Answered by #42: `concurrentRate` is applied per source request with the frozen limiter's two forms, and a declared batch preserves input order. The product's `ajaxAll` default is 4 and pagination remains serial under #137's approved experience-first direction. HTTP-BOUNDARY-01 records the frozen multi-URL branch and its product scheduling differences; concurrency parity is not claimed.*
 - Whether `{{key}}` encoding parity is a compatibility requirement or an accepted divergence; the frozen rule changes the wire bytes for non-ASCII keywords.

@@ -7,7 +7,7 @@ param(
   # the original #12/#65 corpus, so every existing build is unchanged; passing
   # tool/html_oracle/list-fixtures.json packages the independent HTML-LIST-01
   # family under the harness' fixed html-fixtures.json asset name.
-  [string]$HtmlCorpusPath = "$PSScriptRoot/../html_oracle/fixtures.json"
+  [string]$HtmlCorpusPath = "$PSScriptRoot/../html_oracle/evidence/android-17-os4.0.0.31/fixtures.json"
 )
 $ErrorActionPreference = 'Stop'
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
@@ -37,9 +37,9 @@ Copy-Item "$PSScriptRoot/request-fixtures.json" "$OutputDirectory/assets/request
 # The first-slice corpus travels inside the harness: the oracle serves it from the
 # device process, and the golden records this file's hash as its corpus hash.
 Copy-Item "$PSScriptRoot/../first_slice/fixtures.json" "$OutputDirectory/assets/slice-fixtures.json"
-# The #23 HTML extraction corpus travels the same way; the harness serves it from
-# the device process, and the golden records `tool/html_oracle/fixtures.json`'s
-# hash as its corpus hash. -HtmlCorpusPath may select the independent
+# The #23 HTML extraction snapshot travels the same way; the harness serves it
+# from the device process, and the golden records the archived corpus hash.
+# -HtmlCorpusPath may select the independent
 # HTML-LIST-01 corpus instead; only this asset changes, and the collector binds
 # its emitted observations to the packaged asset's actual bytes and raw SHA-256.
 Copy-Item (Resolve-Path $HtmlCorpusPath).Path "$OutputDirectory/assets/html-fixtures.json"

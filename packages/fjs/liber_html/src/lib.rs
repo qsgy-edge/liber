@@ -16,6 +16,7 @@ pub mod entity;
 pub mod rule;
 pub mod selector;
 pub mod serialize;
+mod xpath;
 
 pub use dom::{Dom, NodeId};
 

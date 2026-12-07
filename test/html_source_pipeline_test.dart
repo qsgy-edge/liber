@@ -77,6 +77,44 @@ void main() {
   setUpAll(() => NativeLibrary.initialize(libraryPath: nativeLibraryPath()));
   tearDownAll(NativeLibrary.dispose);
 
+  test('XPath rules read search, details, chapter lists and content', () async {
+    final transport = SitePages({
+      '/search':
+          '<article><h2>书&amp;amp;名</h2><a href="/discard">广告</a>'
+          '<a href="/book/1">入口</a></article>',
+      '/book/1': _bookPage,
+      '/toc/1': _listPage,
+      '/chapter/1': '<section id="content"><p>正文</p></section>',
+    });
+    final pipeline = HtmlSourcePipeline({
+      'bookSourceUrl': 'https://a.test',
+      'searchUrl': '/search?keyword={{key}}',
+      'ruleSearch': {
+        'bookList': '@XPath://article',
+        'name': "@XPath:./h2/text()@js: result.replace('&amp;', '·')",
+        'bookUrl': r'@XPath:./a/@href##^/discard\n##',
+      },
+      'ruleBookInfo': {'name': '//h1/a/text()', 'tocUrl': '//h2/a/@href'},
+      'ruleToc': {
+        'chapterList': '//li',
+        'chapterName': '@XPath:./a/text()',
+        'chapterUrl': '@XPath:./a/@href',
+      },
+      'ruleContent': {'content': "//section[@id='content']/p/text()"},
+    }, transport);
+
+    final hit = (await pipeline.search('书')).single;
+    expect(hit.title, '书·名');
+    expect(hit.url.path, '/book/1');
+    final (book, chapters) = await pipeline.details(hit);
+    expect(chapters.single.name, '第一章');
+    expect(
+      (await pipeline.chapter(chapters.single, book: book)).text,
+      contains('正文'),
+    );
+    expect(transport.requests, ['/search', '/book/1', '/toc/1', '/chapter/1']);
+  });
+
   test(
     'reader regression: HTML body script precedes next rule substitution',
     () async {
