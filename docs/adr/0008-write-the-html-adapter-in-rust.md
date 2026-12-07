@@ -63,14 +63,20 @@ list merges and replacements. The existing HTML serialization and replacement en
 are reused.
 
 Scope: child and descendant paths, `.` and `*`, attribute steps and predicates, integer
-and `last()` predicates, `contains`/`starts-with` on attributes, element `|`, `count()`
-on elements, `text()`, `allText()`, `html()` and `outerHtml()`. The HTML list context
+and `last()` element predicates, integer `text()` predicates, `contains`/`starts-with`
+on attributes, element `|`, `count()` on element expressions, `text()`, `allText()`,
+`html()` and `outerHtml()`. Recursive name tests use the jsoup CSS interpretation,
+including dotted names; child steps use literal tag names. The HTML list context
 carries real elements only; non-element XPath results can be extracted as strings but
 cannot be used as a list of HTML element contexts. Unported axes, functions and
 expressions refuse by name. The port uses the shared HTML parser; the frozen XPath-only
 XML and standalone table-fragment parsing branches are outside this coverage.
 `AnalyzeByXPath` has no `getObject`; the frozen `AnalyzeRule` element paths call
-`getElements` instead.
+`getElements` instead. Blank XPath bodies are parse errors. Each XPath rule context
+shares a one-million-unit evaluation budget and an 8 MiB accumulated extraction budget
+across its branches. HTML serialization checks the remaining budget as it writes.
+Exhaustion returns a runtime failure without partial values. The budgets apply to XPath
+selection and raw values; the shared HTML parse and existing replacement engine are unchanged.
 
 The #22 corpus uses its historical reference, `14dd2494` / jsoup 1.16.2, and does not
 extend the selected v1 reference claim. Expectations come from `AnalyzeByXPath.kt`,

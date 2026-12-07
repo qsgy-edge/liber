@@ -10,20 +10,56 @@ pub fn outer_html(dom: &Dom, id: NodeId) -> String {
     outer_html_with(dom, id, false)
 }
 
-pub(crate) fn inner_html(dom: &Dom, id: NodeId) -> String {
-    let mut accum = String::new();
-    for &child in dom.children(id) {
-        outer_html_into(dom, child, 0, false, &mut accum);
+pub(crate) fn limited_html(dom: &Dom, id: NodeId, inner: bool, bytes: usize) -> Option<String> {
+    let mut accum = HtmlBuffer::new(bytes);
+    if inner {
+        for &child in dom.children(id) {
+            outer_html_into(dom, child, 0, false, &mut accum);
+        }
+    } else {
+        outer_html_into(dom, id, 0, false, &mut accum);
     }
-    accum.trim_matches(|c| c <= ' ').to_owned()
+    if accum.overflow {
+        return None;
+    }
+    let html = accum.text;
+    Some(if inner { html.trim_matches(|c| c <= ' ').to_owned() } else { html })
+}
+
+struct HtmlBuffer {
+    text: String,
+    max_bytes: usize,
+    overflow: bool,
+}
+
+impl HtmlBuffer {
+    fn new(max_bytes: usize) -> Self {
+        Self { text: String::new(), max_bytes, overflow: false }
+    }
+
+    fn push_str(&mut self, text: &str) {
+        if self.overflow || text.len() > self.max_bytes - self.text.len() {
+            self.overflow = true;
+        } else {
+            self.text.push_str(text);
+        }
+    }
+
+    fn push(&mut self, ch: char) {
+        self.push_str(ch.encode_utf8(&mut [0; 4]));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
 }
 
 /// `skip_scripts` reproduces the frozen `html` extraction, which drops every
 /// descendant `script` and `style` element before serializing.
 pub fn outer_html_with(dom: &Dom, id: NodeId, skip_scripts: bool) -> String {
-    let mut accum = String::new();
+    let mut accum = HtmlBuffer::new(usize::MAX);
     outer_html_into(dom, id, 0, skip_scripts, &mut accum);
-    accum
+    accum.text
 }
 
 /// jsoup `Elements.outerHtml`: elements joined with a newline.
@@ -31,7 +67,10 @@ pub fn elements_outer_html(dom: &Dom, ids: &[NodeId], skip_scripts: bool) -> Str
     ids.iter().map(|id| outer_html_with(dom, *id, skip_scripts)).collect::<Vec<_>>().join("\n")
 }
 
-fn outer_html_into(dom: &Dom, id: NodeId, depth: usize, skip_scripts: bool, accum: &mut String) {
+fn outer_html_into(dom: &Dom, id: NodeId, depth: usize, skip_scripts: bool, accum: &mut HtmlBuffer) {
+    if accum.overflow {
+        return;
+    }
     if skip_scripts {
         if let Some(name) = dom.element_name(id) {
             if name == "script" || name == "style" {
@@ -67,7 +106,7 @@ fn outer_html_into(dom: &Dom, id: NodeId, depth: usize, skip_scripts: bool, accu
     }
 }
 
-fn element_html(dom: &Dom, id: NodeId, name: &str, depth: usize, skip_scripts: bool, accum: &mut String) {
+fn element_html(dom: &Dom, id: NodeId, name: &str, depth: usize, skip_scripts: bool, accum: &mut HtmlBuffer) {
     if should_indent(dom, id) && !accum.is_empty() {
         indent(accum, depth);
     }
@@ -94,7 +133,7 @@ fn element_html(dom: &Dom, id: NodeId, name: &str, depth: usize, skip_scripts: b
     accum.push('>');
 }
 
-fn text_html(dom: &Dom, id: NodeId, text: &str, depth: usize, accum: &mut String) {
+fn text_html(dom: &Dom, id: NodeId, text: &str, depth: usize, accum: &mut HtmlBuffer) {
     let parent = dom.parent(id);
     let normalise_white = !dom.preserve_whitespace(parent);
     let trim_like_block = parent
@@ -139,10 +178,10 @@ fn text_html(dom: &Dom, id: NodeId, text: &str, depth: usize, accum: &mut String
             indent(accum, depth);
         }
     }
-    escape(accum, text, false, normalise_white, trim_leading, trim_trailing);
+    escape_into(accum, text, false, normalise_white, trim_leading, trim_trailing);
 }
 
-fn attributes_html(dom: &Dom, id: NodeId, accum: &mut String) {
+fn attributes_html(dom: &Dom, id: NodeId, accum: &mut HtmlBuffer) {
     for (key, value) in dom.attributes(id) {
         accum.push(' ');
         accum.push_str(key);
@@ -150,7 +189,7 @@ fn attributes_html(dom: &Dom, id: NodeId, accum: &mut String) {
             && is_boolean_attribute(key);
         if !collapse {
             accum.push_str("=\"");
-            escape(accum, value, true, false, false, false);
+            escape_into(accum, value, true, false, false, false);
             accum.push('"');
         }
     }
@@ -206,11 +245,14 @@ fn node_sibling_index(dom: &Dom, id: NodeId) -> usize {
     dom.children(parent).iter().position(|child| *child == id).unwrap_or(0)
 }
 
-fn indent(accum: &mut String, depth: usize) {
+fn indent(accum: &mut HtmlBuffer, depth: usize) {
     if !accum.is_empty() {
         accum.push('\n');
     }
     for _ in 0..depth {
+        if accum.overflow {
+            break;
+        }
         accum.push(' ');
     }
 }
@@ -224,10 +266,27 @@ pub fn escape(
     strip_leading: bool,
     trim_trailing: bool,
 ) {
+    let mut buffer = HtmlBuffer::new(usize::MAX);
+    buffer.text = std::mem::take(accum);
+    escape_into(&mut buffer, value, in_attribute, normalise_white, strip_leading, trim_trailing);
+    *accum = buffer.text;
+}
+
+fn escape_into(
+    accum: &mut HtmlBuffer,
+    value: &str,
+    in_attribute: bool,
+    normalise_white: bool,
+    strip_leading: bool,
+    trim_trailing: bool,
+) {
     let mut last_was_white = false;
     let mut reached_non_white = false;
     let mut skipped = false;
     for c in value.chars() {
+        if accum.overflow {
+            return;
+        }
         if normalise_white {
             if is_whitespace(c) {
                 if (strip_leading && !reached_non_white) || last_was_white {

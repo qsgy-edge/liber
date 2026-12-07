@@ -350,7 +350,7 @@ void main() {
         'nested rule refusal',
         'host',
         html
-            ? r'java.getString("@xpath://p")'
+            ? r'java.getString("@xpath://p/following-sibling::p")'
             : r'java.getString("$.data[?(@.title.length() > 1)].content")',
         null,
         'java.getString',
