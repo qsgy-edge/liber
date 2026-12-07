@@ -1,6 +1,7 @@
 """Run the runtime-limit probes and record the executed evidence for this platform.
 
 Usage: python tool/runtime_limits_prototype/verify.py [release-library] [gate-library]
+       CI can pass --reuse-ci-gates TARGET MANIFEST_SHA256 to use this job's receipt.
 
 The rows are the same on every platform; only the native library differs.
 `release-library` is what the product cases and the limit rows load — a release
@@ -17,6 +18,7 @@ Rows for a platform other than the one running this file stay `not-run`; the
 manifest records which platform each file belongs to instead of implying a
 five-platform result.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -182,12 +184,28 @@ def resolve(argument, kind):
 
 
 def main():
-    release = resolve(sys.argv[1] if len(sys.argv) > 1 else None, 'release')
-    gates_library = resolve(sys.argv[2] if len(sys.argv) > 2 else None, 'gates')
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('release_library', nargs='?')
+    parser.add_argument('gate_library', nargs='?')
+    parser.add_argument('--reuse-ci-gates', nargs=2, metavar=('TARGET', 'MANIFEST_SHA256'))
+    args = parser.parse_args()
+    release = resolve(args.release_library, 'release')
+    gates_library = resolve(args.gate_library, 'gates')
+    dart = ci_runtime.dart_binary()
+    gate_receipt = None
+    if args.reuse_ci_gates is not None:
+        target, digest = args.reuse_ci_gates
+        try:
+            gates, gate_log = ci_runtime.load_gate_receipt(
+                ROOT, PLATFORM, target, gates_library, dart, digest)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f'Cannot reuse CI runtime gates: {error}') from error
+        gate_receipt = {'path': (ci_runtime.CI_OUTPUT / 'manifest.json').as_posix(),
+                        'sha256': digest}
+        print(f'Reusing {len(gates)} runtime gates from this CI job.', flush=True)
+
     EVIDENCE.mkdir(exist_ok=True)
     SCRATCH.mkdir(exist_ok=True)
-    dart = ci_runtime.dart_binary()
-
     failures = []
 
     # 1. The native probe: the pinned QuickJS sources, no Dart in the way. Its
@@ -242,21 +260,22 @@ def main():
     (EVIDENCE / f'{PLATFORM}-product.json').write_text(json.dumps(product, indent=2) + '\n',
                                                        encoding='utf-8')
 
-    # 4. The shared gate list on the same native build the app loads. The list
-    # itself lives in tool/ci_runtime.py so the harness and CI cannot drift.
-    gates = {}
-    gate_log = []
-    gate_output = SCRATCH / 'gates'
-    shutil.rmtree(gate_output, ignore_errors=True)
-    gate_output.mkdir(parents=True, exist_ok=True)
-    for name, command in ci_runtime.gate_commands(dart, gates_library, gate_output):
-        result = run(command, timeout=300)
-        gates[name] = {'exitCode': result['exitCode'], 'timedOut': result['timedOut'],
-                       'seconds': result['seconds']}
-        gate_log.append(f'===== {name} (exit {result["exitCode"]}) =====\n'
-                        f'{result["stdout"]}\n{result["stderr"]}\n')
-        if result['exitCode'] != 0:
-            failures.append(f'gate failed on this library: {name}')
+    # 4. Standalone runs execute the shared gates. In CI, the validated receipt
+    # above is from the same job and debug library.
+    if gate_receipt is None:
+        gates = {}
+        gate_log = []
+        gate_output = SCRATCH / 'gates'
+        shutil.rmtree(gate_output, ignore_errors=True)
+        gate_output.mkdir(parents=True, exist_ok=True)
+        for name, command in ci_runtime.gate_commands(dart, gates_library, gate_output):
+            result = run(command, timeout=300)
+            gates[name] = {'exitCode': result['exitCode'], 'timedOut': result['timedOut'],
+                           'seconds': result['seconds']}
+            gate_log.append(f'===== {name} (exit {result["exitCode"]}) =====\n'
+                            f'{result["stdout"]}\n{result["stderr"]}\n')
+            if result['exitCode'] != 0:
+                failures.append(f'gate failed on this library: {name}')
     (EVIDENCE / 'gates.log').write_text(''.join(gate_log), encoding='utf-8')
 
     # 5. Provenance and the verdict.
@@ -337,6 +356,8 @@ def main():
         'measured': measured,
         'failures': failures,
     }
+    if gate_receipt is not None:
+        manifest['gateReceipt'] = gate_receipt
     (EVIDENCE / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n',
                                             encoding='utf-8')
     print(json.dumps({'status': manifest['status'], 'failures': failures,

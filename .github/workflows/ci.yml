@@ -202,8 +202,12 @@ jobs:
         if: matrix.platform == 'ios'
         run: flutter build ios --simulator --no-codesign --no-pub
       - name: Runtime gates
+        id: runtime_gates
         if: matrix.platform != 'android' && matrix.platform != 'ios'
-        run: python tool/ci_runtime.py '${{ matrix.platform }}' '${{ matrix.target }}'
+        run: |
+          python tool/ci_runtime.py '${{ matrix.platform }}' '${{ matrix.target }}'
+          digest=$(python -c "import hashlib; from pathlib import Path; print(hashlib.sha256(Path('.ci-results/manifest.json').read_bytes()).hexdigest())")
+          echo "manifest_sha256=$digest" >> "$GITHUB_OUTPUT"
       # `tool/ci_runtime.py` recreates `.ci-results/` when it starts, so a row
       # written by a build step would be deleted before the artifact upload. The
       # build rows are recorded here instead, once the gates have written theirs:
@@ -254,7 +258,7 @@ jobs:
                  ! git fetch --no-tags --depth=1 origin "$DIFF_BASE"; }; then
               echo '::warning::Cannot resolve runtime-limits comparison base; running the harness.'
             elif git diff --quiet --no-ext-diff --no-renames "$DIFF_BASE" HEAD -- \
-                packages/fjs/ tool/runtime_limits_prototype/ .github/workflows/ci.yml; then
+                packages/fjs/ tool/ci_runtime.py tool/runtime_limits_prototype/ .github/workflows/ci.yml; then
               run=false
             elif [[ $? != 1 ]]; then
               echo '::warning::Cannot compare runtime-limits inputs; running the harness.'
@@ -266,6 +270,8 @@ jobs:
       - name: Runtime limits harness
         id: runtime_limits
         if: (matrix.platform == 'linux' || matrix.platform == 'macos') && steps.limits_changes.outputs.run == 'true'
+        env:
+          GATE_MANIFEST_SHA256: ${{ steps.runtime_gates.outputs.manifest_sha256 }}
         run: |
           suffix=so
           if [ '${{ matrix.platform }}' = 'macos' ]; then suffix=dylib; fi
@@ -273,7 +279,8 @@ jobs:
           cargo build --release --locked --manifest-path packages/fjs/libfjs/Cargo.toml --target '${{ matrix.target }}'
           status=0
           python tool/runtime_limits_prototype/verify.py \
-            "$library/release/libfjs.$suffix" "$library/debug/libfjs.$suffix" || status=$?
+            "$library/release/libfjs.$suffix" "$library/debug/libfjs.$suffix" \
+            --reuse-ci-gates '${{ matrix.target }}' "$GATE_MANIFEST_SHA256" || status=$?
           # Only this run's files are uploaded: the committed manifest.json,
           # gates.log and windows-*.json next to them are the Windows record, and
           # the harness has not touched them if it did not reach its end.

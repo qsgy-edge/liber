@@ -231,6 +231,12 @@ cargo build --release --locked   # in packages/fjs/libfjs, crate-type cdylib
 flutter build windows --debug    # the app bundle copy the gates load
 ```
 
+In Linux/macOS CI, the limits step runs the native, quantum and release product probes. It
+reuses the shared debug gates from the same job via `--reuse-ci-gates TARGET MANIFEST_SHA256`.
+The limits manifest records that receipt's path and digest in `gateReceipt`; the original
+manifest, logs and JSON reports are in the same uploaded artifact. Missing or mismatched
+evidence fails the limits step. Without the flag, the harness executes the shared gates itself.
+
 ## Evidence
 
 The manifest is machine-written by `verify.py` and records the tree as it was at run time,
