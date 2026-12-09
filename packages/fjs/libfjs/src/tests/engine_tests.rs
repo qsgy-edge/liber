@@ -1,6 +1,7 @@
 //! # Engine Tests
 //!
 //! Tests for JsEngine lifecycle, inline evaluation and bridge communication.
+use super::runtime_architecture_tests::{JOB_TIMEOUT, engine_with_pending_job, wait_for_host_job};
 use crate::api::engine::JsEngine;
 use crate::api::error::JsResult;
 use crate::api::module::GlobalAttachment;
@@ -140,24 +141,114 @@ async fn test_engine_create_owns_default_runtime_and_context() {
 }
 
 #[tokio::test]
-async fn test_engine_create_owns_configured_runtime_and_context() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
+async fn all_creation_paths_reject_every_enabled_builtin() {
+    use crate::api::error::JsError;
+    use crate::api::runtime::JsRuntime;
+
+    let flags: [(&str, fn(&mut JsBuiltinOptions)); 30] = [
+        ("abort", |options| options.abort = Some(true)),
+        ("assert", |options| options.assert = Some(true)),
+        ("async_hooks", |options| options.async_hooks = Some(true)),
+        ("buffer", |options| options.buffer = Some(true)),
+        ("child_process", |options| {
+            options.child_process = Some(true)
+        }),
+        ("console", |options| options.console = Some(true)),
+        ("crypto", |options| options.crypto = Some(true)),
+        ("dgram", |options| options.dgram = Some(true)),
+        ("dns", |options| options.dns = Some(true)),
+        ("events", |options| options.events = Some(true)),
+        ("exceptions", |options| options.exceptions = Some(true)),
+        ("fetch", |options| options.fetch = Some(true)),
+        ("fs", |options| options.fs = Some(true)),
+        ("https", |options| options.https = Some(true)),
+        ("intl", |options| options.intl = Some(true)),
+        ("navigator", |options| options.navigator = Some(true)),
+        ("net", |options| options.net = Some(true)),
+        ("os", |options| options.os = Some(true)),
+        ("path", |options| options.path = Some(true)),
+        ("perf_hooks", |options| options.perf_hooks = Some(true)),
+        ("process", |options| options.process = Some(true)),
+        ("stream_web", |options| options.stream_web = Some(true)),
+        ("string_decoder", |options| {
+            options.string_decoder = Some(true)
+        }),
+        ("temporal", |options| options.temporal = Some(true)),
+        ("timers", |options| options.timers = Some(true)),
+        ("tty", |options| options.tty = Some(true)),
+        ("url", |options| options.url = Some(true)),
+        ("util", |options| options.util = Some(true)),
+        ("zlib", |options| options.zlib = Some(true)),
+        ("json", |options| options.json = Some(true)),
+    ];
+    let expected =
+        JsError::runtime("LLRT builtins have been retired; no builtin flags may be enabled");
+    let mut requests = vec![
+        ("all", JsBuiltinOptions::all()),
+        ("essential", JsBuiltinOptions::essential()),
+        ("web", JsBuiltinOptions::web()),
+        ("node", JsBuiltinOptions::node()),
+    ];
+    for (name, enable) in flags {
+        let mut options = JsBuiltinOptions::none();
+        enable(&mut options);
+        requests.push((name, options));
+    }
+    for (name, options) in requests {
+        assert_eq!(
+            JsEngine::create(Some(options.clone()), None, None)
+                .await
+                .err(),
+            Some(expected.clone()),
+            "engine accepted {name}",
+        );
+        assert_eq!(
+            JsAsyncRuntime::create(Some(options.clone()), None)
+                .await
+                .err(),
+            Some(expected.clone()),
+            "async runtime accepted {name}",
+        );
+        assert_eq!(
+            JsRuntime::create(Some(options), None).await.err(),
+            Some(expected.clone()),
+            "sync runtime accepted {name}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn all_creation_paths_accept_disabled_builtins() {
+    use crate::api::runtime::JsRuntime;
+
+    let options = JsBuiltinOptions {
+        timers: Some(false),
+        json: Some(false),
+        ..JsBuiltinOptions::none()
+    };
+    assert!(JsRuntime::create(Some(options.clone()), None).await.is_ok());
+    let runtime = JsAsyncRuntime::create(Some(options.clone()), None)
         .await
         .unwrap();
-
+    runtime.stop_driver().await;
+    let engine = JsEngine::create(Some(options), None, None).await.unwrap();
     engine.init_without_bridge().await.unwrap();
+
     let result = engine
-        .eval(JsCode::Code("typeof setTimeout".to_string()), None)
+        .eval(
+            JsCode::Code("typeof setTimeout + ':' + JSON.parse('42')".to_string()),
+            None,
+        )
         .await
         .unwrap();
-
-    assert!(matches!(result, JsValue::String(ref value) if value == "function"));
+    assert!(matches!(result, JsValue::String(ref value) if value == "undefined:42"));
+    engine.close().await.unwrap();
 }
 
 #[tokio::test]
 async fn test_engine_create_applies_runtime_options_before_init() {
     let engine = JsEngine::create(
-        Some(JsBuiltinOptions::essential()),
+        Some(JsBuiltinOptions::none()),
         None,
         Some(crate::api::engine::JsEngineRuntimeOptions {
             memory_limit: Some(1024 * 1024),
@@ -373,32 +464,38 @@ async fn test_engine_close_marks_engine_closed() {
 
 #[tokio::test]
 async fn test_engine_close_drains_pending_runtime_work() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+    let (engine, mut started, release) = engine_with_pending_job(done_tx).await;
+    let runtime = engine.runtime_for_test();
+    runtime.stop_driver().await;
     let scheduled = engine
         .eval(
-            JsCode::Code(
-                r#"
-                    setTimeout(() => {
-                        globalThis.__close_timer_fired = true;
-                    }, 10);
-                    'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostJob().then(__fjsHostJobDone); 'scheduled'".into()),
             None,
         )
         .await
         .unwrap();
     assert!(matches!(scheduled, JsValue::String(ref value) if value == "scheduled"));
     assert!(engine.is_job_pending().await.unwrap());
+    assert_eq!(
+        started.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
 
-    let runtime = engine.runtime_for_test();
-    engine.close_gracefully().await.unwrap();
+    let close = engine.close_gracefully();
+    tokio::pin!(close);
+    tokio::select! {
+        biased;
+        result = &mut close => panic!("close returned without polling the pending job: {result:?}"),
+        () = wait_for_host_job(started) => {}
+    }
+    release.send(()).unwrap();
+    tokio::time::timeout(JOB_TIMEOUT, close)
+        .await
+        .unwrap()
+        .unwrap();
 
+    assert_eq!(done_rx.try_recv(), Ok(()), "close must drain the callback");
     assert!(!runtime.is_job_pending().await);
 }
 
@@ -460,56 +557,24 @@ async fn test_engine_eval_async() {
 }
 
 #[tokio::test]
-async fn test_engine_eval_progresses_detached_timer_automatically() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn test_engine_eval_progresses_detached_host_work_automatically() {
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     let result = engine
         .eval(
-            JsCode::Code(
-                r#"
-                    setTimeout(() => {
-                        globalThis.__engine_timer_fired = true;
-                    }, 10);
-                    'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostJob().then(__fjsHostJobDone); 'scheduled'".into()),
             None,
         )
-        .await;
+        .await
+        .unwrap();
+    assert!(matches!(result, JsValue::String(ref value) if value == "scheduled"));
 
-    assert!(matches!(result, Ok(JsValue::String(ref value)) if value == "scheduled"));
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let result = engine
-            .eval(
-                JsCode::Code("globalThis.__engine_timer_fired === true".to_string()),
-                None,
-            )
-            .await;
-        if matches!(result, Ok(JsValue::Boolean(true))) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "automatic engine driver did not fire timer"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started).await;
+    release.send(()).unwrap();
+    wait_for_host_job(done_rx).await;
     engine.idle().await.unwrap();
-
-    let after_idle = engine
-        .eval(
-            JsCode::Code("globalThis.__engine_timer_fired".to_string()),
-            None,
-        )
-        .await;
-    assert!(matches!(after_idle, Ok(JsValue::Boolean(true))));
+    assert!(!engine.is_job_pending().await.unwrap());
+    engine.close().await.unwrap();
 }
 
 #[tokio::test]

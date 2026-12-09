@@ -411,12 +411,10 @@ impl JsRuntime {
         ),
         JsError,
     > {
-        let (module_resolver, module_loader, mut global_attachment) =
-            if let Some(builtin_options) = builtins {
-                builtin_options.to_module_builder().build()
-            } else {
-                ModuleBuilder::new().build()
-            };
+        if let Some(builtin_options) = builtins {
+            builtin_options.reject_enabled_builtins()?;
+        }
+        let (module_resolver, module_loader, mut global_attachment) = ModuleBuilder::new().build();
 
         let mut additional_resolver = BuiltinResolver::default();
         let mut additional_loader = BuiltinLoader::default();
@@ -873,7 +871,6 @@ impl JsAsyncRuntime {
     #[frb(sync)]
     pub fn new() -> Result<Self, JsError> {
         let runtime = rquickjs::AsyncRuntime::new()?;
-        crate::runtime::error_sink::install_llrt_spawn_error_handler();
         futures::executor::block_on(
             runtime.set_max_stack_size(crate::runtime::stack::ASYNC_MAX_STACK_SIZE),
         );
@@ -925,7 +922,6 @@ impl JsAsyncRuntime {
         modules: Option<Vec<JsModule>>,
     ) -> Result<Self, JsError> {
         let runtime = rquickjs::AsyncRuntime::new()?;
-        crate::runtime::error_sink::install_llrt_spawn_error_handler();
         runtime
             .set_max_stack_size(crate::runtime::stack::ASYNC_MAX_STACK_SIZE)
             .await;
@@ -1395,13 +1391,9 @@ impl JsAsyncContext {
         let loaded_dynamic_modules = LoadedDynamicModules::default();
 
         let context_for_userdata = context.clone();
-        let error_sink = crate::runtime::error_sink::RuntimeErrorSink::new(runtime.driver.clone());
         crate::runtime::executor::run_js(async move {
             context_for_userdata
                 .async_with(async |ctx| {
-                    ctx.store_userdata(error_sink).map_err(|e| {
-                        JsError::storage(format!("Failed to store runtime error sink: {e:?}"))
-                    })?;
                     ctx.store_userdata(dynamic_modules.clone()).map_err(|e| {
                         JsError::storage(format!("Failed to store dynamic modules: {e:?}"))
                     })?;

@@ -202,103 +202,69 @@ async fn execute_pending_job_runs_on_fjs_js_thread() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn engine_background_driver_progresses_detached_timers_without_manual_pump() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn engine_background_driver_progresses_detached_promise_without_manual_pump() {
+    let (done_tx, done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     let scheduled = engine
         .eval(
             JsCode::Code(
                 r#"
-                setTimeout(() => {
-                  globalThis.__driverTimerDone = true;
-                }, 10);
+                __fjsHostJob().then(__fjsHostJobDone);
                 'scheduled'
                 "#
-                .to_string(),
+                .into(),
             ),
             None,
         )
-        .await;
-    assert!(matches!(scheduled, Ok(JsValue::String(ref value)) if value == "scheduled"));
+        .await
+        .unwrap();
+    assert!(matches!(scheduled, JsValue::String(ref value) if value == "scheduled"));
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let done = engine
-            .eval(
-                JsCode::Code("globalThis.__driverTimerDone === true".to_string()),
-                None,
-            )
-            .await
-            .unwrap();
-        if matches!(done, JsValue::Boolean(true)) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "background timer did not fire");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started).await;
+    release.send(()).unwrap();
+    wait_for_host_job(done_rx).await;
     engine.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn background_driver_wakes_for_timers_without_foreground_polling() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
+async fn background_driver_wakes_for_host_work_without_foreground_polling() {
+    let runtime = JsAsyncRuntime::create(None, None).await.unwrap();
+    let context = JsAsyncContext::from(&runtime).await.unwrap();
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let (done_tx, done_rx) = oneshot::channel();
+    install_controlled_host_job(&context, started_tx, release_rx).await;
+    install_host_signals(&context, vec![("__fjsHostJobDone", done_tx)], Instant::now).await;
+    let engine = JsEngine::new_for_test(runtime.clone(), context);
     engine.init_without_bridge().await.unwrap();
+    runtime.stop_driver().await;
 
     engine
         .eval(
-            JsCode::Code(
-                r#"
-                globalThis.__timerStart = Date.now();
-                globalThis.__timerFiredAt = 0;
-                setTimeout(() => {
-                  globalThis.__timerFiredAt = Date.now();
-                }, 50);
-                'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostJob().then(__fjsHostJobDone); 'scheduled'".into()),
             None,
         )
         .await
         .unwrap();
 
-    // No foreground traffic while the timer is pending: the driver must be
-    // woken by the runtime schedular itself, well before the 1s fallback tick.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // The driver consumes the foreground notification before its wake future
+    // parks. Release only after the host future has registered its waker and
+    // the driver has reached that park, without another engine operation.
+    let parked = runtime.driver.observe_next_park();
+    runtime.start_driver().await;
+    wait_for_host_job(started_rx).await;
+    wait_for_host_job(parked).await;
+    let released_at = Instant::now();
+    release_tx.send(()).unwrap();
 
-    let elapsed = engine
-        .eval(
-            JsCode::Code(
-                "globalThis.__timerFiredAt > 0 \
-                 ? globalThis.__timerFiredAt - globalThis.__timerStart : -1"
-                    .to_string(),
-            ),
-            None,
-        )
+    let fired_at = tokio::time::timeout(JOB_TIMEOUT, done_rx)
         .await
-        .unwrap();
-
-    let ms = match elapsed {
-        JsValue::Integer(ms) => ms as f64,
-        JsValue::Float(ms) => ms,
-        other => panic!("unexpected eval result: {other:?}"),
-    };
+        .expect("driver did not wake for the host future")
+        .expect("host callback was dropped");
     assert!(
-        ms >= 0.0,
-        "detached timer did not fire during the idle window"
+        fired_at.saturating_duration_since(released_at) < Duration::from_millis(350),
+        "driver missed the wake latency budget"
     );
-    assert!(
-        ms < 350.0,
-        "detached timer fired too late ({ms} ms); driver was likely only \
-         woken by the fallback poll"
-    );
-
     engine.close().await.unwrap();
 }
 
@@ -373,197 +339,96 @@ async fn background_driver_errors_are_drainable() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn background_driver_timer_callback_errors_are_drainable() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn background_driver_detached_callback_error_is_drainable() {
+    let (done_tx, _done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     engine
         .eval(
             JsCode::Code(
-                r#"
-                setTimeout(() => {
-                  throw new Error('fjs timer callback failure');
-                }, 10);
-                'scheduled'
-                "#
-                .to_string(),
+                "__fjsHostJob().then(() => { throw new Error('detached callback failed'); }); 0"
+                    .into(),
             ),
             None,
         )
         .await
         .unwrap();
+    wait_for_host_job(started).await;
+    release.send(()).unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let errors = engine.drain_unhandled_job_errors();
-        if errors
-            .iter()
-            .any(|error| error.contains("fjs timer callback failure"))
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "timer error was not queued");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_background_error(&engine, "detached callback failed").await;
+    assert!(engine.drain_unhandled_job_errors().is_empty());
     engine.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn timer_callback_error_does_not_break_later_timers() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn detached_callback_error_does_not_break_later_work() {
+    let (done_tx, done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     engine
         .eval(
-            JsCode::Code(
-                r#"
-                setTimeout(() => {
-                  throw new Error('fjs recoverable timer failure');
-                }, 10);
-                'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostDelay(10).then(() => { throw new Error('recoverable callback failure'); }); 0".into()),
             None,
         )
         .await
         .unwrap();
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let errors = engine.drain_unhandled_job_errors();
-        if errors
-            .iter()
-            .any(|error| error.contains("fjs recoverable timer failure"))
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "timer error was not queued");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait_for_background_error(&engine, "recoverable callback failure").await;
 
     engine
         .eval(
-            JsCode::Code(
-                r#"
-                setTimeout(() => {
-                  globalThis.__fjsTimerRecovered = true;
-                }, 10);
-                'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostJob().then(__fjsHostJobDone); 0".into()),
             None,
         )
         .await
         .unwrap();
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let done = engine
-            .eval(
-                JsCode::Code("globalThis.__fjsTimerRecovered === true".to_string()),
-                None,
-            )
-            .await
-            .unwrap();
-        if matches!(done, JsValue::Boolean(true)) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "runtime did not recover after timer callback error"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started).await;
+    release.send(()).unwrap();
+    wait_for_host_job(done_rx).await;
     engine.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn interval_callback_error_does_not_break_later_ticks() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn detached_callback_error_does_not_break_other_reactions_on_same_promise() {
+    let (done_tx, done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     engine
         .eval(
             JsCode::Code(
                 r#"
-                globalThis.__fjsIntervalTicks = 0;
-                const interval = setInterval(() => {
-                  globalThis.__fjsIntervalTicks += 1;
-                  if (globalThis.__fjsIntervalTicks === 1) {
-                    throw new Error('fjs interval recoverable failure');
-                  }
-                  if (globalThis.__fjsIntervalTicks >= 3) {
-                    clearInterval(interval);
-                  }
-                }, 10);
-                'scheduled'
-                "#
-                .to_string(),
+                const ready = __fjsHostJob();
+                ready.then(() => { throw new Error('first callback failed'); });
+                const ticks = ready.then(() => 1);
+                ready.then(async () => {
+                    if (await ticks !== 1) throw new Error('second callback did not run');
+                    __fjsHostJobDone();
+                });
+                0
+            "#
+                .into(),
             ),
             None,
         )
         .await
         .unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let errors = engine.drain_unhandled_job_errors();
-        if errors
-            .iter()
-            .any(|error| error.contains("fjs interval recoverable failure"))
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "interval error was not queued");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let ticks = engine
-            .eval(
-                JsCode::Code("globalThis.__fjsIntervalTicks".to_string()),
-                None,
-            )
-            .await
-            .unwrap();
-        if matches!(ticks, JsValue::Integer(value) if value >= 3) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "interval did not continue after callback error"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started).await;
+    release.send(()).unwrap();
+    wait_for_background_error(&engine, "first callback failed").await;
+    wait_for_host_job(done_rx).await;
     engine.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn engine_surfaces_unhandled_background_error_on_next_operation() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
+    let engine = engine_with_host_signals(Vec::new()).await;
     engine.init_without_bridge().await.unwrap();
 
     engine
         .eval(
             JsCode::Code(
                 r#"
-                setTimeout(() => {
+                __fjsHostDelay(10).then(() => {
                   throw new Error('fjs automatic background error');
-                }, 10);
+                });
                 'scheduled'
                 "#
                 .to_string(),
@@ -662,32 +527,36 @@ async fn engine_close_surfaces_unhandled_background_error() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn engine_close_gracefully_surfaces_background_timer_error_raised_during_teardown() {
-    let engine = JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-        .await
-        .unwrap();
-    engine.init_without_bridge().await.unwrap();
-
+async fn engine_close_gracefully_surfaces_background_promise_error_raised_during_teardown() {
+    let (done_tx, _done_rx) = oneshot::channel();
+    let (engine, mut started, release) = engine_with_pending_job(done_tx).await;
+    let runtime = engine.runtime_for_test();
+    runtime.stop_driver().await;
     engine
         .eval(
-            JsCode::Code(
-                r#"
-                setTimeout(() => {
-                  throw new Error('fjs close teardown timer failure');
-                }, 10);
-                'scheduled'
-                "#
-                .to_string(),
-            ),
+            JsCode::Code("__fjsHostJob().then(() => { throw new Error('fjs close teardown promise failure'); }); 0".into()),
             None,
         )
         .await
         .unwrap();
 
-    let error = engine.close_gracefully().await.unwrap_err().to_string();
-    assert!(error.contains("fjs close teardown timer failure"));
+    assert_eq!(started.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    let close = engine.close_gracefully();
+    tokio::pin!(close);
+    tokio::select! {
+        biased;
+        result = &mut close => panic!("close returned without polling the pending job: {result:?}"),
+        () = wait_for_host_job(started) => {}
+    }
+    release.send(()).unwrap();
+    let error = tokio::time::timeout(JOB_TIMEOUT, close)
+        .await
+        .unwrap()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("fjs close teardown promise failure"));
     assert!(engine.closed());
-    assert!(!engine.driver_running().await.unwrap());
+    assert!(!runtime.driver_running().await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -838,55 +707,35 @@ async fn background_driver_raw_quickjs_job_errors_are_drainable() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn async_runtime_starts_background_driver_automatically() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
-        .await
-        .unwrap();
+    let runtime = JsAsyncRuntime::create(None, None).await.unwrap();
     let context = JsAsyncContext::from(&runtime).await.unwrap();
-
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let (done_tx, done_rx) = oneshot::channel();
+    install_controlled_host_job(&context, started_tx, release_rx).await;
+    install_host_signals(&context, vec![("__fjsHostJobDone", done_tx)], || ()).await;
     let scheduled = context
-        .eval(
-            r#"
-            setTimeout(() => {
-              globalThis.__fjsAutomaticDriverTimerDone = true;
-            }, 10);
-            "scheduled";
-            "#
-            .to_string(),
-        )
+        .eval("__fjsHostJob().then(__fjsHostJobDone); 'scheduled'".into())
         .await;
     assert!(matches!(scheduled, JsResult::Ok(JsValue::String(ref value)) if value == "scheduled"));
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut fired = false;
-    while Instant::now() < deadline {
-        let result = context
-            .eval("globalThis.__fjsAutomaticDriverTimerDone === true".to_string())
-            .await;
-        if matches!(result, JsResult::Ok(JsValue::Boolean(true))) {
-            fired = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started_rx).await;
+    release_tx.send(()).unwrap();
+    wait_for_host_job(done_rx).await;
     runtime.idle().await;
-    assert!(fired, "automatic background driver did not fire timer");
     runtime.stop_driver().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn async_context_surfaces_unhandled_background_error_automatically() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
-        .await
-        .unwrap();
-    let context = JsAsyncContext::from(&runtime).await.unwrap();
+    let (runtime, context) = runtime_with_host_delay().await;
 
     let scheduled = context
         .eval(
             r#"
-            setTimeout(() => {
+            __fjsHostDelay(10).then(() => {
               throw new Error('fjs context background error');
-            }, 10);
+            });
             "scheduled";
             "#
             .to_string(),
@@ -914,17 +763,14 @@ async fn async_context_surfaces_unhandled_background_error_automatically() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropping_pumped_runtime_and_context_without_close_does_not_abort() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
-        .await
-        .unwrap();
-    let context = JsAsyncContext::from(&runtime).await.unwrap();
+    let (runtime, context) = runtime_with_host_delay().await;
 
     let scheduled = context
         .eval(
             r#"
-            setTimeout(() => {
-              globalThis.__fjsDropTimerDone = true;
-            }, 10);
+            __fjsHostDelay(10).then(() => {
+              globalThis.__fjsDropHostWorkDone = true;
+            });
             "scheduled";
             "#
             .to_string(),
@@ -938,12 +784,15 @@ async fn dropping_pumped_runtime_and_context_without_close_does_not_abort() {
     loop {
         runtime.execute_pending_job().await.unwrap();
         let result = context
-            .eval("globalThis.__fjsDropTimerDone === true".to_string())
+            .eval("globalThis.__fjsDropHostWorkDone === true".to_string())
             .await;
         if matches!(result, JsResult::Ok(JsValue::Boolean(true))) {
             break;
         }
-        assert!(Instant::now() < deadline, "manual pump timer did not fire");
+        assert!(
+            Instant::now() < deadline,
+            "manual pump host work did not fire"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
@@ -1035,7 +884,7 @@ async fn opposite_context_and_runtime_drop_winners_still_stop_driver() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn runtime_driver_stop_returns_and_allows_restart() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
+    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::none()), None)
         .await
         .unwrap();
 
@@ -1057,45 +906,27 @@ async fn runtime_driver_stop_returns_and_allows_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn restarted_runtime_driver_progresses_timer_scheduled_while_stopped() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
-        .await
-        .unwrap();
+async fn restarted_runtime_driver_progresses_promise_scheduled_while_stopped() {
+    let runtime = JsAsyncRuntime::create(None, None).await.unwrap();
     let context = JsAsyncContext::from(&runtime).await.unwrap();
-
-    runtime.start_driver().await;
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let (done_tx, mut done_rx) = oneshot::channel();
+    install_controlled_host_job(&context, started_tx, release_rx).await;
+    install_host_signals(&context, vec![("__fjsHostJobDone", done_tx)], || ()).await;
     runtime.stop_driver().await;
+    assert!(!runtime.driver_running().await);
 
     let scheduled = context
-        .eval(
-            r#"
-            setTimeout(() => {
-              globalThis.__fjsRestartedDriverTimerDone = true;
-            }, 10);
-            "scheduled";
-            "#
-            .to_string(),
-        )
+        .eval("__fjsHostJob().then(__fjsHostJobDone); 'scheduled'".into())
         .await;
     assert!(matches!(scheduled, JsResult::Ok(JsValue::String(ref value)) if value == "scheduled"));
+    release_tx.send(()).unwrap();
+    assert_eq!(done_rx.try_recv(), Err(oneshot::error::TryRecvError::Empty));
 
     runtime.start_driver().await;
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let result = context
-            .eval("globalThis.__fjsRestartedDriverTimerDone === true".to_string())
-            .await;
-        if matches!(result, JsResult::Ok(JsValue::Boolean(true))) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "restarted background driver did not fire stopped timer"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-
+    wait_for_host_job(started_rx).await;
+    wait_for_host_job(done_rx).await;
     runtime.stop_driver().await;
 }
 
@@ -1113,58 +944,144 @@ async fn engine_close_is_idempotent_and_stops_driver() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn engine_close_cancels_pending_eval_without_draining_timer_work() {
-    // The evaluation signals the host once its 700 ms timer is armed, so the
-    // test waits for the parked state instead of sleeping into it. "Without
-    // draining" is then asserted causally: a close that drained the timer (or
-    // waited for it) would let the promise resolve with "done", so Cancelled
-    // is the observable that close returned before the timer finished. The
-    // former `elapsed < 200 ms` budget measured the machine's load, not the
-    // engine.
-    let (armed_tx, armed_rx) = oneshot::channel::<()>();
-    let engine = engine_with_host_signals(vec![("__fjsPendingEvalArmed", armed_tx)]).await;
-    engine.init_without_bridge().await.unwrap();
-
+async fn engine_close_cancels_pending_eval_without_draining_host_work() {
+    let (done_tx, mut done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     let pending_engine = engine.clone();
     let pending = tokio::spawn(async move {
         pending_engine
             .eval(
-                JsCode::Code(
-                    r#"
-                    const timer = new Promise((resolve) => setTimeout(resolve, 700));
-                    globalThis.__fjsPendingEvalArmed();
-                    await timer;
-                    "done";
-                    "#
-                    .to_string(),
-                ),
+                JsCode::Code("await __fjsHostJob(); __fjsHostJobDone(); 'done'".into()),
                 None,
             )
             .await
     });
 
-    armed_rx.await.expect("pending eval should arm its timer");
-
-    engine.close().await.unwrap();
-
-    let result = pending.await.expect("eval task should not panic");
+    wait_for_host_job(started).await;
+    tokio::time::timeout(JOB_TIMEOUT, engine.close())
+        .await
+        .unwrap()
+        .unwrap();
+    let result = tokio::time::timeout(JOB_TIMEOUT, pending)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
         matches!(result, Err(JsError::Cancelled(_))),
-        "close should cancel the pending eval instead of draining its timer, got {result:?}"
+        "got {result:?}"
     );
+    // We never released the host future; immediate close must not run its continuation.
+    assert_ne!(done_rx.try_recv(), Ok(()));
+    drop(release);
 }
 
 /// Builds an engine whose context exposes each `(global, sender)` pair as a
 /// zero-argument host function that sends on `sender` when JavaScript calls it.
 ///
 /// The close tests below wait on the receiver to learn that JavaScript work is
-/// armed (the timer is created before the signal that reports it) instead of
+/// armed (the host job is created before the signal that reports it) instead of
 /// sleeping into a timing window.
 async fn engine_with_host_signals(globals: Vec<(&str, oneshot::Sender<()>)>) -> Arc<JsEngine> {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
+    let (runtime, context) = runtime_with_host_delay().await;
+    install_host_signals(&context, globals, || ()).await;
+    Arc::new(JsEngine::new_for_test(runtime, context))
+}
+
+pub(super) const JOB_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(super) async fn wait_for_host_job(signal: oneshot::Receiver<()>) {
+    tokio::time::timeout(JOB_TIMEOUT, signal)
         .await
-        .unwrap();
+        .expect("host job did not make progress")
+        .expect("host job was dropped");
+}
+
+pub(super) async fn engine_with_pending_job(
+    done: oneshot::Sender<()>,
+) -> (Arc<JsEngine>, oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let (runtime, context) = runtime_with_host_delay().await;
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    install_controlled_host_job(&context, started_tx, release_rx).await;
+    install_host_signals(&context, vec![("__fjsHostJobDone", done)], || ()).await;
+    let engine = Arc::new(JsEngine::new_for_test(runtime, context));
+    engine.init_without_bridge().await.unwrap();
+    (engine, started_rx, release_tx)
+}
+
+// The promise cannot resolve until the test releases it, and "started" means
+// the QuickJS scheduler has already polled the host future at least once.
+async fn install_controlled_host_job(
+    context: &JsAsyncContext,
+    started: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+) {
+    use rquickjs::function::{Async, Func};
+
+    let signals = std::sync::Mutex::new(Some((started, release)));
+    context
+        .with_js(async move |ctx| {
+            ctx.globals()
+                .set(
+                    "__fjsHostJob",
+                    Func::from(Async(move || {
+                        let (started, release) = signals.lock().unwrap().take().unwrap();
+                        async move {
+                            let _ = started.send(());
+                            let _ = release.await;
+                        }
+                    })),
+                )
+                .catch(&ctx)
+                .unwrap();
+        })
+        .await;
+}
+
+async fn wait_for_background_error(engine: &JsEngine, expected: &str) {
+    tokio::time::timeout(JOB_TIMEOUT, async {
+        loop {
+            let errors = engine.drain_unhandled_job_errors();
+            if !errors.is_empty() {
+                assert_eq!(errors.len(), 1, "unexpected errors: {errors:?}");
+                assert!(errors[0].contains(expected), "unexpected error: {errors:?}");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("detached error was not reported");
+}
+
+// Test-only host future for the existing shutdown and manual-pump scenarios
+// that require a delay, without installing JavaScript timers.
+async fn runtime_with_host_delay() -> (JsAsyncRuntime, JsAsyncContext) {
+    use rquickjs::function::{Async, Func};
+
+    let runtime = JsAsyncRuntime::create(None, None).await.unwrap();
     let context = JsAsyncContext::from(&runtime).await.unwrap();
+    context
+        .with_js(async |ctx| {
+            ctx.globals()
+                .set(
+                    "__fjsHostDelay",
+                    Func::from(Async(|ms: u64| async move {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                    })),
+                )
+                .catch(&ctx)
+                .unwrap();
+        })
+        .await;
+    (runtime, context)
+}
+
+async fn install_host_signals<T: Send + 'static>(
+    context: &JsAsyncContext,
+    globals: Vec<(&str, oneshot::Sender<T>)>,
+    value: fn() -> T,
+) {
     let globals = globals
         .into_iter()
         .map(|(name, sender)| (name.to_string(), std::sync::Mutex::new(Some(sender))))
@@ -1178,7 +1095,7 @@ async fn engine_with_host_signals(globals: Vec<(&str, oneshot::Sender<()>)>) -> 
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take();
                     if let Some(sender) = sender {
-                        let _ = sender.send(());
+                        let _ = sender.send(value());
                     }
                 })
                 .catch(&ctx)
@@ -1190,22 +1107,21 @@ async fn engine_with_host_signals(globals: Vec<(&str, oneshot::Sender<()>)>) -> 
             }
         })
         .await;
-    Arc::new(JsEngine::new_for_test(runtime, context))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn engine_close_gracefully_drains_pending_eval_work() {
-    // The pending eval reports its armed timer through a host signal, so
+    // The pending eval reports its armed host work through a host signal, so
     // closeGracefully is only called once there is provably work to drain;
-    // "drains" is then asserted causally — the timer callback must have run
+    // "drains" is then asserted causally — the host callback must have run
     // before closeGracefully returned — instead of by an elapsed-time budget,
-    // which measured how much of the 80 ms timer a preceding 20 ms sleep had
+    // which measured how much of the 80 ms host work a preceding 20 ms sleep had
     // left.
     let (armed_tx, armed_rx) = oneshot::channel::<()>();
     let (fired_tx, mut fired_rx) = oneshot::channel::<()>();
     let engine = engine_with_host_signals(vec![
         ("__fjsPendingEvalArmed", armed_tx),
-        ("__fjsPendingEvalTimerFired", fired_tx),
+        ("__fjsPendingEvalWorkFinished", fired_tx),
     ])
     .await;
     engine.init_without_bridge().await.unwrap();
@@ -1216,13 +1132,9 @@ async fn engine_close_gracefully_drains_pending_eval_work() {
             .eval(
                 JsCode::Code(
                     r#"
-                    const timer = new Promise((resolve) =>
-                        setTimeout(() => {
-                            globalThis.__fjsPendingEvalTimerFired();
-                            resolve();
-                        }, 80));
+                    const work = __fjsHostDelay(80).then(globalThis.__fjsPendingEvalWorkFinished);
                     globalThis.__fjsPendingEvalArmed();
-                    await timer;
+                    await work;
                     "done";
                     "#
                     .to_string(),
@@ -1232,13 +1144,15 @@ async fn engine_close_gracefully_drains_pending_eval_work() {
             .await
     });
 
-    armed_rx.await.expect("pending eval should arm its timer");
+    armed_rx
+        .await
+        .expect("pending eval should arm its host work");
 
     engine.close_gracefully().await.unwrap();
 
     assert!(
         fired_rx.try_recv().is_ok(),
-        "closeGracefully should drain the pending timer callback before returning"
+        "closeGracefully should drain the pending host callback before returning"
     );
 
     let result = pending.await.expect("eval task should not panic").unwrap();
@@ -1285,7 +1199,7 @@ async fn engine_close_interrupts_cpu_bound_eval() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn engine_close_cancels_pending_module_call() {
     // Same signal-driven ordering as the pending-eval test above: the call
-    // reports its armed timer through a host signal, so close() runs against a
+    // reports its armed host work through a host signal, so close() runs against a
     // provably parked call and its Cancelled outcome — not a wall-clock window
     // around close — proves the call was cancelled rather than drained.
     let (armed_tx, armed_rx) = oneshot::channel::<()>();
@@ -1296,9 +1210,9 @@ async fn engine_close_cancels_pending_module_call() {
             "/slow-call".to_string(),
             r#"
             export async function run() {
-              const timer = new Promise((resolve) => setTimeout(resolve, 700));
+              const work = __fjsHostDelay(700);
               globalThis.__fjsPendingCallArmed();
-              await timer;
+              await work;
               return "done";
             }
             "#
@@ -1314,7 +1228,9 @@ async fn engine_close_cancels_pending_module_call() {
             .await
     });
 
-    armed_rx.await.expect("pending call should arm its timer");
+    armed_rx
+        .await
+        .expect("pending call should arm its host work");
     engine.close().await.unwrap();
 
     let result = pending.await.expect("call task should not panic");
@@ -1551,18 +1467,14 @@ async fn engine_close_notifies_host_cancel_for_inflight_broker_request() {
 async fn engine_close_cancels_mixed_in_flight_eval_call_and_bridge_operations() {
     // Deterministic ordering instead of a sleep: every operation reports
     // through the bridge once it is provably parked (the eval and the call
-    // report after arming their 700 ms timer, the bridge operation reports
+    // report after arming their 700 ms host work, the bridge operation reports
     // when its host callback is entered), so close() is called only after all
     // three are in flight. The former `bridge_started` plus 50 ms sleep only
     // guessed that the eval and call had started, and the per-operation
     // 250 ms budgets measured scheduling load. Cancellation itself is still
     // asserted causally: close() requests the runtime shutdown, which resolves
-    // each parked promise as Cancelled instead of letting its timer complete.
-    let engine = Arc::new(
-        JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-            .await
-            .unwrap(),
-    );
+    // each parked promise as Cancelled instead of letting its host work complete.
+    let engine = engine_with_host_signals(Vec::new()).await;
     let (eval_armed_tx, eval_armed_rx) = oneshot::channel::<()>();
     let eval_armed_tx = Arc::new(std::sync::Mutex::new(Some(eval_armed_tx)));
     let (call_armed_tx, call_armed_rx) = oneshot::channel::<()>();
@@ -1614,9 +1526,9 @@ async fn engine_close_cancels_mixed_in_flight_eval_call_and_bridge_operations() 
             "/mixed-close".to_string(),
             r#"
             export async function slow() {
-              const timer = new Promise((resolve) => setTimeout(resolve, 700));
+              const work = __fjsHostDelay(700);
               await fjs.bridge_call("call-armed");
-              await timer;
+              await work;
               return "call done";
             }
             "#
@@ -1632,9 +1544,9 @@ async fn engine_close_cancels_mixed_in_flight_eval_call_and_bridge_operations() 
                 .eval(
                     JsCode::Code(
                         r#"
-                        const timer = new Promise((resolve) => setTimeout(resolve, 700));
+                        const work = __fjsHostDelay(700);
                         await fjs.bridge_call("eval-armed");
-                        await timer;
+                        await work;
                         "eval done";
                         "#
                         .to_string(),
@@ -1666,10 +1578,10 @@ async fn engine_close_cancels_mixed_in_flight_eval_call_and_bridge_operations() 
 
     eval_armed_rx
         .await
-        .expect("eval should arm its timer in flight");
+        .expect("eval should arm its host work in flight");
     call_armed_rx
         .await
-        .expect("call should arm its timer in flight");
+        .expect("call should arm its host work in flight");
     bridge_started_rx
         .await
         .expect("bridge operation should be in flight");
@@ -1696,18 +1608,15 @@ async fn engine_close_cancels_mixed_in_flight_eval_call_and_bridge_operations() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn engine_close_gracefully_allows_pending_module_call_to_complete() {
-    let engine = Arc::new(
-        JsEngine::create(Some(JsBuiltinOptions::essential()), None, None)
-            .await
-            .unwrap(),
-    );
-    engine.init_without_bridge().await.unwrap();
+    let (done_tx, mut done_rx) = oneshot::channel();
+    let (engine, started, release) = engine_with_pending_job(done_tx).await;
     engine
         .evaluate_module(JsModule::code(
             "/graceful-call".to_string(),
             r#"
             export async function run() {
-              await new Promise((resolve) => setTimeout(resolve, 60));
+              await __fjsHostJob();
+              __fjsHostJobDone();
               return "done";
             }
             "#
@@ -1723,10 +1632,33 @@ async fn engine_close_gracefully_allows_pending_module_call_to_complete() {
             .await
     });
 
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    engine.close_gracefully().await.unwrap();
+    wait_for_host_job(started).await;
+    let close = engine.close_gracefully();
+    tokio::pin!(close);
+    // Withhold the host result while close runs. A close that leaves the work
+    // to the foreground call must not be able to return first.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut close)
+            .await
+            .is_err(),
+        "graceful close returned with the module call still waiting"
+    );
+    release.send(()).unwrap();
+    tokio::time::timeout(JOB_TIMEOUT, close)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        done_rx.try_recv(),
+        Ok(()),
+        "close must wait for the module callback"
+    );
 
-    let result = pending.await.expect("call task should not panic").unwrap();
+    let result = tokio::time::timeout(JOB_TIMEOUT, pending)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert!(matches!(result, JsValue::String(ref value) if value == "done"));
 }
 
@@ -1836,17 +1768,15 @@ async fn engine_rejects_all_public_work_apis_after_close() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn async_context_eval_observes_runtime_shutdown_token() {
-    let runtime = JsAsyncRuntime::create(Some(JsBuiltinOptions::essential()), None)
-        .await
-        .unwrap();
-    let context = Arc::new(JsAsyncContext::from(&runtime).await.unwrap());
+    let (runtime, context) = runtime_with_host_delay().await;
+    let context = Arc::new(context);
 
     let pending_context = context.clone();
     let pending = tokio::spawn(async move {
         pending_context
             .eval(
                 r#"
-                await new Promise((resolve) => setTimeout(resolve, 700));
+                await __fjsHostDelay(700);
                 "done";
                 "#
                 .to_string(),
@@ -1882,10 +1812,10 @@ async fn dropping_initialized_bridge_engine_without_close_does_not_abort() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dropping_essential_bridge_engine_with_loaded_module_without_close_does_not_abort() {
+async fn dropping_bridge_engine_with_loaded_module_without_close_does_not_abort() {
     let engine = Arc::new(
         JsEngine::create(
-            Some(JsBuiltinOptions::essential()),
+            Some(JsBuiltinOptions::none()),
             Some(vec![crate::api::source::JsModule::code(
                 "drop-fixture".to_string(),
                 "export const value = 42;".to_string(),

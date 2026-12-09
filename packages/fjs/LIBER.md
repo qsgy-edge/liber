@@ -16,8 +16,11 @@ Local changes in `libfjs/src/api/engine.rs` implement the synchronous two-stage
 host broker, owner-scoped request termination, shutdown before host cleanup,
 init/close cleanup, and observation of failed starter/cancellation callbacks.
 `libfjs/src/api/runtime.rs` removes implicit filesystem/native module fallback;
-modules must be explicitly registered. Builtins remain opt-in and Liber must
-construct its engine with `JsBuiltinOptions.none()`.
+modules must be explicitly registered. LLRT builtins are retired. The
+`JsBuiltinOptions` API remains available for binding compatibility; omit it
+or pass `JsBuiltinOptions.none()`. Any enabled flag returns `JsError::Runtime`
+from engine, sync runtime or async runtime creation. Core QuickJS globals
+remain available.
 
 This is not a hostile-code OS isolation boundary. An execution must own a real
 cancellation token and await host cleanup; a callback that has already reached

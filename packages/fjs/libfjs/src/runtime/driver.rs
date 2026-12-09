@@ -27,6 +27,8 @@ struct DriverState {
     errors: Mutex<VecDeque<DriverError>>,
     stop_finished: Notify,
     work_added: Notify,
+    #[cfg(test)]
+    next_park: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 struct DriverError {
@@ -180,6 +182,13 @@ impl DriverController {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn observe_next_park(&self) -> tokio::sync::oneshot::Receiver<()> {
+        let (sent, received) = tokio::sync::oneshot::channel();
+        assert!(self.inner.next_park.lock().unwrap().replace(sent).is_none());
+        received
+    }
+
     pub(crate) fn push_error(&self, error: String) {
         self.push_error_from(DriverErrorSource::Unattributed, error);
     }
@@ -257,6 +266,8 @@ impl DriverController {
 /// wake of the driver task means the runtime may have runnable work again.
 struct WokenAgain {
     polled: bool,
+    #[cfg(test)]
+    driver: DriverController,
 }
 
 impl Future for WokenAgain {
@@ -267,6 +278,10 @@ impl Future for WokenAgain {
             Poll::Ready(())
         } else {
             self.polled = true;
+            #[cfg(test)]
+            if let Some(observer) = self.driver.inner.next_park.lock().unwrap().take() {
+                let _ = observer.send(());
+            }
             Poll::Pending
         }
     }
@@ -281,10 +296,15 @@ async fn drive_runtime(runtime: rquickjs::AsyncRuntime, driver: DriverController
                 // that: an explicit work notification from a foreground call,
                 // a schedular wake forwarded from a timer/IO/spawned future,
                 // or the defensive fallback tick.
+                let wake = WokenAgain {
+                    polled: false,
+                    #[cfg(test)]
+                    driver: driver.clone(),
+                };
                 tokio::select! {
                     biased;
                     _ = driver.inner.work_added.notified() => {}
-                    _ = (WokenAgain { polled: false }) => {}
+                    _ = wake => {}
                     _ = tokio::time::sleep(FALLBACK_POLL_INTERVAL) => {}
                 }
             }

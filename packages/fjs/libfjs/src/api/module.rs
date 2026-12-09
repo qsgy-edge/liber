@@ -21,13 +21,13 @@
 //! - **Storage**: Manage dynamic module state
 //! - **Builders**: Configure runtime module systems
 
+use crate::api::error::JsError;
 use crate::api::source::JsBuiltinOptions;
 use crate::bytecode_support::load_module_bytecode_checked;
 use flutter_rust_bridge::frb;
-use llrt_utils::module::ModuleInfo;
 use rquickjs::loader::{ImportAttributes, Loader, ModuleLoader, Resolver};
 use rquickjs::module::ModuleDef;
-use rquickjs::{Ctx, Function, JsLifetime, Module, Value};
+use rquickjs::{Ctx, JsLifetime, Module};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
@@ -544,19 +544,16 @@ impl ModuleBuilder {
     ///
     /// # Parameters
     ///
-    /// - `module`: The module definition and information
+    /// - `name`: The name to register
+    /// - `module`: The module definition
     ///
     /// # Returns
     ///
     /// Returns self for method chaining.
-    pub fn with_module<M: ModuleDef, I: Into<ModuleInfo<M>>>(mut self, module: I) -> Self {
-        let module_info: ModuleInfo<M> = module.into();
-
-        self.module_resolver = self.module_resolver.add_name(module_info.name);
-        self.module_loader = self
-            .module_loader
-            .with_module(module_info.name, module_info.module);
-        self.global_attachment = self.global_attachment.add_name(module_info.name);
+    pub fn with_module<M: ModuleDef>(mut self, name: &'static str, module: M) -> Self {
+        self.module_resolver = self.module_resolver.add_name(name);
+        self.module_loader = self.module_loader.with_module(name, module);
+        self.global_attachment = self.global_attachment.add_name(name);
         self
     }
 
@@ -601,195 +598,78 @@ impl Default for ModuleBuilder {
 }
 
 impl JsBuiltinOptions {
-    /// Converts builtin options to a module builder.
     #[frb(ignore)]
-    pub fn to_module_builder(&self) -> ModuleBuilder {
-        let mut builder = ModuleBuilder::new();
-
-        if self.abort.unwrap_or(false) {
-            builder = builder.with_global(llrt_abort::init);
+    pub(crate) fn reject_enabled_builtins(&self) -> Result<(), JsError> {
+        // Destructure exhaustively so a new flag cannot bypass this check.
+        let Self {
+            abort,
+            assert,
+            async_hooks,
+            buffer,
+            child_process,
+            console,
+            crypto,
+            dgram,
+            dns,
+            events,
+            exceptions,
+            fetch,
+            fs,
+            https,
+            intl,
+            navigator,
+            net,
+            os,
+            path,
+            perf_hooks,
+            process,
+            stream_web,
+            string_decoder,
+            temporal,
+            timers,
+            tty,
+            url,
+            util,
+            zlib,
+            json,
+        } = self;
+        let flags = [
+            abort,
+            assert,
+            async_hooks,
+            buffer,
+            child_process,
+            console,
+            crypto,
+            dgram,
+            dns,
+            events,
+            exceptions,
+            fetch,
+            fs,
+            https,
+            intl,
+            navigator,
+            net,
+            os,
+            path,
+            perf_hooks,
+            process,
+            stream_web,
+            string_decoder,
+            temporal,
+            timers,
+            tty,
+            url,
+            util,
+            zlib,
+            json,
+        ];
+        if flags.into_iter().any(|flag| *flag == Some(true)) {
+            return Err(JsError::runtime(
+                "LLRT builtins have been retired; no builtin flags may be enabled",
+            ));
         }
-        if self.assert.unwrap_or(false) {
-            builder = builder.with_module(llrt_assert::AssertModule);
-        }
-        if self.async_hooks.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_async_hooks::init)
-                .with_module(llrt_async_hooks::AsyncHooksModule);
-        }
-        if self.buffer.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_buffer::init)
-                .with_module(llrt_buffer::BufferModule);
-        }
-        if self.child_process.unwrap_or(false) {
-            builder = builder.with_module(llrt_child_process::ChildProcessModule);
-        }
-        if self.console.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_console::init)
-                .with_module(llrt_console::ConsoleModule);
-        }
-        if self.crypto.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_crypto::init)
-                .with_module(llrt_crypto::CryptoModule);
-        }
-        if self.dgram.unwrap_or(false) {
-            builder = builder.with_module(llrt_dgram::DgramModule);
-        }
-        if self.dns.unwrap_or(false) {
-            builder = builder.with_module(llrt_dns::DnsModule);
-        }
-        if self.events.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_events::init)
-                .with_module(llrt_events::EventsModule);
-        }
-        if self.exceptions.unwrap_or(false) {
-            builder = builder.with_global(llrt_exceptions::init);
-        }
-        if self.fetch.unwrap_or(false) {
-            builder = builder.with_global(llrt_fetch::init);
-        }
-        if self.fs.unwrap_or(false) {
-            builder = builder
-                .with_module(llrt_fs::FsPromisesModule)
-                .with_module(llrt_fs::FsModule);
-        }
-        if self.https.unwrap_or(false) {
-            builder = builder.with_module(llrt_http::HttpsModule);
-        }
-        if self.intl.unwrap_or(false) {
-            builder = builder.with_global(llrt_intl::init);
-        }
-        if self.navigator.unwrap_or(false) {
-            builder = builder.with_global(llrt_navigator::init);
-        }
-        if self.net.unwrap_or(false) {
-            builder = builder.with_module(llrt_net::NetModule);
-        }
-        #[cfg(not(target_os = "ios"))]
-        if self.os.unwrap_or(false) {
-            builder = builder.with_module(llrt_os::OsModule);
-        }
-        if self.path.unwrap_or(false) {
-            builder = builder.with_module(llrt_path::PathModule);
-        }
-        if self.perf_hooks.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_perf_hooks::init)
-                .with_module(llrt_perf_hooks::PerfHooksModule);
-        }
-        if self.process.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_process::init)
-                .with_module(llrt_process::ProcessModule);
-        }
-        if self.stream_web.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_stream_web::init)
-                .with_module(llrt_stream_web::StreamWebModule);
-        }
-        if self.string_decoder.unwrap_or(false) {
-            builder = builder.with_module(llrt_string_decoder::StringDecoderModule);
-        }
-        if self.temporal.unwrap_or(false) {
-            builder = builder.with_global(llrt_temporal::init);
-        }
-        if self.timers.unwrap_or(false) {
-            builder = builder
-                .with_global(init_guarded_timers)
-                .with_module(llrt_timers::TimersModule);
-        }
-        if self.tty.unwrap_or(false) {
-            builder = builder.with_module(llrt_tty::TtyModule);
-        }
-        if self.url.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_url::init)
-                .with_module(llrt_url::UrlModule);
-        }
-        if self.util.unwrap_or(false) {
-            builder = builder
-                .with_global(llrt_util::init)
-                .with_module(llrt_util::UtilModule);
-        }
-        if self.zlib.unwrap_or(false) {
-            builder = builder.with_module(llrt_zlib::ZlibModule);
-        }
-        if self.json.unwrap_or(false) {
-            builder = builder.with_global(llrt_json::redefine_static_methods);
-        }
-
-        builder
+        Ok(())
     }
-}
-
-fn init_guarded_timers(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    llrt_timers::init(ctx)?;
-    install_timer_callback_error_guard(ctx)
-}
-
-fn record_timer_callback_error<'js>(ctx: Ctx<'js>, error: Value<'js>) -> rquickjs::Result<bool> {
-    if let Some(sink) = ctx.userdata::<crate::runtime::error_sink::RuntimeErrorSink>() {
-        sink.push(crate::runtime::error_sink::format_value(&ctx, error));
-        Ok(true)
-    } else {
-        Ok(false)
-    }
-}
-
-fn install_timer_callback_error_guard(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    let reporter = Function::new(ctx.clone(), record_timer_callback_error)?;
-    ctx.globals()
-        .set("__fjsInstallTimerErrorReporter", reporter)?;
-    ctx.eval::<(), _>(
-        r#"
-        (() => {
-          const reporter = globalThis.__fjsInstallTimerErrorReporter;
-          delete globalThis.__fjsInstallTimerErrorReporter;
-
-          const guardDelayTimer = (nativeTimer) => function(callback, delay, ...args) {
-            if (typeof callback !== "function") {
-              return nativeTimer(callback, delay, ...args);
-            }
-            return nativeTimer(function() {
-              try {
-                return callback.apply(this, args);
-              } catch (error) {
-                if (!reporter(error)) {
-                  throw error;
-                }
-              }
-            }, delay);
-          };
-
-          const guardImmediate = (nativeTimer) => function(callback, ...args) {
-            if (typeof callback !== "function") {
-              return nativeTimer(callback, ...args);
-            }
-            return nativeTimer(function() {
-              try {
-                return callback.apply(this, args);
-              } catch (error) {
-                if (!reporter(error)) {
-                  throw error;
-                }
-              }
-            });
-          };
-
-          if (typeof globalThis.setTimeout === "function") {
-            globalThis.setTimeout = guardDelayTimer(globalThis.setTimeout);
-          }
-          if (typeof globalThis.setInterval === "function") {
-            globalThis.setInterval = guardDelayTimer(globalThis.setInterval);
-          }
-          if (typeof globalThis.setImmediate === "function") {
-            globalThis.setImmediate = guardImmediate(globalThis.setImmediate);
-          }
-        })();
-        "#,
-    )
 }
