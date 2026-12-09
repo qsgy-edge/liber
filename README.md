@@ -177,10 +177,12 @@ shell needs `flutter config --no-enable-swift-package-manager` or the same
 variable).
 
 `tool/ci_runtime.py` is the same runner CI uses. It runs up to four rows in
-parallel (bounded by the CPU count by default; use `--workers 1` for serial
-execution). It writes per-command logs and a manifest in the original row
-order, with the library hash, the script hashes, and every exit code. A Dart
-VM crash marker fails its row even when the process exited 0.
+parallel on Windows and Linux (bounded by the CPU count by default), and
+defaults to `--workers 1` on macOS to avoid Dart's concurrent native-asset
+dylib bundling race (pass `--workers` to override). It writes per-command logs
+and a manifest in the original row order, with the library hash, the script
+hashes, and every exit code. A Dart VM crash marker fails its row even when the
+process exited 0.
 
 CI keeps the three desktop gate runs and all five app builds. The additional
 Linux/macOS release build and runtime-limits harness run when the watched

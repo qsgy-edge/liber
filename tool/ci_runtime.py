@@ -237,14 +237,25 @@ def load_gate_receipt(root, platform, target, library, dart, digest):
     return gates, logs
 
 
+def default_workers(platform):
+    # On macOS, concurrent `dart run` invocations race inside Dart SDK's
+    # `bundleNativeAssets` (`_copyAssets` + `otool-classic` rewriting
+    # `.dart_tool/lib/libsqlite3.dylib`), causing transient ENOENT failures.
+    if platform == 'macos':
+        return 1
+    return min(4, os.cpu_count() or 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run desktop runtime gates against a built library.')
     parser.add_argument('platform', choices=('windows', 'linux', 'macos'))
     parser.add_argument('target', metavar='rust-target')
-    parser.add_argument('--workers', type=int, default=min(4, os.cpu_count() or 1),
-                        help='maximum parallel rows (default: %(default)s; 1 runs serially)')
+    parser.add_argument('--workers', type=int, default=None,
+                        help='maximum parallel rows (default: 1 on macOS, '
+                             'up to 4 bounded by CPU count elsewhere)')
     args = parser.parse_args()
-    if args.workers < 1:
+    workers = default_workers(args.platform) if args.workers is None else args.workers
+    if workers < 1:
         parser.error('--workers must be positive')
     platform, target = args.platform, args.target
     job = ci_job_identity()
@@ -263,7 +274,7 @@ def main():
     if job is not None:
         manifest['ciJob'] = job
         manifest['dartInputsSha256'] = dart_input_hash(pathlib.Path.cwd())
-    failed = run_commands(commands, output, manifest, workers=args.workers)
+    failed = run_commands(commands, output, manifest, workers=workers)
     if job is not None and not failed:
         if manifest['dartInputsSha256'] != dart_input_hash(pathlib.Path.cwd()):
             print('Dart inputs changed during the runtime gates.', flush=True)
