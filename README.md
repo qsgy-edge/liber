@@ -186,7 +186,9 @@ CI keeps the three desktop gate runs and all five app builds. The additional
 Linux/macOS release build and runtime-limits harness run when the watched
 native runtime, gate runner, probe, or workflow inputs in
 `.github/workflows/ci.yml` change, on manual runs, or when CI cannot establish
-the diff. A skipped harness is recorded as `not-run` in the job summary.
+the diff. The three-way poll-quantum experiment runs only when its inputs
+change, on manual runs, or when the diff is unavailable. The job summary
+reports the harness and comparison separately.
 
 To measure a set of real sources against the current implementation without
 logging their headers or bodies:

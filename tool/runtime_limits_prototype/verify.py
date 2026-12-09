@@ -1,6 +1,8 @@
 """Run the runtime-limit probes and record the executed evidence for this platform.
 
 Usage: python tool/runtime_limits_prototype/verify.py [release-library] [gate-library]
+       Use --skip-quantum for product limits without the three-way comparison.
+       Use --evidence-dir DIR to keep the default evidence directory untouched.
        CI can pass --reuse-ci-gates TARGET MANIFEST_SHA256 to use this job's receipt.
 
 The rows are the same on every platform; only the native library differs.
@@ -188,7 +190,12 @@ def main():
     parser.add_argument('release_library', nargs='?')
     parser.add_argument('gate_library', nargs='?')
     parser.add_argument('--reuse-ci-gates', nargs=2, metavar=('TARGET', 'MANIFEST_SHA256'))
+    parser.add_argument('--skip-quantum', action='store_true',
+                        help='skip the three-way poll-quantum comparison')
+    parser.add_argument('--evidence-dir', type=pathlib.Path, default=EVIDENCE, metavar='DIR',
+                        help='write evidence to DIR instead of the default directory')
     args = parser.parse_args()
+    evidence = args.evidence_dir.resolve()
     release = resolve(args.release_library, 'release')
     gates_library = resolve(args.gate_library, 'gates')
     dart = ci_runtime.dart_binary()
@@ -204,9 +211,15 @@ def main():
                         'sha256': digest}
         print(f'Reusing {len(gates)} runtime gates from this CI job.', flush=True)
 
-    EVIDENCE.mkdir(exist_ok=True)
+    evidence.mkdir(parents=True, exist_ok=True)
     SCRATCH.mkdir(exist_ok=True)
     failures = []
+    probe_sources = [HERE / 'native_probe.c', HERE / 'product_probe.dart',
+                     HERE / 'verify.py', ROOT / 'tool/ci_runtime.py']
+    native_path = evidence / f'{PLATFORM}-native.json'
+    product_path = evidence / f'{PLATFORM}-product.json'
+    gate_log_path = evidence / 'gates.log'
+    evidence_files = [native_path, product_path, gate_log_path]
 
     # 1. The native probe: the pinned QuickJS sources, no Dart in the way. Its
     # quantum is the pinned 10 000, so this file stays the baseline the product
@@ -217,17 +230,41 @@ def main():
     if build['exitCode'] != 0:
         raise SystemExit('native probe build failed:\n' + build['stderr'] + build['stdout'])
     probe = run([native_executable], timeout=900)
-    (EVIDENCE / f'{PLATFORM}-native.json').write_text(probe['stdout'], encoding='utf-8')
+    native_path.write_text(probe['stdout'], encoding='utf-8')
     native = json.loads(probe['stdout'])
     failures += [f'native check failed: {name}' for name, ok in native['checks'].items() if not ok]
+    findings = dict(native['findings'])
 
-    # 2. The poll-quantum sensitivity table on patched copies of those sources.
-    quantums = quantum_table()
-    (EVIDENCE / f'{PLATFORM}-quantum.json').write_text(
-        json.dumps({'note': 'Patched copies of the frozen vendored sources; the vendored '
-                            'files themselves are unchanged, and the product build copy '
-                            f'carries quantum {PRODUCT_QUANTUM}.',
-                    'rows': quantums}, indent=2) + '\n', encoding='utf-8')
+    # 2. Optionally re-measure the poll quantum on patched copies.
+    if args.skip_quantum:
+        quantum = {'status': 'not-run', 'reason': '--skip-quantum requested'}
+    else:
+        quantum_incomplete = evidence / '.quantum-incomplete'
+        quantum_incomplete.touch()
+        quantums = quantum_table()
+        quantum = {'status': 'executed'}
+        quantum_path = evidence / f'{PLATFORM}-quantum.json'
+        quantum_path.write_text(
+            json.dumps({'note': 'Patched copies of the frozen vendored sources; the vendored '
+                                'files themselves are unchanged, and the product build copy '
+                                f'carries quantum {PRODUCT_QUANTUM}.',
+                        'rows': quantums}, indent=2) + '\n', encoding='utf-8')
+        quantum_incomplete.unlink()
+        probe_sources.append(HERE / 'quantum_probe.c')
+        evidence_files.append(quantum_path)
+        findings['quantumSensitivity'] = {
+            str(row['quantum']): {
+                'heavyLoopWorstOvershootMs': row['cases']['heavyLoopBody']['worstOvershootMs'],
+                'allocationLoopWorstOvershootMs': row['cases']['allocationLoop']['worstOvershootMs'],
+                'oomRetryWorstOvershootMs': row['cases']['oomRetryLoop']['worstOvershootMs'],
+                'throughputLoopFastestMs': row['cases']['throughputLoop']['fastestMs'],
+                'throughputOnlyFastestMs': row['throughputOnly']['fastestMs'],
+            } for row in quantums}
+        for row in quantums:
+            for name, case in row['cases'].items():
+                if case['deadlineMs'] > 0 and not case['interruptedInEverySample']:
+                    failures.append(
+                        f'quantum {row["quantum"]} case {name} did not interrupt every sample')
 
     # 3. The product probe: one process per case, so an uninterruptible execution is
     # recorded as a kill instead of hanging the run.
@@ -257,8 +294,7 @@ def main():
             product_case_divergences.append(f'{case}: {entry["platformDivergence"]}')
         print(f'product {case}: {entry.get("status", "no-status")} '
               f'({entry["seconds"]}s)', flush=True)
-    (EVIDENCE / f'{PLATFORM}-product.json').write_text(json.dumps(product, indent=2) + '\n',
-                                                       encoding='utf-8')
+    product_path.write_text(json.dumps(product, indent=2) + '\n', encoding='utf-8')
 
     # 4. Standalone runs execute the shared gates. In CI, the validated receipt
     # above is from the same job and debug library.
@@ -276,7 +312,7 @@ def main():
                             f'{result["stdout"]}\n{result["stderr"]}\n')
             if result['exitCode'] != 0:
                 failures.append(f'gate failed on this library: {name}')
-    (EVIDENCE / 'gates.log').write_text(''.join(gate_log), encoding='utf-8')
+    gate_log_path.write_text(''.join(gate_log), encoding='utf-8')
 
     # 5. Provenance and the verdict.
     def git(*arguments):
@@ -287,22 +323,8 @@ def main():
                 'mtime': time.strftime('%Y-%m-%dT%H:%M:%S',
                                        time.localtime(path.stat().st_mtime))}
 
-    findings = dict(native['findings'])
     if product_case_divergences:
         findings['productCaseDivergences'] = product_case_divergences
-    findings['quantumSensitivity'] = {
-        str(row['quantum']): {
-            'heavyLoopWorstOvershootMs': row['cases']['heavyLoopBody']['worstOvershootMs'],
-            'allocationLoopWorstOvershootMs': row['cases']['allocationLoop']['worstOvershootMs'],
-            'oomRetryWorstOvershootMs': row['cases']['oomRetryLoop']['worstOvershootMs'],
-            'throughputLoopFastestMs': row['cases']['throughputLoop']['fastestMs'],
-            'throughputOnlyFastestMs': row['throughputOnly']['fastestMs'],
-        } for row in quantums}
-    for row in quantums:
-        for name, case in row['cases'].items():
-            if case['deadlineMs'] > 0 and not case['interruptedInEverySample']:
-                failures.append(
-                    f'quantum {row["quantum"]} case {name} did not interrupt every sample')
     measured = {
         'productDeadlineBasicOvershootMs': [
             run_entry['overshootMs']
@@ -344,13 +366,12 @@ def main():
                     'compiler': compiler_version()},
         'sourceHashes': [
             {'path': str(path.relative_to(ROOT)).replace('\\', '/'), 'sha256': sha256(path)}
-            for path in [HERE / 'native_probe.c', HERE / 'quantum_probe.c',
-                         HERE / 'product_probe.dart', HERE / 'verify.py',
-                         ROOT / 'tool/ci_runtime.py']
-            + sorted(QUICKJS.glob('*.c')) + sorted(QUICKJS.glob('*.h'))],
+            for path in probe_sources + sorted(QUICKJS.glob('*.c')) + sorted(QUICKJS.glob('*.h'))],
         'evidenceHashes': [
-            {'path': str(path.relative_to(ROOT)).replace('\\', '/'), 'sha256': sha256(path)}
-            for path in sorted(EVIDENCE.glob('*.json')) + [EVIDENCE / 'gates.log']],
+            {'path': (path.relative_to(ROOT) if path.is_relative_to(ROOT) else path).as_posix(),
+             'sha256': sha256(path)}
+            for path in evidence_files],
+        'quantum': quantum,
         'gates': gates,
         'findings': findings,
         'measured': measured,
@@ -358,10 +379,10 @@ def main():
     }
     if gate_receipt is not None:
         manifest['gateReceipt'] = gate_receipt
-    (EVIDENCE / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n',
+    (evidence / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n',
                                             encoding='utf-8')
-    print(json.dumps({'status': manifest['status'], 'failures': failures,
-                      'findings': findings}, indent=2), flush=True)
+    print(json.dumps({'status': manifest['status'], 'quantum': quantum,
+                      'failures': failures, 'findings': findings}, indent=2), flush=True)
     return 1 if failures else 0
 
 

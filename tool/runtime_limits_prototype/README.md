@@ -221,28 +221,37 @@ library the shared gate list loads (on Windows, the app bundle's debug DLL, whic
 `test/native_library.dart` and the package's own gates resolve). Defaults are the same paths,
 computed per platform.
 
-`verify.py` builds the native probes with the installed C compiler, runs the product probe as
-one process per case, runs the shared gate list from `tool/ci_runtime.py`, and rewrites
-`evidence/<platform>-*.json`, `evidence/gates.log` and `evidence/manifest.json`. The libraries
-it recorded were built with:
+The default run builds the pinned native probe and all three quantum variants with the
+installed C compiler, runs all 11 product cases in separate processes, and runs the shared
+gates from `tool/ci_runtime.py`. Pass `--skip-quantum` to omit only the comparison and
+`--evidence-dir DIR` to write away from the committed evidence. The libraries in the Windows
+record were built with:
 
 ```bash
 cargo build --release --locked   # in packages/fjs/libfjs, crate-type cdylib
 flutter build windows --debug    # the app bundle copy the gates load
 ```
 
-In Linux/macOS CI, the limits step runs the native, quantum and release product probes. It
-reuses the shared debug gates from the same job via `--reuse-ci-gates TARGET MANIFEST_SHA256`.
-The limits manifest records that receipt's path and digest in `gateReceipt`; the original
-manifest, logs and JSON reports are in the same uploaded artifact. Missing or mismatched
-evidence fails the limits step. Without the flag, the harness executes the shared gates itself.
+In Linux/macOS CI, changes limited to product limits inputs still run the pinned native and
+release product probes. The three-way comparison runs when its watched inputs (QuickJS and
+its build configuration, the comparison harness, or the workflow) change, on manual CI
+runs, or when CI cannot establish the diff. CI writes into a new artifact directory for
+the job, leaving the committed evidence untouched. The job summary marks an interrupted
+comparison as `incomplete` rather than an intentional skip.
+
+`--reuse-ci-gates TARGET MANIFEST_SHA256` validates the shared debug gates from the same
+job. The limits manifest records their receipt path and digest in `gateReceipt`; the
+original manifest, logs and JSON reports are in the same uploaded artifact. Missing or
+mismatched evidence fails the limits step. Without the flag, the harness runs the gates itself.
 
 ## Evidence
 
-The manifest is machine-written by `verify.py` and records the tree as it was at run time,
-the platform the row belongs to, both libraries with their hashes, and the source hashes of
-every probe file that produced these numbers. Every file in this directory except
-`gates.log` is a rewritten artefact of the last run.
+The manifest records the tree and platform at run time, hashes of both libraries and probe
+inputs, and `quantum.status` (`executed` or `not-run`, with the reason for skipping). Its
+`evidenceHashes` covers only probe JSON and gate logs produced by this run. Paths are
+repository-relative inside the checkout and absolute for external output directories. A
+skipped comparison leaves any existing quantum JSON untouched and omits its hash and the
+`quantumSensitivity` finding.
 
 - [Pinned engine, byte-level cases](evidence/windows-native.json)
 - [Poll-quantum sensitivity on patched copies](evidence/windows-quantum.json)
