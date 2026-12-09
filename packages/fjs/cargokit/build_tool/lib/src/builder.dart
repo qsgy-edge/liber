@@ -147,7 +147,10 @@ class RustBuilder {
       environment.crateOptions.cargo[environment.configuration];
 
   String get _toolchain =>
-      toolchain ?? _buildOptions?.toolchain.name ?? 'stable';
+      toolchain ??
+      Platform.environment['CARGOKIT_RUST_TOOLCHAIN'] ??
+      _buildOptions?.toolchain.name ??
+      'stable';
 
   /// Returns the path of directory containing build artifacts.
   Future<String> build() async {
@@ -165,6 +168,7 @@ class RustBuilder {
         _toolchain,
         'cargo',
         'build',
+        if (Platform.environment['CI'] == 'true') '--locked',
         ...extraArgs,
         '--manifest-path',
         manifestPath,

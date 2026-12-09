@@ -731,6 +731,29 @@ void main() {
       },
     );
 
+    test('a failing search URL script stops before transport', () async {
+      final transport = _Pages({});
+      final pipeline = HtmlSourcePipeline(
+        _htmlSource(
+          'http://example.test',
+          searchUrl: "@js: throw new Error('FAILED_SEARCH_MARKER')",
+        ),
+        transport,
+      );
+
+      await expectLater(
+        pipeline.search('书'),
+        throwsA(
+          isA<SourceScriptError>().having(
+            (error) => error.message,
+            'message',
+            contains('FAILED_SEARCH_MARKER'),
+          ),
+        ),
+      );
+      expect(transport.requests, isEmpty);
+    });
+
     test(
       'the JSON pipeline returns its one book and reads no list rule',
       () async {
@@ -6492,10 +6515,7 @@ void main() {
               );
             case '/catalog/toc':
               request.response.statusCode = HttpStatus.temporaryRedirect;
-              request.response.headers.set(
-                HttpHeaders.locationHeader,
-                landed,
-              );
+              request.response.headers.set(HttpHeaders.locationHeader, landed);
             case '/redirect/landed':
             case bodyPath:
               request.response.write(
@@ -6510,9 +6530,7 @@ void main() {
         });
         final source = (json ? _jsonSource(origin) : _htmlSource(origin))
           ..['bookSourceName'] = 'Redirecting TOC';
-        final root = await Directory.systemTemp.createTemp(
-          'liber-empty-toc-',
-        );
+        final root = await Directory.systemTemp.createTemp('liber-empty-toc-');
         var workspace = await Workspace.open(root: root);
         addTearDown(() async {
           await workspace.close();
@@ -6605,8 +6623,7 @@ void main() {
             '$origin$toc$tail',
             contentTrace,
           ],
-          reason:
-              'the saved key and full input preserve the request behavior',
+          reason: 'the saved key and full input preserve the request behavior',
         );
       },
     );

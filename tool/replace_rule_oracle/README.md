@@ -159,13 +159,14 @@ requires the operator to confirm the on-device install prompt.
 ## Reproduction
 
 Nothing here re-verifies the recorded comparison: there is no committed golden.
-What this repository can run today is the product side and the two test files:
+The product side can be captured separately, and the product behavior can be
+checked directly:
 
 ```powershell
 # A dash explicitly requests product-only capture; all frozen rows stay not-run.
 dart run tool/replace_rule_oracle/compare.dart build/windows/x64/runner/Debug/fjs.dll `
   - C:/Temp/replace-17-product-only.json
-flutter test test/replace_rule_fixture_test.dart test/replace_rule_oracle_compare_test.dart
+flutter test test/content_processing_test.dart
 ```
 
 Re-verification against the frozen reader is a **device re-capture**: build the
@@ -211,23 +212,18 @@ form a golden.
 
 ## Committed evidence versus this corpus
 
-The committed report is evidence *for the corpus it names*, and
-`test/replace_rule_oracle_compare_test.dart` enforces that: the report's
-`fixtureId`, `comparisonBoundary`, `fixtureSha256` and row ids/order must equal
-the current `fixtures.json`, so a corpus edit that no report accompanies fails
-the suite. It is a **drift guard, not tamper evidence**: a corpus edit plus
-a lock-step re-pin of the report's `fixtureSha256` and rows passes it, so the
-recorded verdicts still have to be read. That bound is why the stale
-`deviceOracle` prose above is not edited in place.
+The committed report is evidence *for the corpus it names*. Its `fixtureId`,
+`comparisonBoundary`, `fixtureSha256` and row IDs/order identify the recorded
+`fixtures.json`. To verify current product behavior against the frozen reader,
+capture a fresh golden and run the comparator as described above.
 
 The corpus, golden and product pins this tool compares — `fixtureSha256`
 `61983626…`, `goldenSha256` `554bfade…` and the four `lib/source` entries of the
 report's `sourceHashes` — are hashes of the CRLF form of their bytes: this tool
 directory is not in `.gitattributes`'s `text eol=lf` list the way the other
 oracle corpora are, so the same content has two hashes depending on the
-checkout. The drift check and `compare.dart`'s own corpus pin hash the corpus
-that way, so one pin means the same corpus on an LF checkout and on the Windows
-one that produced the evidence.
+checkout. `compare.dart` normalizes the corpus to CRLF for this pin so it can be
+checked on either checkout.
 
 The rest of the recorded hashes are a mix, each taken from the bytes its
 producing tool read: `evidence/comparison.json` (`558aeab8…`, its LF bytes),

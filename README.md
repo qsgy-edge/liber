@@ -183,10 +183,10 @@ order, with the library hash, the script hashes, and every exit code. A Dart
 VM crash marker fails its row even when the process exited 0.
 
 CI keeps the three desktop gate runs and all five app builds. The additional
-Linux/macOS release build and runtime-limits harness run when `packages/fjs/`,
-`tool/runtime_limits_prototype/` or `.github/workflows/ci.yml` change, on
-manual runs, or when CI cannot establish the diff. A skipped harness is
-recorded as `not-run` in the job summary.
+Linux/macOS release build and runtime-limits harness run when the watched
+native runtime, gate runner, probe, or workflow inputs in
+`.github/workflows/ci.yml` change, on manual runs, or when CI cannot establish
+the diff. A skipped harness is recorded as `not-run` in the job summary.
 
 To measure a set of real sources against the current implementation without
 logging their headers or bodies:

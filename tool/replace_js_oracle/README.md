@@ -140,8 +140,7 @@ dart run tool/replace_js_oracle/compare.dart build/windows/x64/runner/Debug/fjs.
   tool/replace_js_oracle/evidence/android-17-os4.0.0.31/comparison.json
 # A dash requests product-only capture; all frozen rows stay not-run.
 dart run tool/replace_js_oracle/compare.dart build/windows/x64/runner/Debug/fjs.dll - product-only.json
-flutter test test/replace_js_corpus_test.dart test/replace_js_oracle_compare_test.dart `
-  test/replace_js_oracle_notice_test.dart
+flutter test test/content_processing_test.dart
 ```
 
 Comparator exits: 0 = compared with no undeclared failures (declared policy rows

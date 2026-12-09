@@ -562,6 +562,7 @@ void main() {
             StoreMessageCode.replaceRuleFailed,
             reason: template,
           );
+          expect(notices.single.arguments, ['净化', isNot(isEmpty)]);
           expect(disabled, isEmpty);
         }
       },
@@ -585,24 +586,54 @@ void main() {
       'a JavaScript replacement error keeps the text and is reported',
       () async {
         final notices = <StoreMessage>[];
-        final content = (await processing([
+        final disabled = <String>[];
+        final processor = processing(
+          [
+            rule(
+              pattern: '广告',
+              replacement: '@js:throw new Error("boom")',
+              ruleName: '出错 JS 规则',
+            ),
+          ],
+          onNotice: notices.add,
+          onRuleDisabled: (rule) async => disabled.add(rule.id),
+        );
+        final content = await processor.content('广告', chapterTitle: '第一章');
+        expect(content.text, '　　广告');
+        expect(disabled, isEmpty);
+        expect(notices.single.code, StoreMessageCode.replaceRuleFailed);
+        expect(notices.single.arguments, [
+          '出错 JS 规则',
+          startsWith('js: Error: boom'),
+        ]);
+      },
+    );
+
+    test('a JavaScript title error keeps the title and is reported', () async {
+      final notices = <StoreMessage>[];
+      final disabled = <String>[];
+      final processor = processing(
+        [
           rule(
             pattern: '广告',
             replacement: '@js:throw new Error("boom")',
-            ruleName: '出错 JS 规则',
+            ruleName: '出错标题规则',
+            scopeTitle: true,
+            scopeContent: false,
           ),
-        ], onNotice: notices.add).content('广告', chapterTitle: '第一章')).text;
-        expect(content, '　　广告');
-        expect(notices, hasLength(1));
-        expect(notices.single.code, StoreMessageCode.replaceRuleFailed);
-        expect(notices.single.arguments.first, '出错 JS 规则');
-        // The error argument carries the script's own message, where the rule
-        // path kept only the bare category before #89; the engine's stack frames
-        // stay part of the engine's message, as they already are on the login
-        // paths.
-        expect(notices.single.arguments[1], startsWith('js: Error: boom'));
-      },
-    );
+        ],
+        onNotice: notices.add,
+        onRuleDisabled: (rule) async => disabled.add(rule.id),
+      );
+
+      expect(await processor.displayTitle('广告'), '广告');
+      expect(disabled, isEmpty);
+      expect(notices.single.code, StoreMessageCode.replaceRuleFailed);
+      expect(notices.single.arguments, [
+        '出错标题规则',
+        startsWith('js: Error: boom'),
+      ]);
+    });
 
     test('cancellation keeps the text without reporting an error', () async {
       final cancellation = SourceCancellation()..cancel();

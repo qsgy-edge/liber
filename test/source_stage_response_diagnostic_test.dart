@@ -803,38 +803,32 @@ result;
         _requestSequence(site, ['/search']);
       });
 
-      for (final typed in [false, true]) {
-        test(
-          'hook-internal error stays catchable with typed check $typed',
-          () async {
-            final site = await _Site.start(json);
-            addTearDown(site.close);
-            final source = _source(json, site.origin);
-            final url =
-                '${site.origin}/unused,${jsonEncode({'js': 'throw new ReferenceError("SYNTHETIC-CAUGHT-FAILURE")'})}';
-            source['loginCheckJs'] =
-                '''
+      test('hook-internal ReferenceError stays typed and catchable', () async {
+        final site = await _Site.start(json);
+        addTearDown(site.close);
+        final source = _source(json, site.origin);
+        final url =
+            '${site.origin}/unused,${jsonEncode({'js': 'throw new ReferenceError("SYNTHETIC-CAUGHT-FAILURE")'})}';
+        source['loginCheckJs'] =
+            '''
 var caught = false;
 try { java.ajax(${jsonEncode(url)}); }
 catch (e) {
   caught = true;
-  ${typed ? 'if (!(e instanceof ReferenceError) || e.name !== "ReferenceError" || e.message !== "SYNTHETIC-CAUGHT-FAILURE") throw new Error("SYNTHETIC-WRONG-CAUGHT-TYPE: " + e);' : ''}
+  if (!(e instanceof ReferenceError) || e.name !== 'ReferenceError' || e.message !== 'SYNTHETIC-CAUGHT-FAILURE') {
+    throw new Error('SYNTHETIC-WRONG-CAUGHT-TYPE: ' + e);
+  }
 }
 if (!caught) throw new Error('SYNTHETIC-NOT-CATCHABLE');
 result;
 ''';
-            final result = await _outcome(
-              openBookSourcePipeline(
-                source,
-                _ObservedTransport(),
-              ).search('Book'),
-            );
-            expect(result.error, isNull);
-            expect(result.value as List<HtmlBook>, hasLength(1));
-            _requestSequence(site, ['/search']);
-          },
+        final result = await _outcome(
+          openBookSourcePipeline(source, _ObservedTransport()).search('Book'),
         );
-      }
+        expect(result.error, isNull);
+        expect(result.value as List<HtmlBook>, hasLength(1));
+        _requestSequence(site, ['/search']);
+      });
 
       test('cancellation during HTTP keeps the cancellation type', () async {
         final site = await _Site.start(json);

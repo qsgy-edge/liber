@@ -11,8 +11,7 @@ import 'dart:io';
 /// so the pair travels in the program as the DER each PEM wraps. That is the
 /// shape the WebView oracle already uses for its own certificates
 /// (`tool/webview_oracle/fixture.json` carries `certificateDerBase64` and
-/// `privateKeyPkcs8Base64`), and `tls_localhost_fixture_test.dart` pins both
-/// constants against the committed files so the copy cannot drift.
+/// `privateKeyPkcs8Base64`).
 const String localhostCertificateDer =
     'MIIDJzCCAg+gAwIBAgIUOCA/0a61YoH+3TMJQXYjmZuku70wDQYJKoZIhvcNAQELBQAwFDESMBAG'
     'A1UEAwwJbG9jYWxob3N0MCAXDTI2MDkxNzA5MTYxM1oYDzIxMjYwODI0MDkxNjEzWjAUMRIwEAYD'

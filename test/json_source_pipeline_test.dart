@@ -131,8 +131,10 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final paths = <String>[];
+      final sourceHeaders = <String?>[];
       server.listen((request) async {
         paths.add(request.uri.toString());
+        sourceHeaders.add(request.headers.value('x-source-fixture'));
         final body = switch (request.uri.path) {
           '/search' => {
             'items': [
@@ -150,7 +152,7 @@ void main() {
               {'label': '次章', 'href': '/text/109'},
             ],
           },
-          '/text/108' => {'body': '正文包含中文和 emoji 😀'},
+          '/text/108' => {'body': '正文包含中文和 emoji 😀\n第二行'},
           _ => {'error': 'Unexpected path'},
         };
         request.response.write(jsonEncode(body));
@@ -159,6 +161,7 @@ void main() {
       final source = <String, dynamic>{
         'bookSourceUrl': 'http://127.0.0.1:${server.port}',
         'searchUrl': '/search?key={{key}}&page={{page}}',
+        'header': '{"X-Source-Fixture":"declared"}',
         'ruleSearch': {
           'bookList': r'$.items',
           'name': r'$.name',
@@ -190,8 +193,9 @@ void main() {
       expect(book.url, hits.single.url);
       expect(chapters.map((chapter) => chapter.name), ['首章', '次章']);
       final body = await pipeline.chapter(chapters.first);
-      expect(body.text, '正文包含中文和 emoji 😀');
+      expect(body.text, '正文包含中文和 emoji 😀\n　　第二行');
 
+      expect(sourceHeaders, ['declared', 'declared', 'declared', 'declared']);
       expect(paths.skip(1), ['/details/73', '/chapters/95', '/text/108']);
       // The frozen runtime substitutes `{{key}}` raw and only then re-encodes
       // the query, so a keyword `&` splits the query exactly as it does there:
