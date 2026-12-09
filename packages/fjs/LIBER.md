@@ -55,10 +55,12 @@ remaining AnalyzeUrl options are not implemented. No full shared-scope or
 frozen-oracle compatibility claim follows from the shared gate list: the state
 differential records one row the one execution model cannot reproduce
 (`firstCompletesWhileSecondHeld` — see
-`docs/compatibility/book-source-differential-contract.md` and ADR 0009), and the
-limits rows are per-platform, currently executed on Windows only. Windows runs the
-full list; Linux and macOS run it in CI; Android and iOS cross-build the native
-library and their runtime rows stay `not-run`.
+`docs/compatibility/book-source-differential-contract.md` and ADR 0009).
+Windows runs the shared gate list locally and in CI; Linux and macOS run the
+shared gates in CI and run the release runtime-limits harness when watched
+runtime inputs change (with the three-way poll-quantum comparison gated on its
+own QuickJS/build/probe inputs). Android and iOS build the app (cross-building
+the native library through Cargokit) and their runtime rows stay `not-run`.
 
 `liber_html/` is a Liber crate inside the same native build: the frozen HTML rule
 adapter (a port of jsoup 1.16.2's selector engine over `html5ever`, plus Legado's
@@ -86,7 +88,10 @@ with the decision in ADR 0010.
 
 Build through the package's existing cargokit integration when building Flutter.
 Cargokit defaults `CARGO_BUILD_BUILD_DIR` to `{cargo-cache-home}/liber/build`,
-and CI uses and caches the same directory. Rust intermediates are shared across
+and CI uses and caches the same directory. `CARGOKIT_RUST_TOOLCHAIN` overrides
+Cargokit's default `stable` toolchain (CI sets it to match `rust-toolchain.toml`
+so Flutter builds reuse the same compiled artifacts), and `CI=true` passes
+`--locked` to Cargo. Rust intermediates are shared across
 worktrees and Flutter harnesses; final libraries stay in each build's existing
 target directory. An explicit `CARGO_BUILD_BUILD_DIR` overrides the default.
 Concurrent builds using the shared directory wait for Cargo's build lock.

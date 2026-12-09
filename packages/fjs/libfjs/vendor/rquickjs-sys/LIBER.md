@@ -40,7 +40,7 @@ runtime's stack fields are never saved. Nothing in this directory reads or write
 QuickJS private layout.
 
 The Cargo Git-source patch in libfjs selects this local sys crate for all
-rquickjs users, including llrt. Verify with:
+rquickjs users. Verify with:
 
 ```text
 cargo tree --manifest-path packages/fjs/libfjs/Cargo.toml -i rquickjs-sys --offline --depth 1
@@ -52,8 +52,9 @@ from the unpatched sources.
 
 The runtime is exercised on Windows, Linux and macOS through the shared gate list
 in `tool/ci_runtime.py` and the limits harness in
-`tool/runtime_limits_prototype/`; Android and iOS cross-build the native library
-only. When updating rquickjs/QuickJS, re-check the poll-quantum defines this
+`tool/runtime_limits_prototype/`; Android and iOS build the app (cross-building
+the native library through Cargokit) and their runtime rows stay `not-run`. When
+updating rquickjs/QuickJS, re-check the poll-quantum defines this
 build script patches and rerun the state, nested, cancellation, GC-pressure and
 lifecycle gates. Do not modify the Cargo cache or silently move the dependency
 revision.
