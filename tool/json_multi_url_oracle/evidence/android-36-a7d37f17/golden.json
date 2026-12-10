@@ -1876,7 +1876,7 @@
     "provider": "com.google.firebase.provider.FirebaseInitProvider"
   },
   "fixtureId": "JSON-MULTI-URL-01",
-  "harnessApkSha256": "c00c6fc1b55a82b1b08942003a0612c1db08c81e3874bc9db934bb6bbe876d71",
+  "harnessApkSha256": "625c54dd99e2053dfa730aad17fb7931d559b00bbb16a4fd399d9afbde2003e4",
   "hostInitialization": {
     "applicationAttached": false,
     "applicationClass": "io.legado.app.App",

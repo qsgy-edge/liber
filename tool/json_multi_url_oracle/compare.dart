@@ -409,15 +409,16 @@ void _validateManifest(
 List<_Json> _validateReport(
   _Json report,
   List<_Case> cases, {
-  required String platform,
   required String corpusHash,
-  required _Json manifest,
+  _Json? referenceManifest,
 }) {
-  final path = platform == 'android' ? 'golden' : 'windows';
+  // Input role comes from the CLI slot, not from the platform: the product can
+  // run on Android too. Only a golden is bound to a reference manifest.
+  final path = referenceManifest == null ? 'destination' : 'golden';
   _identity(report, path);
-  _pin(report, 'platform', platform, path);
   _pin(report, 'corpusSha256', corpusHash, path);
-  if (platform == 'android') {
+  if (referenceManifest != null) {
+    _pin(report, 'platform', 'android', path);
     _pin(report, 'promotable', true, path);
     // The promoted projection may omit these raw-capture fields; if present,
     // they must not contradict its positive, completed role.
@@ -429,8 +430,13 @@ List<_Json> _validateReport(
       if (report.containsKey(key)) _pin(report, key, value, path);
     }
     _referencePins(report, path);
-    _pin(report, 'harnessApkSha256', manifest['harnessApkSha256'], path);
-    _pin(report, 'fingerprint', manifest['fingerprint'], path);
+    _pin(
+      report,
+      'harnessApkSha256',
+      referenceManifest['harnessApkSha256'],
+      path,
+    );
+    _pin(report, 'fingerprint', referenceManifest['fingerprint'], path);
     final minThreads = cases.fold(
       1,
       (min, fixture) =>
@@ -438,7 +444,26 @@ List<_Json> _validateReport(
     );
     _integer(report['threadCount'], '$path.threadCount', min: minThreads);
   } else {
+    _require(
+      const {'windows', 'linux', 'android'}.contains(report['platform']),
+      '$path.platform',
+      'expected windows, linux or android',
+    );
     _hash(report['fjsSha256'], '$path.fjsSha256');
+    for (final key in [
+      'baselineCommit',
+      'targetPackage',
+      'targetApkSha256',
+      'harnessApkSha256',
+      'fingerprint',
+      'promotable',
+      'completed',
+      'fatal',
+      'drop',
+      'threadCount',
+    ]) {
+      _require(!report.containsKey(key), '$path.$key', 'reference-only field');
+    }
   }
   final cleanup = _object(report['cleanup'], '$path.cleanup');
   _boolean(cleanup['ok'], '$path.cleanup.ok');
@@ -750,7 +775,7 @@ void main(List<String> args) {
   if (args.length != 5) {
     stderr.writeln(
       'Usage: dart run tool/json_multi_url_oracle/compare.dart '
-      '<fixtures.json> <golden.json> <manifest.json> <windows.json> <report.json>',
+      '<fixtures.json> <golden.json> <manifest.json> <destination.json> <report.json>',
     );
     exitCode = 2;
     return;
@@ -759,7 +784,7 @@ void main(List<String> args) {
     final corpus = _readArtifact(args[0], 'fixtures');
     final golden = _readArtifact(args[1], 'golden');
     final manifest = _readArtifact(args[2], 'manifest');
-    final windows = _readArtifact(args[3], 'windows');
+    final destination = _readArtifact(args[3], 'destination');
     final cases = _validateCorpus(corpus.data);
     _validateManifest(
       manifest.data,
@@ -770,23 +795,20 @@ void main(List<String> args) {
     final frozenRows = _validateReport(
       golden.data,
       cases,
-      platform: 'android',
       corpusHash: corpus.hash,
-      manifest: manifest.data,
+      referenceManifest: manifest.data,
     );
     _validateGolden(golden.data, cases, frozenRows);
     final liberRows = _validateReport(
-      windows.data,
+      destination.data,
       cases,
-      platform: 'windows',
       corpusHash: corpus.hash,
-      manifest: manifest.data,
     );
     final rows = [
       for (final (i, fixture) in cases.indexed)
         _compareCase(fixture, frozenRows[i], liberRows[i]),
     ];
-    final run = _runDifferences(windows.data);
+    final run = _runDifferences(destination.data);
     final counts = {
       for (final status in ['pass', 'notCompared', 'fail'])
         status: rows.where((row) => row['status'] == status).length,
@@ -799,21 +821,24 @@ void main(List<String> args) {
       'corpusSha256': corpus.hash,
       'goldenSha256': golden.hash,
       'manifestSha256': manifest.hash,
-      'windowsSha256': windows.hash,
-      'fjsSha256': windows.data['fjsSha256'],
+      'destinationPlatform': destination.data['platform'],
+      'destinationSha256': destination.hash,
+      if (destination.data['platform'] == 'windows')
+        'windowsSha256': destination.hash,
+      'fjsSha256': destination.data['fjsSha256'],
       'comparisonBoundary': {
         'headers':
             'Only $_fixtureHeader is set by the Book Source. Other request headers '
             'are HTTP client defaults or transport/framing metadata (e.g. User-Agent, '
             'Host, Content-Length, Accept-Encoding and Connection); Android OkHttp and '
-            'Windows dart:io need not emit them identically. Raw headers are retained in traces.',
+            'Liber dart:io need not emit them identically. Raw headers are retained in traces.',
         'scheduling':
             'Golden requests are canonicalized only within the declared cohort tail; '
             'Android raw arrivals are in the two raw positive captures. sendOrder and '
             'inFlightPeak are measured at replay; client dispatch has no independent probe. '
             'No cohort membership, count, prefix or stage value is exempt.',
         'externalPins':
-            'Android APKs, raw captures and the Windows FJS binary are not CLI inputs. '
+            'Android APKs, raw captures and the destination FJS library are not CLI inputs. '
             'Their hashes are recorded pins, not rehashed here.',
       },
       'status': fail
@@ -826,7 +851,7 @@ void main(List<String> args) {
       'differences': run.items,
       if (run.items.isNotEmpty) ...{
         'frozenRun': golden.data,
-        'liberRun': windows.data,
+        'liberRun': destination.data,
       },
     };
     File(args[4]).writeAsStringSync(

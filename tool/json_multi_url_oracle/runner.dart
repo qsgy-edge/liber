@@ -197,18 +197,38 @@ Future<Map<String, Object?>> _runCase(Map fixture) async {
 }
 
 Future<void> main(List<String> args) async {
-  if (args.length != 3) {
+  const platformOption = '--platform=';
+  const platforms = {'windows', 'linux', 'android'};
+  final platform = Platform.operatingSystem;
+  final positional = <String>[];
+  String? expectedPlatform;
+  for (final arg in args) {
+    if (arg.startsWith(platformOption) && expectedPlatform == null) {
+      expectedPlatform = arg.substring(platformOption.length);
+    } else if (arg.startsWith('--')) {
+      stderr.writeln('Unknown or repeated option: $arg');
+      exitCode = 64;
+      return;
+    } else {
+      positional.add(arg);
+    }
+  }
+  if (positional.length != 3 ||
+      !platforms.contains(platform) ||
+      (expectedPlatform != null && expectedPlatform != platform)) {
     stderr.writeln(
-      'Usage: runner.dart <fjs.dll> <fixtures.json> <output.json>',
+      'Usage: runner.dart [--platform=windows|linux|android] '
+      '<FJS library> <fixtures.json> <output.json> '
+      '(--platform must match the running platform: $platform)',
     );
     exitCode = 64;
     return;
   }
-  final output = <String, Object?>{'schemaVersion': 1, 'platform': 'windows'};
+  final output = <String, Object?>{'schemaVersion': 1, 'platform': platform};
   final cases = <Map<String, Object?>>[];
   var bridgeClosed = false;
   try {
-    final bytes = await File(args[1]).readAsBytes();
+    final bytes = await File(positional[1]).readAsBytes();
     final corpus = jsonDecode(utf8.decode(bytes)) as Map;
     if (bytes.contains(13) ||
         corpus['schemaVersion'] != 1 ||
@@ -216,14 +236,14 @@ Future<void> main(List<String> args) async {
         corpus['origin'] != _origin) {
       throw const FormatException('Unsupported corpus identity, EOL or origin');
     }
-    final dll = File(args[0]).absolute;
+    final library = File(positional[0]).absolute;
     output.addAll({
       'fixtureId': corpus['fixtureId'],
       'corpusSha256': sha256.convert(bytes).toString(),
-      'fjsSha256': sha256.convert(await dll.readAsBytes()).toString(),
+      'fjsSha256': sha256.convert(await library.readAsBytes()).toString(),
     });
     try {
-      await NativeLibrary.initialize(libraryPath: dll.path);
+      await NativeLibrary.initialize(libraryPath: library.path);
       for (final fixture in (corpus['cases'] as List).cast<Map>()) {
         final result = await _runCase(fixture);
         cases.add(result);
@@ -248,6 +268,6 @@ Future<void> main(List<String> args) async {
     'persistentStore': 'not-opened',
   };
   await File(
-    args[2],
+    positional[2],
   ).writeAsString('${const JsonEncoder.withIndent('  ').convert(output)}\n');
 }

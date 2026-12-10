@@ -59,6 +59,7 @@ Copy-Item "$PSScriptRoot/../auth_session/fixtures.json" "$OutputDirectory/assets
 # The selected-reference AUTH-SESSION-01 corpus travels beside it: the fixed
 # SelectedAuthSessionOracle entry serves it, pinning its hash and selected target.
 Copy-Item "$PSScriptRoot/../auth_session/fixtures-selected.json" "$OutputDirectory/assets/auth-session-fixtures-selected.json"
+Copy-Item "$PSScriptRoot/../auth_session/fixtures-selected-wv159.json" "$OutputDirectory/assets/auth-session-fixtures-selected-wv159.json"
 # The #137 HTTP-BOUNDARY-01 corpus is served by HttpBoundaryOracle from the target
 # process; its report pins both the raw asset hash and the LF-normalised hash.
 Copy-Item "$PSScriptRoot/../http_boundary/fixtures.json" "$OutputDirectory/assets/http-boundary-fixtures.json"

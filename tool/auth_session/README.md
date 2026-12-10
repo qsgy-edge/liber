@@ -24,6 +24,17 @@ The controller owns native capture and provider revalidation; this declaration
 is not an executed selected capture. See `consumer.md` for the selected product
 and comparison commands.
 
+`fixtures-selected-wv159.json` is selected corpus v3, with the same target and
+case graph. It separately pins `com.google.android.webview` `159.0.8154.33`,
+build `815403313` and the current APK signer certificate SHA-256. The selected
+instrumentation accepts `-e corpus selected-wv159` on **both** phases; pass
+`--corpus=tool/auth_session/fixtures-selected-wv159.json` to the runner and
+comparator. The controller handoff's `device.provider` includes `versionCode`
+and `signerSha256` as well as `package` and `version`. The `selected` selector
+still uses v2. V3 verifies the framework candidate before `CookieManager`
+initialization, then verifies the loaded provider and its own `PathUtils`
+paths before the frozen cookie removal runs.
+
 ## Corpus shape
 
 | Item | Value |

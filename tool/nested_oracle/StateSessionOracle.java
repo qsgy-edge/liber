@@ -127,9 +127,16 @@ public class StateSessionOracle extends Instrumentation {
     @Override
     public Application newApplication(ClassLoader cl, String name, Context context)
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        boolean selected = selectedCorpus();
         scratch = new ScratchContext(context, SCRATCH_ROOT_NAME, PREFERENCE_PREFIX,
-            selectedCorpus());
+            selected, selected);
         return super.newApplication(cl, Application.class.getName(), scratch);
+    }
+
+    @Override
+    public boolean onException(Object object, Throwable error) {
+        return (scratch != null && scratch.handleFirebaseStartupException(object, error))
+            || super.onException(object, error);
     }
 
     // The instrumentation entry fixes both target and corpus; extras cannot retarget it.
@@ -220,6 +227,9 @@ public class StateSessionOracle extends Instrumentation {
             // Storage: a fresh owned root for the seed, the validated owned root for the
             // restart. Both are settled before the room database is opened.
             scratch.bind(phase, identity);
+            if (selectedCorpus()) {
+                report.put("firebaseStartupContainment", scratch.firebaseStartupReceipt());
+            }
             report.put("isolation", checkIsolation());
             log("isolation ok");
             // The selected reference needs the host wrapper registry its own App

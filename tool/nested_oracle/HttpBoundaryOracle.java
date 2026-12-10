@@ -180,13 +180,20 @@ public class HttpBoundaryOracle extends Instrumentation {
     @Override
     public Application newApplication(ClassLoader cl, String name, Context context)
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        boolean selected = selectedCorpus();
         scratch = new StateSessionOracle.ScratchContext(context, SCRATCH_ROOT_NAME,
-            PREFERENCE_PREFIX, selectedCorpus());
+            PREFERENCE_PREFIX, selected, selected);
         // A storage-only Application over the bound scratch context: frozen App.onCreate
         // (crash handler, file logging, Cronet, DefaultData, freeze monitor, LiveEventBus,
         // URL factory) never runs. No WebView API and no data-directory suffix is touched
         // anywhere in this collector.
         return super.newApplication(cl, Application.class.getName(), scratch);
+    }
+
+    @Override
+    public boolean onException(Object object, Throwable error) {
+        return (scratch != null && scratch.handleFirebaseStartupException(object, error))
+            || super.onException(object, error);
     }
 
     @Override
@@ -252,6 +259,9 @@ public class HttpBoundaryOracle extends Instrumentation {
             parseNegative();
             identity = measureIdentity(corpusBytes);
             scratch.bind("seed", identity);
+            if (selectedCorpus()) {
+                report.put("firebaseStartupContainment", scratch.firebaseStartupReceipt());
+            }
             isolation = checkIsolation();
             // Selected startup must have contained the provider before binding or source work.
             if (selectedCorpus()) {

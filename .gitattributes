@@ -94,5 +94,6 @@ tool/result_field_oracle/chapter-identity-fixtures-selected.json text eol=lf
 tool/result_field_oracle/reader-followthrough-fixtures-selected.json text eol=lf
 tool/result_field_oracle/reader-json-replace-fixtures-selected.json text eol=lf
 tool/result_field_oracle/reader-title-lifecycle-fixtures-selected.json text eol=lf
+tool/auth_session/fixtures-selected-wv159.json text eol=lf
 tool/json_multi_url_oracle/** text eol=lf
 tool/nested_oracle/SelectedJsonMultiUrlOracle.java text eol=lf

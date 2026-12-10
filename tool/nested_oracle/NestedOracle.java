@@ -63,12 +63,18 @@ public class NestedOracle extends Instrumentation {
         // The process Application is the storage-only stub; the real App lifecycle
         // never runs. HostRuntimeInit later creates one unattached initializer instance.
         scratch = new StateSessionOracle.ScratchContext(context, SCRATCH_ROOT_NAME,
-            PREFERENCE_PREFIX, true);
+            PREFERENCE_PREFIX, true, true);
         return super.newApplication(cl, Application.class.getName(), scratch);
     }
 
     final boolean handleShortcutException(Object object, Throwable error) {
         return scratch != null && scratch.handleShortcutException(object, error);
+    }
+
+    @Override
+    public boolean onException(Object object, Throwable error) {
+        return (scratch != null && scratch.handleFirebaseStartupException(object, error))
+            || super.onException(object, error);
     }
 
     @Override
@@ -227,6 +233,7 @@ public class NestedOracle extends Instrumentation {
                 report.put("startupContainment", scratch.shortcutReceipt());
                 stage = "binding";
                 scratch.bindRun(identity);
+                report.put("firebaseStartupContainment", scratch.firebaseStartupReceipt());
                 loader = getTargetContext().getClassLoader();
                 report.put("isolation", checkScratchRouting());
                 stage = "hostInitialization";

@@ -3,20 +3,20 @@
   "corpusSha256": "e0c0d2026976b6cc84bfbf04339fe0483fd6fb51092e2371cb4f74984498f3a4",
   "fingerprint": "Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys",
   "fixtureId": "JSON-MULTI-URL-01",
-  "goldenSha256": "6845419ca1ac82b5bbb43eb35ebe69107ac310b042e70bab73b15401bf75f29a",
-  "harnessApkSha256": "c00c6fc1b55a82b1b08942003a0612c1db08c81e3874bc9db934bb6bbe876d71",
+  "goldenSha256": "2813a90c98bc71724997e1124044b9352b033050f93ca8d915eecd8a789b0f3a",
+  "harnessApkSha256": "625c54dd99e2053dfa730aad17fb7931d559b00bbb16a4fd399d9afbde2003e4",
   "harnessSources": {
     "tool/json_multi_url_oracle/capture.py": "d1141fcad0d0d9813113aacba1a5831655b442f3a6ca9d262c7789eb4ea29173",
     "tool/nested_oracle/AndroidManifest.xml": "b6de3e4123e8af8facd11f0c2fde9ca749d4813a44256a6111645b26ee2114e9",
     "tool/nested_oracle/HostRuntimeInit.java": "b2cc43a5029120225ca0a8a76ce4f92c30f300977ca5a38ed98bf54f62b3a4d2",
-    "tool/nested_oracle/NestedOracle.java": "4cfee2249f44c8d7cbe77d28190a341dd71536843146467495ecfe7536180623",
+    "tool/nested_oracle/NestedOracle.java": "25c1b78cda73c5a9130ec26f08ff1c1fef907ab642a2b5a0990b555db4096e62",
     "tool/nested_oracle/SelectedJsonMultiUrlOracle.java": "9ecd74fddbab74d373a4e4a2cf2931bc539591e20269d59480d3b406aa859d7d",
     "tool/nested_oracle/ShortcutStartupGuard.java": "6a8a282e950593f4d471b7e25f7b686ffb962ab6a6bdf258167236ff96ef679f",
-    "tool/nested_oracle/StateSessionOracle.java": "2bcca5acfd3381bf572685df1d145191ec75d6ce041c2de88faac6470a7e8bef",
-    "tool/nested_oracle/build.ps1": "0f5bfce337161df39a50c47a6e6f52312025cbd6eb7bd3607c9156669f35113a"
+    "tool/nested_oracle/StateSessionOracle.java": "3f7c0f5573bd088764f161a3b4d22ffdeb3e1b92bacc8f2ddbc1d03370f9a189",
+    "tool/nested_oracle/build.ps1": "83a1a121b11ea8f005d4fa2412fe640297c7d451e97d973ebe483ed2c3268683"
   },
   "negative": {
-    "captureSha256": "9d75320f3870f91caf93fb9814414a5d5ace027c3a0fa1aff5bfc49b40474845",
+    "captureSha256": "c90ad1dc969cd05ad4ffccdebf9442bc3abd76e37d7203f66b201a87b2cf249f",
     "drop": "toc-empty-list/root",
     "promotable": false,
     "unmatchedRequests": [
@@ -24,8 +24,8 @@
     ]
   },
   "positiveCaptureSha256": [
-    "d0b8b1604b69f1e277c8299439deb85b409e7cf000b7cca46e4d76b4eb0c09d9",
-    "40aa4c1ebe0fcfd5cb44db6160bcef5750f78d0be57a7fc7d326d3e6953b5040"
+    "d3a254b5f8758721d7abaef6794c4af9602380d4314b21e7a6af7a5c36c619ae",
+    "1181cb9d95f76f24805610d9b8a3c264b6247d8e48895e4f9d35ac0f57b9114d"
   ],
   "schemaVersion": 1,
   "targetApkSha256": "593cc00c7d588e78cc32775d85aeb4d05957c6fd56f4ba942096753e8a5283b5",

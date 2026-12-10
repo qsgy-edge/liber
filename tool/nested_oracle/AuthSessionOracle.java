@@ -5,6 +5,8 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -78,6 +80,7 @@ public class AuthSessionOracle extends Instrumentation {
     private static final String ASSET = "auth-session-fixtures.json";
     /** The selected-reference corpus: bound to `a7d37f1` and its instrumentable build. */
     private static final String ASSET_SELECTED = "auth-session-fixtures-selected.json";
+    private static final String ASSET_SELECTED_WV159 = "auth-session-fixtures-selected-wv159.json";
     private static final String STREAM_KEY = "AUTH_SESSION_ORACLE_BASE64";
     /** SourceLoginDialog's own invocation tail, reproduced verbatim. */
     private static final String LOGIN_INVOCATION =
@@ -127,8 +130,9 @@ public class AuthSessionOracle extends Instrumentation {
     @Override
     public Application newApplication(ClassLoader cl, String name, Context context)
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        boolean selected = selectedCorpus();
         scratch = new StateSessionOracle.ScratchContext(context, SCRATCH_ROOT_NAME,
-            PREFERENCE_PREFIX, selectedCorpus());
+            PREFERENCE_PREFIX, selected, selected);
         // This is the earliest process point available to instrumentation: before
         // LoadedApk finishes makeApplication, before any ContentProvider and before the
         // frozen Application.onCreate. The API only stores a pre-init suffix; it does not
@@ -148,17 +152,28 @@ public class AuthSessionOracle extends Instrumentation {
     }
 
     @Override
+    public boolean onException(Object object, Throwable error) {
+        return (scratch != null && scratch.handleFirebaseStartupException(object, error))
+            || super.onException(object, error);
+    }
+
+    @Override
     public void onCreate(Bundle args) {
         super.onCreate(args);
         if (args != null) phase = args.getString("phase");
         String requested = args == null ? null : args.getString("corpus");
-        if (requested != null && (!selectedCorpus() || !"selected".equals(requested))) {
+        if (selectedCorpus() && "selected-wv159".equals(requested)) {
+            asset = ASSET_SELECTED_WV159;
+        } else if (selectedCorpus() && (requested == null || "selected".equals(requested))) {
+            asset = ASSET_SELECTED;
+        } else if (!selectedCorpus() && requested == null) {
+            asset = ASSET;
+        } else {
             Bundle status = new Bundle();
             status.putString("stream", "Wrong instrumentation entry or corpus; refusing.\n");
             finish(1, status);
             return;
         }
-        asset = selectedCorpus() ? ASSET_SELECTED : ASSET;
         log("onCreate phase=" + phase + " corpus=" + asset);
         new Handler(Looper.getMainLooper()).post(() -> {
             log("main looper reached; starting the worker thread");
@@ -223,6 +238,9 @@ public class AuthSessionOracle extends Instrumentation {
                 .put("identity", identity);
 
             scratch.bind(phase, identity);
+            if (selectedCorpus()) {
+                report.put("firebaseStartupContainment", scratch.firebaseStartupReceipt());
+            }
             report.put("isolation", checkIsolation());
             log("isolation ok");
             // Selected startup must have contained the provider before binding or source work.
@@ -1141,6 +1159,16 @@ public class AuthSessionOracle extends Instrumentation {
                 .put("cache", resolvedCache.getCanonicalPath())
                 .put("textures", resolvedTextures.getCanonicalPath()))
             .put("realProfileBefore", realBefore);
+        JSONObject expectedProvider = corpus.getJSONObject("webViewProvider");
+        boolean pinSigner = ASSET_SELECTED_WV159.equals(asset);
+        PackageInfo candidate = null;
+        if (pinSigner) {
+            // Before initialization this is the framework's chosen candidate.
+            candidate = WebView.getCurrentWebViewPackage();
+            requireProvider(candidate, expectedProvider);
+            receipt.put("candidateProvider", providerIdentity(candidate)
+                .put("signerSha256", verifyProviderSigner(candidate, expectedProvider)));
+        }
         CookieManager manager;
         try {
             manager = CookieManager.getInstance();
@@ -1149,25 +1177,18 @@ public class AuthSessionOracle extends Instrumentation {
             throw new IllegalStateException("WebView provider initialization failed: "
                 + describe(error));
         }
+        // After initialization the framework returns the actually loaded package.
         PackageInfo provider = WebView.getCurrentWebViewPackage();
-        if (provider == null) {
-            receipt.put("failure", "WebView.getCurrentWebViewPackage() returned null");
-            throw new IllegalStateException("WebView provider identity is unavailable");
+        requireProvider(provider, expectedProvider);
+        JSONObject measuredProvider = providerIdentity(provider)
+            .put("source", expectedProvider.optString("source", ""));
+        if (pinSigner) {
+            if (!providerSource(candidate).equals(providerSource(provider))) {
+                throw new IllegalStateException("WebView provider changed during initialization");
+            }
+            measuredProvider.put("signerSha256", verifyProviderSigner(provider, expectedProvider));
         }
-        JSONObject expectedProvider = corpus.getJSONObject("webViewProvider");
-        if (!expectedProvider.getString("package").equals(provider.packageName)
-                || !expectedProvider.getString("versionName").equals(provider.versionName)) {
-            receipt.put("failure", "provider is " + provider.packageName + " "
-                + provider.versionName + ", corpus pins " + expectedProvider);
-            throw new IllegalStateException("WebView provider identity is not the corpus pin: "
-                + provider.packageName + " " + provider.versionName);
-        }
-        receipt.put("provider", new JSONObject()
-            .put("package", provider.packageName)
-            .put("versionName", provider.versionName)
-            .put("versionCode", provider.getLongVersionCode())
-            .put("source", expectedProvider.optString("source", "")))
-            .put("providerClass", manager.getClass().getName());
+        receipt.put("provider", measuredProvider).put("providerClass", manager.getClass().getName());
         JSONObject actual = providerPaths(manager.getClass().getClassLoader());
         receipt.put("actual", actual);
         if (!samePath(actual.getString("data"), computedData)
@@ -1191,6 +1212,56 @@ public class AuthSessionOracle extends Instrumentation {
         receipt.put("pathSource", "org.chromium.base.PathUtils via provider classloader");
         webViewReceipt = receipt;
         return receipt;
+    }
+
+    private static JSONObject providerIdentity(PackageInfo provider) throws JSONException {
+        return new JSONObject()
+            .put("package", provider.packageName)
+            .put("versionName", provider.versionName)
+            .put("versionCode", provider.getLongVersionCode());
+    }
+
+    private static void requireProvider(PackageInfo provider, JSONObject pin) throws Exception {
+        if (provider == null) {
+            throw new IllegalStateException("WebView provider identity is unavailable");
+        }
+        if (!pin.getString("package").equals(provider.packageName)
+                || !pin.getString("versionName").equals(provider.versionName)
+                || (pin.has("versionCode")
+                    && pin.getLong("versionCode") != provider.getLongVersionCode())) {
+            throw new IllegalStateException("WebView provider identity is not the corpus pin: "
+                + provider.packageName + " " + provider.versionName + " ("
+                + provider.getLongVersionCode() + ")");
+        }
+    }
+
+    private static String providerSource(PackageInfo provider) {
+        if (provider.applicationInfo == null || provider.applicationInfo.sourceDir == null
+                || provider.applicationInfo.sourceDir.isEmpty()) {
+            throw new IllegalStateException("WebView provider APK path is unavailable");
+        }
+        return provider.applicationInfo.sourceDir;
+    }
+
+    private String verifyProviderSigner(PackageInfo provider, JSONObject pin) throws Exception {
+        // WebView's PackageInfo need not contain certificates. Look up the current
+        // signer for the same installed APK, never a past signer in its lineage.
+        PackageInfo installed = getTargetContext().getPackageManager().getPackageInfo(
+            provider.packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+        requireProvider(installed, pin);
+        if (!providerSource(provider).equals(providerSource(installed))
+                || installed.signingInfo == null) {
+            throw new IllegalStateException("WebView signer lookup did not identify the provider APK");
+        }
+        Signature[] signers = installed.signingInfo.getApkContentsSigners();
+        if (signers == null || signers.length != 1) {
+            throw new IllegalStateException("WebView provider does not have exactly one APK signer");
+        }
+        String measured = sha256(signers[0].toByteArray());
+        if (!pin.getString("signerSha256").equals(measured)) {
+            throw new IllegalStateException("WebView current signer differs from the corpus pin");
+        }
+        return measured;
     }
 
     private JSONObject inspectAndroidXConfig(ClassLoader appLoader) throws Exception {
@@ -1637,6 +1708,20 @@ public class AuthSessionOracle extends Instrumentation {
         if (provider.getString("package").isEmpty()
                 || provider.getString("versionName").isEmpty()) {
             throw new IllegalStateException("corpus pins no WebView provider");
+        }
+        boolean pinSigner = ASSET_SELECTED_WV159.equals(asset);
+        if (pinSigner != (corpus.getInt("corpusVersion") == 3)
+                || pinSigner != provider.has("versionCode")
+                || pinSigner != provider.has("signerSha256")) {
+            throw new IllegalStateException("corpus version, asset and WebView pin disagree");
+        }
+        if (pinSigner) {
+            Object code = provider.get("versionCode");
+            Object signer = provider.get("signerSha256");
+            if (!(code instanceof Integer || code instanceof Long) || ((Number) code).longValue() <= 0
+                    || !(signer instanceof String) || !((String) signer).matches("[0-9a-f]{64}")) {
+                throw new IllegalStateException("invalid WebView build or current signer pin");
+            }
         }
         JSONArray origins = new JSONArray();
         JSONArray originKeys = new JSONArray();

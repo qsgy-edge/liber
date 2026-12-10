@@ -107,6 +107,16 @@ void main() {
     limiter = SourceRateLimiter(clock: clock.read, wait: clock.wait);
   });
 
+  test('nowMillis reads the clock used by admission records', () async {
+    clock.now = 40;
+    expect(limiter.nowMillis(), 40);
+    final record = await limiter.acquire('a', '1000');
+    expect(record!.time, limiter.nowMillis());
+    clock.now += 25;
+    expect(limiter.nowMillis(), 65);
+    expect(record.time, 40);
+  });
+
   test('the rate records are keyed by source', () async {
     await limiter.acquire('https://a.test/book', '1000');
     await limiter.acquire('https://b.test/book', '1000');

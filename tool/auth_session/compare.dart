@@ -472,6 +472,48 @@ void _checkGoldenWebView(
       provider['versionName'] != pinned['versionName']) {
     throw FormatException('$goldenPath initialised another WebView provider');
   }
+  final signedProfile = corpus['corpusVersion'] == 3;
+  if (signedProfile != pinned.containsKey('versionCode') ||
+      signedProfile != pinned.containsKey('signerSha256')) {
+    throw const FormatException('corpus version and WebView pin disagree');
+  }
+  if (signedProfile) {
+    final code = pinned['versionCode'];
+    if (code is! int || code <= 0 || !_isSha256(pinned['signerSha256'])) {
+      throw const FormatException(
+        'invalid WebView build or current signer pin',
+      );
+    }
+    final candidate = _object(
+      preflight['candidateProvider'],
+      '$goldenPath candidateProvider',
+    );
+    for (final (role, measured) in [
+      ('candidate', candidate),
+      ('loaded', provider),
+    ]) {
+      if (measured['package'] != pinned['package'] ||
+          measured['versionName'] != pinned['versionName'] ||
+          measured['versionCode'] is! int ||
+          measured['versionCode'] != code ||
+          measured['signerSha256'] != pinned['signerSha256']) {
+        throw FormatException(
+          '$goldenPath $role WebView identity differs from the pin',
+        );
+      }
+    }
+    final firebase = _object(
+      golden['firebaseStartupContainment'],
+      '$goldenPath firebaseStartupContainment',
+    );
+    if (firebase['provider'] !=
+            'com.google.firebase.provider.FirebaseInitProvider' ||
+        firebase['intercepted'] != 1 ||
+        firebase['handled'] != true ||
+        firebase['beforeBinding'] != true) {
+      throw FormatException('$goldenPath did not contain Firebase startup');
+    }
+  }
   final computed = _object(preflight['computed'], '$goldenPath computed paths');
   final actual = _object(preflight['actual'], '$goldenPath actual paths');
   for (final key in ['data', 'cache', 'textures']) {
@@ -558,7 +600,11 @@ void _checkHandoff({
   );
   final capturedProvider = _object(captured['provider'], 'golden provider');
   if (provider['package'] != capturedProvider['package'] ||
-      provider['version'] != capturedProvider['versionName']) {
+      provider['version'] != capturedProvider['versionName'] ||
+      (corpus['corpusVersion'] == 3 &&
+          (provider['versionCode'] is! int ||
+              provider['versionCode'] != capturedProvider['versionCode'] ||
+              provider['signerSha256'] != capturedProvider['signerSha256']))) {
     throw const FormatException('the handoff names another WebView provider');
   }
   final captures = _array(handoff['captures'], 'handoff captures');

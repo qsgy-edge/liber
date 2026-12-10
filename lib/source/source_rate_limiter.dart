@@ -68,6 +68,9 @@ class SourceRateLimiter {
   /// The process-global records, one per source key.
   final Map<String, SourceRateRecord> _records = {};
 
+  /// Reads the same millisecond clock used by [SourceRateRecord.time].
+  int nowMillis() => _clock();
+
   /// The record [sourceRef] currently holds, for observation and tests.
   SourceRateRecord? recordOf(String sourceRef) => _records[sourceRef];
 

@@ -120,7 +120,9 @@ final _clock = Stopwatch()..start();
 
 int _nowNanos() => _clock.elapsedMicroseconds * 1000;
 
-int _nowMillis() => DateTime.now().millisecondsSinceEpoch;
+// Operation and wire samples share the limiter clock for window comparisons.
+// ISO report timestamps remain wall-clock timestamps.
+int _nowMillis() => SourceRateLimiter.shared.nowMillis();
 
 Map<String, dynamic> _object(Object? value, String what) {
   if (value is Map) return value.cast<String, dynamic>();
@@ -1508,6 +1510,7 @@ class _HttpBoundaryRun {
         serverErrors.isEmpty &&
         failure == null;
     report['cleanup'] = {
+      'ok': integrityOk,
       'admission': 'stopped before teardown',
       'listenerClosed': listenerClosed,
       'failEndpointClosed': failEndpointClosed,
