@@ -762,8 +762,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     final unsubscribe = cancellation?.listen(token.cancel);
     final host = dispatcher?.forExecution(token);
     final pending = <BigInt, Future<void>>{};
-    final executionFonts = <String, SourceFontHandle>{};
-    var nextUncachedFontId = 0;
+    final executionFonts = _ExecutionFontScope(hostState.fontCache, sourceRef);
     SourceScriptError? hostFailure;
     Object? closeError;
     JsEngine? engine;
@@ -900,10 +899,8 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
               payload,
               request.id,
               input,
-              sourceRef,
               token,
               executionFonts,
-              () => ++nextUncachedFontId,
             );
           } else if (method == 'rule') {
             answer = await _handleRule(payload, request.id, input, token);
@@ -1097,10 +1094,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           session?.starts.remove(executionId);
           session?.cancels.remove(executionId);
         }
-        for (final handle in executionFonts.values) {
-          handle.release();
-        }
-        executionFonts.clear();
+        executionFonts.releaseAll();
         provenance?.clear();
         release?.complete();
         _active--;
@@ -1552,27 +1546,27 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
   ///
   /// URL downloads reuse `_shapeAnalyzeUrlRequest` and `SourceHostDispatcher`
   /// in pure-bytes mode (`readBytes: true, decodeBody: false`). Parsed fonts
-  /// stay in `hostState.fontCache` (per source, strictly in memory) and in the
-  /// current execution's `executionFonts` map so active JS handles survive
-  /// mid-execution cache eviction without leaking across executions or sources.
+  /// stay in `hostState.fontCache` (per source, strictly in memory) and in
+  /// `executionFonts` (bounded per execution under ADR 0011 §1) so active JS
+  /// handles survive mid-execution cache eviction without leaking or bypassing
+  /// native memory bounds.
   Future<Object?> _handleFont(
     SourceHostDispatcher? host,
     Object? payload,
     BigInt requestId,
     Map<String, Object?> input,
-    String sourceRef,
     SourceCancellation token,
-    Map<String, SourceFontHandle> executionFonts,
-    int Function() nextUncachedId,
+    _ExecutionFontScope executionFonts,
   ) async {
     if (payload is! Map) {
       throw const SourceScriptError('host-input', 'invalid font call');
     }
-    switch (payload['op']) {
+    final op = payload['op'];
+    switch (op) {
       case 'query':
         final useCache = payload['useCache'] != false;
         final kind = payload['kind'];
-        final generation = hostState.fontCache.generation(sourceRef);
+        final generation = executionFonts.captureGeneration();
         if (kind == 'string') {
           final data = payload['data'];
           if (data is! String) {
@@ -1583,23 +1577,13 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
               Uint8List.fromList(utf8.encode(data)),
             );
             if (useCache) {
-              final cachedHash = hostState.fontCache.contentHashForUrl(
-                sourceRef,
-                urlKey,
-              );
-              if (cachedHash != null) {
-                final cached = hostState.fontCache.retainByHash(
-                  sourceRef,
-                  cachedHash,
+              final hit = executionFonts.retainCachedByUrl(urlKey);
+              if (hit != null) {
+                return _registerFontOrFail(
+                  executionFonts,
+                  hit,
+                  useCache: true,
                 );
-                if (cached != null) {
-                  return _registerExecutionFont(
-                    executionFonts,
-                    cached,
-                    useCache: true,
-                    nextUncachedId: nextUncachedId,
-                  );
-                }
               }
             }
             if (host == null) {
@@ -1626,23 +1610,31 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
                 readBytes: true,
                 decodeBody: false,
               );
-            } on IOException catch (error) {
-              _record(
-                SourceHostMessage('log', '[queryTTF] 获取字体处理类出错: $error'),
-              );
-              rethrow;
+            } on Object catch (error) {
+              // Preserve uncatchable control-plane and security boundaries
+              // (cancellation, TLS confirmation, byte caps, policy refusals),
+              // while letting ordinary fetch/URL/timeout failures match
+              // Legado's catchable `queryTTF` exception contract.
+              if (error is SourceRequestCancelled ||
+                  error is SourceTlsCertificateFailure ||
+                  error is SourceIoLimitExceeded ||
+                  error is SourceScriptError) {
+                _record(
+                  SourceHostMessage('log', '[queryTTF] 获取字体处理类出错: $error'),
+                );
+                rethrow;
+              }
+              throw _failQueryTtf('$error');
             }
             token.throwIfCancelled();
             final bytes = response.bodyBytes ?? Uint8List(0);
             return _parseAndRegisterFont(
               bytes,
-              sourceRef,
               generation,
               useCache: useCache,
               urlKey: urlKey,
               token: token,
               executionFonts: executionFonts,
-              nextUncachedId: nextUncachedId,
             );
           }
           if (data.trim().isEmpty) return null;
@@ -1650,19 +1642,15 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           try {
             bytes = _decodeAndroidBase64Default(data);
           } on FormatException catch (error) {
-            final message = '[queryTTF] 获取字体处理类出错: ${error.message}';
-            _record(SourceHostMessage('log', message));
-            throw JsError.runtime(message);
+            throw _failQueryTtf(error.message);
           }
           return _parseAndRegisterFont(
             bytes,
-            sourceRef,
             generation,
             useCache: useCache,
             urlKey: null,
             token: token,
             executionFonts: executionFonts,
-            nextUncachedId: nextUncachedId,
           );
         }
         if (kind == 'bytes') {
@@ -1683,13 +1671,11 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           }
           return _parseAndRegisterFont(
             bytes,
-            sourceRef,
             generation,
             useCache: useCache,
             urlKey: null,
             token: token,
             executionFonts: executionFonts,
-            nextUncachedId: nextUncachedId,
           );
         }
         throw const SourceScriptError('host-input', 'invalid font input kind');
@@ -1700,16 +1686,8 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
         if (text is! String || errorId is! String || correctId is! String) {
           throw const SourceScriptError('host-input', 'invalid replaceFont call');
         }
-        final errorFont = _resolveExecutionFont(
-          executionFonts,
-          sourceRef,
-          errorId,
-        );
-        final correctFont = _resolveExecutionFont(
-          executionFonts,
-          sourceRef,
-          correctId,
-        );
+        final errorFont = executionFonts.resolve(errorId);
+        final correctFont = executionFonts.resolve(correctId);
         return fontReplace(
           text: text,
           errorFont: errorFont.font,
@@ -1717,106 +1695,99 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           filter: payload['filter'] == true,
         );
       case 'getGlyfIdByUnicode':
-        final handle = _resolveFontPayloadHandle(
-          payload,
-          executionFonts,
-          sourceRef,
-        );
-        final unicode = payload['unicode'];
-        if (unicode is! int) {
-          throw const SourceScriptError('host-input', 'invalid unicode');
-        }
-        return handle.font.getGlyfIdByUnicode(unicode: unicode);
       case 'getGlyfByUnicode':
-        final handle = _resolveFontPayloadHandle(
-          payload,
-          executionFonts,
-          sourceRef,
-        );
-        final unicode = payload['unicode'];
-        if (unicode is! int) {
-          throw const SourceScriptError('host-input', 'invalid unicode');
-        }
-        return handle.font.getGlyfByUnicode(unicode: unicode);
       case 'getGlyfById':
-        final handle = _resolveFontPayloadHandle(
-          payload,
-          executionFonts,
-          sourceRef,
-        );
-        final glyfId = payload['glyfId'];
-        if (glyfId is! int) {
-          throw const SourceScriptError('host-input', 'invalid glyfId');
-        }
+      case 'getUnicodeByGlyf':
+      case 'isBlankUnicode':
+        return _handleFontQueryMethod(op as String, payload, executionFonts);
+      default:
+        throw const SourceScriptError('host-method', 'font op refused');
+    }
+  }
+
+  Object? _handleFontQueryMethod(
+    String op,
+    Map payload,
+    _ExecutionFontScope executionFonts,
+  ) {
+    final handleId = payload['handle'];
+    if (handleId is! String) {
+      throw const SourceScriptError('host-input', 'invalid font handle');
+    }
+    final handle = executionFonts.resolve(handleId);
+    int requireInt(String field) {
+      final value = payload[field];
+      if (value is! int) {
+        throw SourceScriptError('host-input', 'invalid $field');
+      }
+      return value;
+    }
+
+    switch (op) {
+      case 'getGlyfIdByUnicode':
+        return handle.font.getGlyfIdByUnicode(unicode: requireInt('unicode'));
+      case 'getGlyfByUnicode':
+        return handle.font.getGlyfByUnicode(unicode: requireInt('unicode'));
+      case 'getGlyfById':
         try {
-          return handle.font.getGlyfById(glyfId: glyfId);
+          return handle.font.getGlyfById(glyfId: requireInt('glyfId'));
         } on FontError catch (error) {
           throw JsError.runtime(_fontErrorMessage(error));
         }
       case 'getUnicodeByGlyf':
-        final handle = _resolveFontPayloadHandle(
-          payload,
-          executionFonts,
-          sourceRef,
-        );
         final glyph = payload['glyph'];
         if (glyph != null && glyph is! String) {
           throw const SourceScriptError('host-input', 'invalid glyph');
         }
         return handle.font.getUnicodeByGlyf(glyph: glyph as String?);
       case 'isBlankUnicode':
-        final handle = _resolveFontPayloadHandle(
-          payload,
-          executionFonts,
-          sourceRef,
-        );
-        final unicode = payload['unicode'];
-        if (unicode is! int) {
-          throw const SourceScriptError('host-input', 'invalid unicode');
-        }
-        return handle.font.isBlankUnicode(unicode: unicode);
+        return handle.font.isBlankUnicode(unicode: requireInt('unicode'));
       default:
         throw const SourceScriptError('host-method', 'font op refused');
     }
   }
 
+  JsError _failQueryTtf(String detail) {
+    final message = '[queryTTF] 获取字体处理类出错: $detail';
+    _record(SourceHostMessage('log', message));
+    return JsError.runtime(message);
+  }
+
+  String _registerFontOrFail(
+    _ExecutionFontScope executionFonts,
+    SourceFontHandle owned, {
+    required bool useCache,
+  }) {
+    final id = executionFonts.register(owned, useCache: useCache);
+    if (id == null) {
+      throw _failQueryTtf('execution font handle limit exceeded');
+    }
+    return id;
+  }
+
   Future<String> _parseAndRegisterFont(
     Uint8List bytes,
-    String sourceRef,
-    int generation, {
+    SourceFontGeneration generation, {
     required bool useCache,
     required String? urlKey,
     required SourceCancellation token,
-    required Map<String, SourceFontHandle> executionFonts,
-    required int Function() nextUncachedId,
+    required _ExecutionFontScope executionFonts,
   }) async {
     if (useCache) {
       final hash = sourceFontSha256Hex(bytes);
-      final cached = hostState.fontCache.retainByHash(sourceRef, hash);
+      final cached = executionFonts.retainCachedByHash(hash);
       if (cached != null) {
         final owned = urlKey == null
             ? cached
-            : hostState.fontCache.put(
-                sourceRef,
-                cached,
-                generation: generation,
-                urlKey: urlKey,
-              );
-        return _registerExecutionFont(
-          executionFonts,
-          owned,
-          useCache: true,
-          nextUncachedId: nextUncachedId,
-        );
+            : executionFonts.publish(cached, generation: generation, urlKey: urlKey);
+        return _registerFontOrFail(executionFonts, owned, useCache: true);
       }
     }
     final FontQuery parsed;
     try {
       parsed = await fontParse(bytes: bytes);
     } on FontError catch (error) {
-      final message = '[queryTTF] 获取字体处理类出错: ${_fontErrorMessage(error)}';
-      _record(SourceHostMessage('log', message));
-      throw JsError.runtime(message);
+      throw _failQueryTtf(_fontErrorMessage(error));
     }
     final handle = SourceFontHandle(parsed);
     if (token.isCancelled) {
@@ -1824,68 +1795,9 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
       token.throwIfCancelled();
     }
     final owned = useCache
-        ? hostState.fontCache.put(
-            sourceRef,
-            handle,
-            generation: generation,
-            urlKey: urlKey,
-          )
+        ? executionFonts.publish(handle, generation: generation, urlKey: urlKey)
         : handle;
-    return _registerExecutionFont(
-      executionFonts,
-      owned,
-      useCache: useCache,
-      nextUncachedId: nextUncachedId,
-    );
-  }
-
-  String _registerExecutionFont(
-    Map<String, SourceFontHandle> executionFonts,
-    SourceFontHandle owned, {
-    required bool useCache,
-    required int Function() nextUncachedId,
-  }) {
-    if (!useCache) {
-      final id = 'uncached:${nextUncachedId()}:${owned.contentHash}';
-      executionFonts[id] = owned;
-      return id;
-    }
-    final id = owned.contentHash;
-    if (executionFonts.containsKey(id)) {
-      owned.release();
-      return id;
-    }
-    executionFonts[id] = owned;
-    return id;
-  }
-
-  SourceFontHandle _resolveFontPayloadHandle(
-    Map payload,
-    Map<String, SourceFontHandle> executionFonts,
-    String sourceRef,
-  ) {
-    final handleId = payload['handle'];
-    if (handleId is! String) {
-      throw const SourceScriptError('host-input', 'invalid font handle');
-    }
-    return _resolveExecutionFont(executionFonts, sourceRef, handleId);
-  }
-
-  SourceFontHandle _resolveExecutionFont(
-    Map<String, SourceFontHandle> executionFonts,
-    String sourceRef,
-    String handleId,
-  ) {
-    final existing = executionFonts[handleId];
-    if (existing != null) return existing;
-    if (!handleId.startsWith('uncached:')) {
-      final cached = hostState.fontCache.retainByHash(sourceRef, handleId);
-      if (cached != null) {
-        executionFonts[handleId] = cached;
-        return cached;
-      }
-    }
-    throw const JsError.type('QueryTTF handle is unavailable for this source');
+    return _registerFontOrFail(executionFonts, owned, useCache: useCache);
   }
 
   static bool _isAbsHttpUrl(String value) {
@@ -3631,17 +3543,20 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     },
     replaceFont: function(text, errorFont, correctFont, filter) {
       const inputText = text === null || text === undefined ? '' : String(text);
-      if (errorFont === null || errorFont === undefined ||
-          correctFont === null || correctFont === undefined) {
-        return inputText;
-      }
-      const errorHandle = fontRegistry ? fontRegistry.lookup(errorFont) : undefined;
+      const errorHandle = (errorFont === null || errorFont === undefined)
+        ? null
+        : (fontRegistry ? fontRegistry.lookup(errorFont) : undefined);
       if (errorHandle === undefined) {
         throw new TypeError('java.replaceFont expects a QueryTTF handle for errorQueryTTF');
       }
-      const correctHandle = fontRegistry ? fontRegistry.lookup(correctFont) : undefined;
+      const correctHandle = (correctFont === null || correctFont === undefined)
+        ? null
+        : (fontRegistry ? fontRegistry.lookup(correctFont) : undefined);
       if (correctHandle === undefined) {
         throw new TypeError('java.replaceFont expects a QueryTTF handle for correctQueryTTF');
+      }
+      if (errorHandle === null || correctHandle === null) {
+        return inputText;
       }
       const dropMissing = arguments.length < 4 || filter === undefined ? false : Boolean(filter);
       return call('font', {
@@ -4039,10 +3954,11 @@ class _ScriptSession {
           '}); with(__bindings){ return eval(__code); } };\n}; '
           // Keep the transport token and font handle registry outside create/library/__read's ancestors.
           'return (function(){ const collectionToken = Symbol(); '
-          'const fontHandles = new WeakMap(); '
+          'const weakGet = WeakMap.prototype.get; const weakSet = WeakMap.prototype.set; '
+          'const apply = Reflect.apply; const fontHandles = new WeakMap(); '
           'const fontRegistry = Object.freeze({ '
-          'register: (wrapper, id) => { fontHandles.set(wrapper, id); return wrapper; }, '
-          'lookup: wrapper => (wrapper !== null && typeof wrapper === "object") ? fontHandles.get(wrapper) : undefined '
+          'register: (wrapper, id) => { apply(weakSet, fontHandles, [wrapper, id]); return wrapper; }, '
+          'lookup: wrapper => (wrapper !== null && typeof wrapper === "object") ? apply(weakGet, fontHandles, [wrapper]) : undefined '
           '}); '
           'let activeCall = null; '
           'const callActive = (method, payload) => { '
@@ -4051,8 +3967,8 @@ class _ScriptSession {
           '}; '
           'return function(factory,input,code,checkResponse,elementsResult,htmlDom){ '
           'if (!run) run=create(); const prevCall = activeCall; '
-          'const scope=factory(input,checkResponse,collectionToken,htmlDom,undefined,fontRegistry,callActive,fn => { activeCall = fn; }); '
           'try { '
+          'const scope=factory(input,checkResponse,collectionToken,htmlDom,undefined,fontRegistry,callActive,fn => { activeCall = fn; }); '
           'const value=run.call(scope,scope,code); '
           'const known=elementsResult && htmlDom && !checkResponse && Array.isArray(value) '
           '? Object.getOwnPropertyDescriptor(value,collectionToken) : null; '
@@ -4067,4 +3983,99 @@ class _ScriptSession {
       rethrow;
     }
   }
+}
+
+/// Bounded per-execution owner of active `QueryTTF` handles (ADR 0011 §1).
+///
+/// Tracks cached and uncached handles explicitly for the duration of one
+/// evaluation, enforces handle-count and native-byte budgets so untrusted loops
+/// cannot accumulate unbounded Rust allocations, and releases every retained
+/// handle once the execution settles.
+class _ExecutionFontScope {
+  _ExecutionFontScope(this._cache, this._sourceRef);
+
+  static const int maxHandles = 16;
+  static const int maxBytes = 32 * 1024 * 1024;
+
+  final SourceFontCache _cache;
+  final String _sourceRef;
+  final Map<String, SourceFontHandle> _handles = {};
+  final Set<String> _uncachedIds = {};
+  int _totalBytes = 0;
+  int _nextUncachedId = 0;
+
+  SourceFontGeneration captureGeneration() => _cache.generation(_sourceRef);
+
+  SourceFontHandle? retainCachedByUrl(String urlKey) {
+    final hash = _cache.contentHashForUrl(_sourceRef, urlKey);
+    return hash == null ? null : _cache.retainByHash(_sourceRef, hash);
+  }
+
+  SourceFontHandle? retainCachedByHash(String hash) =>
+      _cache.retainByHash(_sourceRef, hash);
+
+  SourceFontHandle publish(
+    SourceFontHandle parsed, {
+    required SourceFontGeneration generation,
+    String? urlKey,
+  }) => _cache.put(_sourceRef, parsed, generation: generation, urlKey: urlKey);
+
+  /// Registers [owned] in this execution or releases it and returns null when
+  /// adding it would exceed the per-execution handle or byte cap.
+  String? register(SourceFontHandle owned, {required bool useCache}) {
+    if (useCache) {
+      final id = owned.contentHash;
+      if (_handles.containsKey(id)) {
+        owned.release();
+        return id;
+      }
+      if (!_fitsBudget(owned)) {
+        owned.release();
+        return null;
+      }
+      _handles[id] = owned;
+      _totalBytes += owned.estimatedBytes;
+      return id;
+    }
+    if (!_fitsBudget(owned)) {
+      owned.release();
+      return null;
+    }
+    final id = 'u${++_nextUncachedId}:${owned.contentHash}';
+    _handles[id] = owned;
+    _uncachedIds.add(id);
+    _totalBytes += owned.estimatedBytes;
+    return id;
+  }
+
+  SourceFontHandle resolve(String handleId) {
+    final existing = _handles[handleId];
+    if (existing != null) return existing;
+    if (!_uncachedIds.contains(handleId)) {
+      final cached = _cache.retainByHash(_sourceRef, handleId);
+      if (cached != null) {
+        if (!_fitsBudget(cached)) {
+          cached.release();
+          throw const JsError.runtime('execution font handle limit exceeded');
+        }
+        _handles[handleId] = cached;
+        _totalBytes += cached.estimatedBytes;
+        return cached;
+      }
+    }
+    throw const JsError.type('QueryTTF handle is unavailable for this source');
+  }
+
+  void releaseAll() {
+    for (final handle in _handles.values) {
+      handle.release();
+    }
+    _handles.clear();
+    _uncachedIds.clear();
+    _totalBytes = 0;
+  }
+
+  bool _fitsBudget(SourceFontHandle handle) =>
+      _handles.length < maxHandles &&
+      _totalBytes + handle.estimatedBytes <= maxBytes;
 }

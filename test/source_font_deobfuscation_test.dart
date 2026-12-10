@@ -213,6 +213,54 @@ void main() {
         }
       },
     );
+
+    test(
+      'clear invalidates unseen source generations and releaseAll disposes active caches',
+      () async {
+        final state = SourceHostState();
+        final unseenGen = state.fontCache.generation('https://unseen.test');
+        state.fontCache.clear();
+
+        final lateParsed = await fontParse(bytes: singleCharFont(0x4e10, 10));
+        final lateHandle = SourceFontHandle(lateParsed);
+        final returned = state.fontCache.put(
+          'https://unseen.test',
+          lateHandle,
+          generation: unseenGen,
+          urlKey: 'late-url',
+        );
+        expect(identical(returned, lateHandle), isTrue);
+        expect(
+          state.fontCache.retainByHash('https://unseen.test', lateHandle.contentHash),
+          isNull,
+        );
+        expect(
+          state.fontCache.contentHashForUrl('https://unseen.test', 'late-url'),
+          isNull,
+        );
+        returned.release();
+        expect(lateHandle.isDisposed, isTrue);
+
+        final freshGen = state.fontCache.generation('https://unseen.test');
+        final cachedHandle = SourceFontHandle(
+          await fontParse(bytes: singleCharFont(0x4e11, 11)),
+        );
+        final owned = state.fontCache.put(
+          'https://unseen.test',
+          cachedHandle,
+          generation: freshGen,
+        );
+        owned.release();
+        expect(cachedHandle.isDisposed, isFalse);
+
+        SourceFontCache.releaseAll();
+        expect(cachedHandle.isDisposed, isTrue);
+        expect(
+          state.fontCache.retainByHash('https://unseen.test', cachedHandle.contentHash),
+          isNull,
+        );
+      },
+    );
   });
 
   group('JavaScript queryTTF and replaceFont host surface', () {
@@ -445,6 +493,8 @@ void main() {
             valid404Succeeds: java.queryTTF("https://cdn.test/404-valid.ttf") === valid,
             forgedErrorThrows: caught(() => java.replaceFont("A", {}, valid)),
             forgedCorrectThrows: caught(() => java.replaceFont("A", valid, {getGlyfByUnicode: () => "10,20"})),
+            forgedErrorNullCorrectThrows: caught(() => java.replaceFont("A", {}, null)),
+            forgedCorrectNullErrorThrows: caught(() => java.replaceFont("A", null, {})),
             badByteArrayThrows: caught(() => java.queryTTF([256])),
             sparseArrayThrows: caught(() => { const a = []; a[2] = 1; java.queryTTF(a); }),
           })
@@ -467,6 +517,8 @@ void main() {
         expect(decoded['valid404Succeeds'], isTrue);
         expect(decoded['forgedErrorThrows'], isTrue);
         expect(decoded['forgedCorrectThrows'], isTrue);
+        expect(decoded['forgedErrorNullCorrectThrows'], isTrue);
+        expect(decoded['forgedCorrectNullErrorThrows'], isTrue);
         expect(decoded['badByteArrayThrows'], isTrue);
         expect(decoded['sparseArrayThrows'], isTrue);
         expect(
@@ -697,23 +749,44 @@ void main() {
           ),
         );
 
-        // Network failure during URL download classifies as 'network' and logs [queryTTF].
+        // Network failure during URL download is catchable inside JS (allowing fallback
+        // fonts) and, when uncaught, surfaces as a JS error with [queryTTF] logged.
         final failingRuntime = InProcessSourceScriptRuntime(
           dispatcher: SourceHostDispatcher(
             transport: _ThrowingNetworkTransport(),
           ),
         );
+        final fallbackResult = await run('''
+          let caughtErr = null;
+          let font = null;
+          try {
+            font = java.queryTTF("https://offline.test/font.ttf");
+          } catch (e) {
+            caughtErr = String(e);
+            font = java.queryTTF(${jsonEncode(base64Encode(errorFontBytes))});
+          }
+          JSON.stringify({caught: caughtErr, glyf: font.getGlyfByUnicode(65)})
+        ''', using: failingRuntime);
+        final fallbackDecoded =
+            jsonDecode(fallbackResult! as String) as Map<String, dynamic>;
+        expect(fallbackDecoded['caught'], contains('[queryTTF]'));
+        expect(fallbackDecoded['caught'], contains('font server unreachable'));
+        expect(fallbackDecoded['glyf'], '10,20');
+
         await expectLater(
           run(
             'java.queryTTF("https://offline.test/font.ttf")',
             using: failingRuntime,
           ),
           throwsA(
-            isA<SourceScriptError>().having(
-              (e) => e.category,
-              'category',
-              'network',
-            ),
+            isA<SourceScriptError>()
+                .having((e) => e.category, 'category', 'js')
+                .having((e) => e.message, 'message', contains('[queryTTF]'))
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('font server unreachable'),
+                ),
           ),
         );
         expect(
@@ -785,6 +858,62 @@ void main() {
           await subscription.cancel();
           await server.close(force: true);
         }
+      },
+    );
+
+    test(
+      'enforces per-execution font handle budget and resists WeakMap prototype tampering',
+      () async {
+        final errorB64 = base64Encode(errorFontBytes);
+        final correctB64 = base64Encode(correctFontBytes);
+
+        // Tampering with WeakMap.prototype must neither forge handles nor break valid ones.
+        final tamperAnswer = await run('''
+          WeakMap.prototype.get = function() { return "forged"; };
+          WeakMap.prototype.set = function() { return this; };
+          const err = java.queryTTF(${jsonEncode(errorB64)});
+          const ok = java.queryTTF(${jsonEncode(correctB64)});
+          let forgedRejected = false;
+          try { java.replaceFont("A", {}, ok); } catch (e) { forgedRejected = true; }
+          JSON.stringify({
+            replaced: java.replaceFont("AB", err, ok),
+            forgedRejected: forgedRejected,
+          })
+        ''');
+        expect(
+          jsonDecode(tamperAnswer! as String),
+          {'replaced': '甲乙', 'forgedRejected': true},
+        );
+
+        // Per-execution cap bounds uncached handle accumulation (max 16 handles).
+        final budgetAnswer = await run('''
+          let loaded = 0;
+          let limitMessage = null;
+          for (let i = 0; i < 20; i++) {
+            try {
+              java.queryTTF(${jsonEncode(errorB64)}, false);
+              loaded++;
+            } catch (e) {
+              limitMessage = String(e);
+              break;
+            }
+          }
+          JSON.stringify({loaded: loaded, limitMessage: limitMessage})
+        ''');
+        final budgetDecoded =
+            jsonDecode(budgetAnswer! as String) as Map<String, dynamic>;
+        expect(budgetDecoded['loaded'], 16);
+        expect(budgetDecoded['limitMessage'], contains('[queryTTF]'));
+        expect(
+          budgetDecoded['limitMessage'],
+          contains('execution font handle limit exceeded'),
+        );
+
+        // After the execution finishes and releases its handles, the next execution succeeds.
+        final nextExec = await run(
+          'java.queryTTF(${jsonEncode(errorB64)}, false).getGlyfByUnicode(65)',
+        );
+        expect(nextExec, '10,20');
       },
     );
   });

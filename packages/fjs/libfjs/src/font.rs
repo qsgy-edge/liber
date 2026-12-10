@@ -91,6 +91,19 @@ impl<'a> Tables<'a> {
         for _ in 0..count {
             let tag: [u8; 4] = directory.array()?;
             directory.take(4)?; // Checksum is not part of the comparison.
+            let slot = match &tag {
+                b"name" => &mut name,
+                b"head" => &mut head,
+                b"cmap" => &mut cmap,
+                b"loca" => &mut loca,
+                b"maxp" => &mut maxp,
+                b"glyf" => &mut glyf,
+                _ => {
+                    // QueryTTF.java never dereferences other SFNT tables.
+                    directory.take(8)?;
+                    continue;
+                }
+            };
             let offset = directory.nonnegative_offset()?;
             let length = directory.nonnegative_offset()?;
             let end = offset
@@ -99,15 +112,6 @@ impl<'a> Tables<'a> {
             let table = bytes
                 .get(offset..end)
                 .ok_or_else(|| invalid("sfnt table range"))?;
-            let slot = match &tag {
-                b"name" => &mut name,
-                b"head" => &mut head,
-                b"cmap" => &mut cmap,
-                b"loca" => &mut loca,
-                b"maxp" => &mut maxp,
-                b"glyf" => &mut glyf,
-                _ => continue,
-            };
             *slot = Some(table); // The last directory record with this tag wins.
         }
         Ok(Self {
@@ -893,6 +897,22 @@ mod tests {
         data[3].1.extend_from_slice(&[0, 0]);
         let font = ParsedFont::parse(&sfnt(&data)).expect("padded loca");
         assert_eq!(font.glyf_by_unicode('A' as i32), Some("7,0"));
+    }
+
+    #[test]
+    fn unread_sfnt_tables_with_invalid_ranges_are_ignored() {
+        let mut base = tables(single_cmap(), &[vec![], point(9)], false);
+        base.push((b"DSIG", vec![0xaa, 0xbb]));
+        let mut bytes = sfnt(&base);
+        // Corrupt the unread DSIG directory entry's offset/length to point out of bounds.
+        let dsig_entry_offset = 12 + 6 * 16;
+        assert_eq!(&bytes[dsig_entry_offset..dsig_entry_offset + 4], b"DSIG");
+        bytes[dsig_entry_offset + 8..dsig_entry_offset + 12]
+            .copy_from_slice(&0x7fff_0000u32.to_be_bytes());
+        bytes[dsig_entry_offset + 12..dsig_entry_offset + 16]
+            .copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        let font = ParsedFont::parse(&bytes).expect("unread DSIG table ignored");
+        assert_eq!(font.glyf_by_unicode('A' as i32), Some("9,0"));
     }
 
     #[test]

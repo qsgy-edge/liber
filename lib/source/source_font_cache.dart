@@ -14,6 +14,14 @@ String sourceFontSha256Hex(Uint8List bytes) {
   return buffer.toString();
 }
 
+/// Composite invalidation epoch for one source in [SourceFontCache].
+///
+/// Pairing the cache-wide [clear] epoch with the per-source [source] epoch
+/// guarantees that an in-flight fetch started before either [SourceFontCache.clear]
+/// or [SourceFontCache.deleteSource] — even for a source never cached before —
+/// cannot publish stale handles afterwards.
+typedef SourceFontGeneration = ({int clear, int source});
+
 /// Reference-counted owner of one native [FontQuery].
 ///
 /// A parsed font can be held by a source's in-memory cache and by one or more
@@ -79,12 +87,19 @@ class SourceFontCache {
   final int maxTotalFonts;
   final int maxTotalBytes;
 
-  static final Set<SourceFontCache> _nonEmptyCaches = {};
+  // Weak references allow ephemeral runtimes/states to be garbage-collected
+  // while still letting NativeLibrary.dispose() flush every live cache.
+  static final List<WeakReference<SourceFontCache>> _activeCaches = [];
 
-  /// Releases every cached font handle across all active spaces before
+  /// Releases every cached font handle across all live spaces before
   /// process-wide native library disposal.
   static void releaseAll() {
-    for (final cache in _nonEmptyCaches.toList()) {
+    final snapshot = _activeCaches.toList();
+    _activeCaches.clear();
+    for (final ref in snapshot) {
+      final cache = ref.target;
+      if (cache == null) continue;
+      cache._registered = false;
       cache.clear();
     }
   }
@@ -93,11 +108,14 @@ class SourceFontCache {
   final LinkedHashMap<(String, String), SourceFontHandle> _globalOrder =
       LinkedHashMap<(String, String), SourceFontHandle>();
   final Map<String, int> _generations = {};
+  int _clearEpoch = 0;
   int _totalBytes = 0;
+  bool _registered = false;
 
   /// Current invalidation epoch for [sourceRef]. A fetch started before
   /// [deleteSource] or [clear] compares its captured epoch before caching.
-  int generation(String sourceRef) => _generations[sourceRef] ?? 0;
+  SourceFontGeneration generation(String sourceRef) =>
+      (clear: _clearEpoch, source: _generations[sourceRef] ?? 0);
 
   /// Resolves a cached URL key to its content hash for [sourceRef], touching
   /// LRU state on hit and pruning stale aliases on miss.
@@ -133,7 +151,7 @@ class SourceFontCache {
   SourceFontHandle put(
     String sourceRef,
     SourceFontHandle parsed, {
-    required int generation,
+    required SourceFontGeneration generation,
     String? urlKey,
   }) {
     if (generation != this.generation(sourceRef)) {
@@ -178,14 +196,14 @@ class SourceFontCache {
     if (urlKey != null) {
       _recordUrlAlias(activeBucket, urlKey, hash);
     }
-    _nonEmptyCaches.add(this);
+    _registerActive();
     return parsed;
   }
 
   /// Evicts all cached handles and URL aliases belonging to [sourceRef] and
   /// advances its invalidation generation.
   void deleteSource(String sourceRef) {
-    _generations[sourceRef] = generation(sourceRef) + 1;
+    _generations[sourceRef] = (_generations[sourceRef] ?? 0) + 1;
     final bucket = _buckets.remove(sourceRef);
     if (bucket == null) return;
     for (final entry in bucket.entries.entries) {
@@ -197,16 +215,14 @@ class SourceFontCache {
     bucket.urlAliases.clear();
     bucket.totalBytes = 0;
     if (_globalOrder.isEmpty) {
-      _nonEmptyCaches.remove(this);
+      _unregisterActive();
     }
   }
 
   /// Releases every cached handle in this cache and invalidates all active
-  /// source generations.
+  /// generations (including sources never cached before).
   void clear() {
-    for (final sourceRef in {..._buckets.keys, ..._generations.keys}) {
-      _generations[sourceRef] = generation(sourceRef) + 1;
-    }
+    _clearEpoch++;
     for (final bucket in _buckets.values) {
       for (final handle in bucket.entries.values) {
         handle.release();
@@ -218,7 +234,22 @@ class SourceFontCache {
     _buckets.clear();
     _globalOrder.clear();
     _totalBytes = 0;
-    _nonEmptyCaches.remove(this);
+    _unregisterActive();
+  }
+
+  void _registerActive() {
+    if (_registered) return;
+    _activeCaches.removeWhere((ref) => ref.target == null);
+    _activeCaches.add(WeakReference<SourceFontCache>(this));
+    _registered = true;
+  }
+
+  void _unregisterActive() {
+    if (!_registered) return;
+    _activeCaches.removeWhere(
+      (ref) => ref.target == null || identical(ref.target, this),
+    );
+    _registered = false;
   }
 
   void _touch(String sourceRef, _SourceFontBucket bucket, String hash) {
@@ -259,7 +290,7 @@ class SourceFontCache {
       _buckets.remove(sourceRef);
     }
     if (_globalOrder.isEmpty) {
-      _nonEmptyCaches.remove(this);
+      _unregisterActive();
     }
   }
 }
