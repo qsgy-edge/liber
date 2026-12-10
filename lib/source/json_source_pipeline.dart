@@ -608,13 +608,14 @@ class JsonSourcePipeline implements BookSourcePipeline {
     if (field.hasValueExtraction) {
       final fields = splitRuleFields(field.extractionRule!);
       extracted = [
-        for (final item in JsonSourceRules.list(
+        for (final text in JsonSourceRules.stringList(
           _extractionContent(value),
           fields.rule,
         ))
-          fields.regex?.isNotEmpty == true
-              ? applyRuleReplacement(JsonSourceRules.contentText(item), fields)
-              : JsonSourceRules.contentText(item),
+          if (fields.regex?.isNotEmpty == true)
+            applyRuleReplacement(text, fields)
+          else
+            text,
       ];
     }
     final result = await field.apply(
@@ -2517,24 +2518,12 @@ class JsonSourcePipeline implements BookSourcePipeline {
     return bytes;
   }
 
-  /// The raw address texts one page's next-page rule declared, in the frozen
-  /// `AnalyzeRule.getStringList` shape (`AnalyzeRule.kt:159-235`): every match of
-  /// the rule, in declared order, with the field's `##` replacement applied per
-  /// item and its `@js:`/`<js>` segments applied to each.
+  /// For explicit `$`- or dot-leading JSONPath pagination, render each match
+  /// as frozen `getStringList` text before applying the field's replacement
+  /// and script. A path with no results declares no pages.
   ///
-  /// A rule that is not a JSONPath is the literal template the field already
-  /// interpolated, which names one page; a rule that matched nothing declares
-  /// none. A script-only field runs its script on the document itself.
-  ///
-  /// One named limit: the frozen `getStringList` takes each matched item's own
-  /// `toString()` (`AnalyzeByJSonPath.kt:83-86`), while this path reads a
-  /// container item with Dart's `'$item'`, so a rule whose match is an object or
-  /// array would carry `{k: v}` where the frozen side carries json-smart's
-  /// `{k=v}`. No exported source reaches that shape — the rule would have to end
-  /// in an index/wildcard/slice/filter, the leaf that names a container, and no
-  /// used source declares either next-page field on a JSON source — so it stays
-  /// an out-of-corpus limit in `tool/jsonpath_oracle/README.md` rather than being
-  /// routed here under an unproven model (ticket #78).
+  /// Other extraction forms keep the scalar page path. A script-only field
+  /// runs its script on the document itself.
   Future<List<String>> _pageTexts(
     Object? document,
     String rule, {
@@ -2566,11 +2555,11 @@ class JsonSourcePipeline implements BookSourcePipeline {
         : extraction;
     final items =
         text.isEmpty || !(text.startsWith(r'$') || text.startsWith('.'))
-        ? <Object?>[JsonSourceRules.extract(document, fields.rule)]
-        : JsonSourceRules.list(document, fields.rule);
+        ? ['${JsonSourceRules.extract(document, fields.rule)}']
+        : JsonSourceRules.stringList(document, fields.rule);
     final texts = <String>[];
     for (final item in items) {
-      final applied = await field.apply(applyRuleReplacement('$item', fields));
+      final applied = await field.apply(applyRuleReplacement(item, fields));
       if (applied == null) continue;
       texts.add('$applied');
     }

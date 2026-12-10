@@ -1,0 +1,27 @@
+{
+  "baseline": "a7d37f1707a70a459ad708f4fe79341d1e42d716",
+  "library": "com.jayway.jsonpath:json-path:3.0.0",
+  "documents": {
+    "lists": "{\"names\":[\"甲\",\"乙\",\"\"],\"empty\":[],\"nil\":null,\"mixed\":[1,true,null,\"x\"],\"nested\":[{\"k\":\"v\",\"nested\":[\"z\",\"y\"]},[\"x\",{\"key\":\"a/b\"}],{\"k\":\"w\",\"nested\":[]}],\"rows\":[{\"on\":true,\"name\":\"A\"},{\"on\":false,\"name\":\"B\"},{\"on\":true,\"name\":\"C\"}],\"short\":[\"X\"],\"long\":[\"Y\",\"Z\",\"W\"],\"nullFirst\":[null,\"last\"]}"
+  },
+  "cases": [
+    {"name": "definite-string-array", "document": "lists", "rule": "$.names"},
+    {"name": "indefinite-string-array", "document": "lists", "rule": "$.names[*]"},
+    {"name": "mixed-scalar-array", "document": "lists", "rule": "$.mixed"},
+    {"name": "missing-path", "document": "lists", "rule": "$.absent"},
+    {"name": "empty-rule", "document": "lists", "rule": ""},
+    {"name": "empty-array", "document": "lists", "rule": "$.empty"},
+    {"name": "empty-filter", "document": "lists", "rule": "$.rows[?(@.name=='none')]"},
+    {"name": "filter-leaves", "document": "lists", "rule": "$.rows[?(@.on==true)].name"},
+    {"name": "filter-objects", "document": "lists", "rule": "$.rows[?(@.on==true)]"},
+    {"name": "slice-scalars", "document": "lists", "rule": "$.names[1:3]"},
+    {"name": "slice-containers", "document": "lists", "rule": "$.nested[0:2]"},
+    {"name": "definite-container-array", "document": "lists", "rule": "$.nested"},
+    {"name": "merge-concat", "document": "lists", "rule": "$.nested[1:2]&&$.short"},
+    {"name": "merge-fallback", "document": "lists", "rule": "$.absent||$.empty||$.names[0:1]||$.short"},
+    {"name": "merge-fallback-after-null", "document": "lists", "rule": "$.nil||$.short"},
+    {"name": "definite-null", "document": "lists", "rule": "$.nil"},
+    {"name": "merge-interleave", "document": "lists", "rule": "$.short%%$.long"},
+    {"name": "merge-interleave-null", "document": "lists", "rule": "$.nullFirst%%$.short"}
+  ]
+}

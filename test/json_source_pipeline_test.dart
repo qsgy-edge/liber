@@ -1412,6 +1412,44 @@ void main() {
     },
   );
 
+  test(
+    'JSON nextContentUrl applies replacement to frozen container text',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final base = 'http://127.0.0.1:${server.port}';
+      final paths = <String>[];
+      server.listen((request) async {
+        paths.add(request.uri.path);
+        final body = switch (request.uri.path) {
+          '/text/1' => {
+            'body': 'first',
+            'ignored': null,
+            'next': [
+              {'k': 'v'},
+            ],
+          },
+          '/text/2' => {'body': 'second'},
+          _ => {'body': 'unexpected'},
+        };
+        request.response.write(jsonEncode(body));
+        await request.response.close();
+      });
+      final pipeline = JsonSourcePipeline({
+        'bookSourceUrl': base,
+        'ruleContent': {
+          'content': r'$.body',
+          'nextContentUrl': r'$.ignored||$.next[*]##^\{k=v\}$##/text/2',
+        },
+      }, HttpSourceTransport());
+      final content = await pipeline.chapter(
+        SourceChapter('chapter', Uri.parse('$base/text/1')),
+      );
+      expect(paths, ['/text/1', '/text/2']);
+      expect(content.text, 'first\nsecond');
+    },
+  );
+
   test('the JSON content walk stops before the next chapter page', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

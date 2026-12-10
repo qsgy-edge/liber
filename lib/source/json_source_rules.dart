@@ -223,33 +223,50 @@ class JsonSourceRules {
     return result.toString();
   }
 
-  /// The raw matches of a list rule: the objects themselves, before the page
-  /// walk stringifies them (`JsonSourcePipeline._pageTexts`). That stringified
-  /// read is the frozen `getStringList` boundary, and its container rendering is
-  /// a named out-of-corpus limit (`tool/jsonpath_oracle/README.md`, ticket #78).
-  static List<dynamic> list(Object? value, String rule) =>
-      _mergedList(value, _withoutJsonMode(rule.trim()));
+  /// Raw JSON list matches. A standalone non-null scalar retains the product's
+  /// singleton result; merged branches require lists as in frozen `getList`.
+  static List<Object?> list(Object? value, String rule) =>
+      _mergedList(value, _withoutJsonMode(rule.trim()), (item) => item);
 
-  static List<dynamic> _mergedList(
+  /// Frozen `getStringList` field values, before per-item field replacement.
+  /// Render before merging: `%%` preserves a null element as the text `null`,
+  /// whereas the raw `getList` operation omits it without shifting the indices.
+  static List<String> stringList(Object? value, String rule) => _mergedList(
+    value,
+    _withoutJsonMode(rule.trim()),
+    _matchedText,
+    allowMergedScalar: true,
+  );
+
+  static List<T> _mergedList<T>(
     Object? value,
-    String rule, {
+    String rule,
+    T Function(Object?) render, {
     bool mergedBranch = false,
+    bool allowMergedScalar = false,
   }) {
+    if (rule.isEmpty) return [];
     final parts = _splitMerge(rule, includeInterleave: true);
     if (parts == null) {
       final matches = _matches(value, rule);
-      if (!matches.definite) return matches.results;
-      final result = matches.results;
-      if (result.length == 1 && result.first is List) {
-        return result.first as List<dynamic>;
-      }
-      return mergedBranch ? [] : result;
+      if (!matches.definite) return matches.results.map(render).toList();
+      final match = matches.results.firstOrNull;
+      // A null path result adds no item. Nulls inside a returned array are
+      // values, and keep their slots until an interleave reads them.
+      if (match == null) return [];
+      if (match is List) return match.map(render).toList();
+      if (!mergedBranch || allowMergedScalar) return [render(match)];
+      return [];
     }
-    final lists = <List<dynamic>>[];
+    final lists = <List<T>>[];
     for (final part in parts.rules) {
-      final items = part.isEmpty
-          ? <dynamic>[]
-          : _mergedList(value, part, mergedBranch: true);
+      final items = _mergedList(
+        value,
+        part,
+        render,
+        mergedBranch: true,
+        allowMergedScalar: allowMergedScalar,
+      );
       if (items.isNotEmpty) {
         lists.add(items);
         if (parts.operator == '||') break;
@@ -260,7 +277,7 @@ class JsonSourceRules {
     return [
       for (var index = 0; index < lists.first.length; index++)
         for (final items in lists)
-          if (index < items.length) items[index],
+          if (index < items.length && items[index] != null) items[index],
     ];
   }
 

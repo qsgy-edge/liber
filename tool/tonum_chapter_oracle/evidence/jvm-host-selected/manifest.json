@@ -1,0 +1,54 @@
+{
+  "surface": "java.toNumChapter (Chinese numerals) over AppPattern.titleNumPattern and StringUtils.stringToInt",
+  "provenance": "selected source execution on a host JVM; NOT the four-stage device oracle",
+  "baseline": "a7d37f1707a70a459ad708f4fe79341d1e42d716",
+  "tree": "0f69dc7004012a969551ce271dc4e11051637d32",
+  "release": "3.26101819",
+  "frozenSources": [
+    {
+      "path": "app/src/main/java/io/legado/app/help/JsExtensions.kt",
+      "sha1": "41b34fae7ca1d6f9c8d4241d3c61e2b12066c93b",
+      "role": "toNumChapter lines 1167-1175, transcription verified against the member"
+    },
+    {
+      "path": "app/src/main/java/io/legado/app/constant/AppPattern.kt",
+      "sha1": "3b2969f6be727cd03ee2b53b91c9cb282ac47803",
+      "role": "compiled from selected source"
+    },
+    {
+      "path": "app/src/main/java/io/legado/app/utils/StringUtils.kt",
+      "sha1": "8dbf018c04ffcf117794593beaeebe7b717b0d81",
+      "role": "compiled from selected source"
+    }
+  ],
+  "pins": "tool/tonum_chapter_oracle/frozen-selected.sha1",
+  "pinsSha1": "17043e620b21b2bc0b55eb80ca6b83a99444c1fe",
+  "harness": "tool/tonum_chapter_oracle/ToNumChapterOracle.kt",
+  "harnessSha1": "03cc7cc70430154089d90d2013d1dc3651c8f710",
+  "stubSha1": "a5b80eeddba078559bd341697ec307be097f41ac",
+  "scriptSha1": "be970a0d2eb4008445d2f1d086a110f139777f30",
+  "fixtures": "tool/tonum_chapter_oracle/fixtures.json",
+  "fixturesSha1": "cc9017d6f7f0d044e20a81b7a2f3f485071dbadf",
+  "fixturesBaseline": "14dd24945b2914ce2708b8abaa4ee67ceef892af",
+  "golden": "tool/tonum_chapter_oracle/evidence/jvm-host-selected/golden.json",
+  "goldenSha1": "250bccb5446b08f1e571abcecd17639627daa71a",
+  "command": "bash tool/tonum_chapter_oracle/run_golden.sh --selected <new golden path>",
+  "toolchain": {
+    "jvm": "1.8.0_513-b04 (Oracle, amd64, windows)",
+    "kotlinCompiler": "kotlin-compiler-embeddable-2.3.20",
+    "kotlinStdlib": "kotlin-stdlib-2.3.20",
+    "kotlinReflect": "kotlin-reflect-2.2.0",
+    "gson": "gson-2.11.0",
+    "jvmTarget": "1.8",
+    "androidStubJar": "android-35/android.jar (compile classpath only)"
+  },
+  "recordedAt": "2026-12-10T10:52:01Z",
+  "determinism": "All 26 cases execute twice; an independent second invocation produced byte-identical golden output.",
+  "transcription": "The JsExtensions member cannot be compiled on a desktop JVM. Its transcribed body is checked within the named member after whitespace normalization; AppPattern and StringUtils are compiled from selected source.",
+  "deviceRow": {
+    "status": "not-run",
+    "owner": "#38",
+    "reason": "Host source execution is not the four-stage device oracle or an APK execution."
+  },
+  "goldenSha256": "2719603c2cc64c0ce077555408ad79a652ef16f222061b72c035040a9637c122"
+}

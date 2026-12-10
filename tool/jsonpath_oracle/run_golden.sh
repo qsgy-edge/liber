@@ -14,6 +14,8 @@
 #   GRADLE_CACHE       Gradle module cache (default ~/.gradle/caches/modules-2/files-2.1)
 #   JSONPATH_JARS      a directory holding the five json-path jars
 #   KOTLIN_COMPILER / KOTLIN_STDLIB / KOTLIN_REFLECT
+# Selected reference: run_golden.sh --selected <new golden path> (JDK 17+).
+# JSONPATH_JARS must point outside the project for selected generation.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -23,14 +25,6 @@ jars="${JSONPATH_JARS:-$here/../jsonpath_probe/jars}"
 pins="$here/../jsonpath_probe/jars.sha256"
 base=https://repo1.maven.org/maven2
 
-# The frozen hashes this golden is labelled with: a dirty or different checkout
-# cannot emit a golden that claims the baseline revision.
-frozen_pins="$here/frozen.sha1"
-if ! (cd "$frozen" && sha1sum -c "$frozen_pins" >/dev/null); then
-  echo "run_golden.sh: $frozen does not match $frozen_pins" >&2
-  exit 1
-fi
-
 jsonpath_jars=(
   "com/jayway/jsonpath/json-path/2.9.0/json-path-2.9.0.jar"
   "net/minidev/json-smart/2.5.0/json-smart-2.5.0.jar"
@@ -38,6 +32,46 @@ jsonpath_jars=(
   "org/slf4j/slf4j-api/2.0.11/slf4j-api-2.0.11.jar"
   "org/ow2/asm/asm/9.6/asm-9.6.jar"
 )
+frozen_pins="$here/frozen.sha1"
+golden="$here/evidence/jvm-host/golden.json"
+main=JsonPathOracleKt
+sources=("$here/JsonPathOracle.kt")
+corpora=("$here/fixtures.json")
+if [[ "${1:-}" == --selected && $# == 2 ]]; then
+  frozen="${LIBER_LEGADO:-D:/GithubRepositories/Android/legado-a7d37f17}"
+  jars="${JSONPATH_JARS:?set JSONPATH_JARS to an external artifact directory}"
+  expected=a7d37f1707a70a459ad708f4fe79341d1e42d716
+  if [[ "$(git -C "$frozen" rev-parse HEAD)" != "$expected" ||
+        -n "$(git -C "$frozen" status --porcelain)" ]]; then
+    echo "run_golden.sh: expected clean selected Legado $expected" >&2
+    exit 1
+  fi
+  frozen_pins="$here/frozen-selected.sha1"
+  pins="$here/jars-selected.sha256"
+  base=https://repo.maven.apache.org/maven2
+  jsonpath_jars=(
+    "com/jayway/jsonpath/json-path/3.0.0/json-path-3.0.0.jar"
+    "net/minidev/json-smart/2.6.0/json-smart-2.6.0.jar"
+    "net/minidev/accessors-smart/2.6.0/accessors-smart-2.6.0.jar"
+    "org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar"
+    "org/ow2/asm/asm/9.7.1/asm-9.7.1.jar"
+  )
+  golden="$2"
+  if [[ -e "$golden" ]]; then
+    echo "run_golden.sh: refusing to overwrite $golden" >&2
+    exit 1
+  fi
+  main=SelectedJsonPathOracleKt
+  sources+=("$here/SelectedJsonPathOracle.kt")
+  corpora+=("$here/fixtures-selected.json")
+elif [[ $# != 0 ]]; then
+  echo 'usage: run_golden.sh [--selected <new golden path>]' >&2
+  exit 64
+fi
+if ! (cd "$frozen" && sha1sum -c "$frozen_pins" >/dev/null); then
+  echo "run_golden.sh: $frozen does not match $frozen_pins" >&2
+  exit 1
+fi
 
 find_jar() { find "$gradle_cache/$1" -name "$2" | sort -V | tail -1; }
 require_jar() {
@@ -65,7 +99,7 @@ keep_jar="$(require_jar androidx.annotation/annotation-jvm 'annotation-jvm-*.jar
 mkdir -p "$jars"
 for path in "${jsonpath_jars[@]}"; do
   name="${path##*/}"
-  [ -f "$jars/$name" ] || curl -sS -o "$jars/$name" "$base/$path"
+  [ -f "$jars/$name" ] || curl -fsS -o "$jars/$name" "$base/$path"
 done
 (cd "$jars" && sha256sum -c "$pins" >/dev/null) || {
   echo "run_golden.sh: $jars does not match $pins" >&2
@@ -89,6 +123,9 @@ windows_classpath() {
 cp_win="$(windows_classpath)"
 
 out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+for index in "${!sources[@]}"; do sources[index]="$(jar "${sources[index]}")"; done
+for index in "${!corpora[@]}"; do corpora[index]="$(jar "${corpora[index]}")"; done
 java -Dfile.encoding=UTF-8 \
   -cp "$(jar "$kc");$(jar "$stdlib");$(jar "$reflect");$(jar "$coroutines");$(jar "$trove");$(jar "$annotations")" \
   org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
@@ -96,13 +133,10 @@ java -Dfile.encoding=UTF-8 \
   "$(jar "$frozen/app/src/main/java/io/legado/app/model/analyzeRule/RuleAnalyzer.kt")" \
   "$(jar "$frozen/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt")" \
   "$(jar "$here/FrozenDebugStub.kt")" \
-  "$(jar "$here/JsonPathOracle.kt")" >/dev/null
+  "${sources[@]}" >/dev/null
 
-# stderr carries SLF4J's "no providers" notice, which is not part of the record.
 java -Dfile.encoding=UTF-8 -cp "$(jar "$out");$cp_win" \
-  tool.jsonpath.JsonPathOracleKt \
-  "$(jar "$here/fixtures.json")" \
-  "$(jar "$here/evidence/jvm-host/golden.json")" 2>/dev/null
+  "tool.jsonpath.$main" "${corpora[@]}" "$(jar "$golden")"
 
 echo "kotlin-compiler-embeddable $(basename "$kc" .jar)" >&2
 echo "kotlin-stdlib $(basename "$stdlib" .jar)" >&2

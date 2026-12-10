@@ -4,9 +4,18 @@ Introduced on `wayfinder/43` from `master` at `8d4069d`, then integrated and
 corrected by the batch-9 controller. See ticket #43's resolution for the integrated
 commit and platform results. Source-derived expectations do not promote a frozen-device
 comparison or an unexecuted destination platform.
-The frozen revision is `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
+The frozen revision for this table is `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
 
-## Members and shapes
+For current evidence, [AUTH-SESSION and HTTP-BOUNDARY](https://github.com/qsgy-edge/liber/issues/137#issuecomment-6573568280)
+compare static login, `getHeaderMap(true)` and the enumerated HTTP helper shapes,
+with the named HTTP differences intact. [STATE-SESSION](https://github.com/qsgy-edge/liber/issues/146#issuecomment-6556444760)
+compares selected lifecycle behavior, including the book/chapter variable members
+implemented by #76 and TOC refresh restoration. [`toNumChapter`](../../tool/tonum_chapter_oracle/README.md)
+compares 26 cases against each of the historical and `a7d37f17` host-JVM goldens;
+its handset row remains `not-run`. See the [P5 audit](p5-windows-audit.md) for
+which platform receipts are current or need re-execution.
+
+## Members and shapes measured by #43
 
 | Member/family | Frozen source | Implemented shape and limit |
 |---|---|---|
@@ -29,8 +38,8 @@ source header scripts, argument-count overloads and numeral edges. Dispatcher te
 check bounded admission, response order and headers. `tool/host_surface_gate.dart`
 adds individually named rows to its existing checks and still disposes the bridge once.
 
-These expected values are **source-derived**. Windows execution tests the destination;
-no new frozen JVM/Android golden was executed. The archived WV-12 harness calls frozen
+The original #43 expected values are **source-derived**. Its Windows execution tested
+only the destination; it did not execute a frozen JVM/Android golden. The archived WV-12 harness calls frozen
 `ajaxAll` and observes ordering, but its WebView/concurrency evidence is not promoted by
 this slice. The frozen files inspected locally match the pinned tree after CRLF
 normalization. Git-blob SHA256 values (LF bytes) are:

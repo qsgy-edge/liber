@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/source/json_source_rules.dart';
+import 'package:pointycastle/digests/sha1.dart';
+import 'package:pointycastle/digests/sha256.dart';
 
 /// The frozen comparison for the JSONPath row (filters and slices).
 ///
@@ -31,8 +33,7 @@ import 'package:liber/source/json_source_rules.dart';
 void main() {
   const fixturesPath = 'tool/jsonpath_oracle/fixtures.json';
   const goldenPath = 'tool/jsonpath_oracle/evidence/jvm-host/golden.json';
-  const manifestPath =
-      'tool/jsonpath_oracle/evidence/jvm-host/manifest.json';
+  const manifestPath = 'tool/jsonpath_oracle/evidence/jvm-host/manifest.json';
 
   final fixtures = (jsonDecode(File(fixturesPath).readAsStringSync()) as Map)
       .cast<String, dynamic>();
@@ -40,20 +41,16 @@ void main() {
   final cases = (fixtures['cases'] as List).cast<Map>();
   final golden = (jsonDecode(File(goldenPath).readAsStringSync()) as Map)
       .cast<String, dynamic>();
-  final manifest =
-      (jsonDecode(File(manifestPath).readAsStringSync()) as Map)
-          .cast<String, dynamic>();
+  final manifest = (jsonDecode(File(manifestPath).readAsStringSync()) as Map)
+      .cast<String, dynamic>();
 
   test('every case in the corpus has a golden row with a text and a read', () {
-    expect(golden.keys.toSet(), {
-      for (final c in cases) c['name'] as String,
-    });
+    expect(golden.keys.toSet(), {for (final c in cases) c['name'] as String});
     for (final name in golden.keys) {
-      expect(
-        (golden[name] as Map).keys.toSet(),
-        {'text', 'read'},
-        reason: name,
-      );
+      expect((golden[name] as Map).keys.toSet(), {
+        'text',
+        'read',
+      }, reason: name);
     }
   });
 
@@ -74,12 +71,20 @@ void main() {
       final declaration = (c['declared'] as Map).cast<String, dynamic>();
       expect(entry['rule'], c['rule'], reason: c['name'] as String);
       expect(entry['kind'], declaration['kind'], reason: c['name'] as String);
-      expect(entry['reason'], declaration['reason'], reason: c['name'] as String);
+      expect(
+        entry['reason'],
+        declaration['reason'],
+        reason: c['name'] as String,
+      );
       expect(entry['frozenText'], row['text'], reason: c['name'] as String);
       expect(entry['frozenRead'], row['read'], reason: c['name'] as String);
     }
     expect(manifest['compared'], cases.length - declared.length);
     expect(manifest['baseline'], fixtures['baseline']);
+    expect(
+      _hex(SHA1Digest().process(File(goldenPath).readAsBytesSync())),
+      manifest['goldenSha1'],
+    );
   });
 
   test('the frozen corpus names its own provenance', () {
@@ -98,81 +103,215 @@ void main() {
     );
   });
 
-  test('the product matches the frozen field text, declared rows reported', () {
-    final compared = <String>[];
-    final notCompared = <String>[];
-    final failures = <String>[];
-    for (final c in cases) {
-      final name = c['name'] as String;
-      final rule = c['rule'] as String;
-      final declared = c['declared'] as Map?;
-      final row = (golden[name] as Map).cast<String, dynamic>();
-      final expected = row['text'];
-      final document = jsonDecode(documents[c['document']] as String);
+  test(
+    'the product matches the historical field text, declared rows reported',
+    () {
+      _compareScalar('14dd2494', cases, documents, golden);
+    },
+  );
 
-      Object? actual;
-      Object? refusal;
-      try {
-        actual = JsonSourceRules.extract(document, rule);
-      } catch (error) {
-        refusal = error;
-      }
-      final observed = refusal?.toString() ?? actual;
+  group('selected a7d37f17 (json-path 3.0.0)', () {
+    const root = 'tool/jsonpath_oracle';
+    const selected = '$root/evidence/jvm-host-selected';
+    const listCorpus = '$root/fixtures-selected.json';
+    final lists = _json(listCorpus);
+    final selectedGolden = _json('$selected/golden.json');
+    final scalarRows = (selectedGolden['scalar'] as Map)
+        .cast<String, dynamic>();
+    final listRows = (selectedGolden['lists'] as Map).cast<String, dynamic>();
+    final listCases = (lists['cases'] as List).cast<Map>();
+    final listDocuments = lists['documents'] as Map;
+    final selectedManifest = _json('$selected/manifest.json');
 
-      if (declared == null) {
-        if (refusal != null || observed != expected) {
-          failures.add(
-            '$name ($rule): expected ${jsonEncode(expected)}, '
-            'observed ${jsonEncode(observed)}',
+    test(
+      'the selected manifest binds both corpora and the executed golden',
+      () {
+        expect(
+          selectedManifest['baseline'],
+          'a7d37f1707a70a459ad708f4fe79341d1e42d716',
+        );
+        expect(lists['baseline'], selectedManifest['baseline']);
+        expect(
+          selectedManifest['library'],
+          'com.jayway.jsonpath:json-path:3.0.0',
+        );
+        expect(lists['library'], selectedManifest['library']);
+        final hashes = selectedManifest['sha256'] as Map;
+        expect(
+          hashes.keys,
+          unorderedEquals([
+            fixturesPath,
+            listCorpus,
+            '$root/frozen-selected.sha1',
+            '$root/jars-selected.sha256',
+            '$root/SelectedJsonPathOracle.kt',
+            '$root/JsonPathOracle.kt',
+            '$root/FrozenDebugStub.kt',
+            '$root/run_golden.sh',
+            '$selected/golden.json',
+          ]),
+        );
+        for (final entry in hashes.entries) {
+          final content = File(entry.key as String).readAsStringSync();
+          final bytes = utf8.encode(content.replaceAll('\r\n', '\n'));
+          expect(
+            _hex(SHA256Digest().process(bytes)),
+            entry.value,
+            reason: entry.key as String,
           );
-        } else {
-          compared.add(name);
         }
-        continue;
+        expect(
+          _hex(
+            SHA1Digest().process(
+              File('$selected/golden.json').readAsBytesSync(),
+            ),
+          ),
+          selectedManifest['goldenSha1'],
+        );
+        expect(cases, hasLength(85));
+        expect(scalarRows.keys, unorderedEquals(cases.map((c) => c['name'])));
+        expect(listRows.keys, unorderedEquals(listCases.map((c) => c['name'])));
+        final declared = cases.where((c) => c['declared'] != null);
+        expect(selectedManifest['notCompared'], [
+          for (final c in declared)
+            {
+              'name': c['name'],
+              'rule': c['rule'],
+              ...(c['declared'] as Map),
+              'frozenText': scalarRows[c['name']]['text'],
+              'frozenRead': scalarRows[c['name']]['read'],
+            },
+        ]);
+        expect(
+          selectedManifest['scalarCompared'],
+          cases.length - declared.length,
+        );
+        expect(selectedManifest['stringListCompared'], listCases.length);
+        expect(selectedManifest['listCompared'], listCases.length);
+      },
+    );
+
+    test('all 85 scalar rows retain their compare or named refusal', () {
+      _compareScalar('a7d37f17', cases, documents, scalarRows);
+    });
+
+    test('the product preserves the selected raw list values and order', () {
+      for (final c in listCases) {
+        final rule = c['rule'] as String;
+        final document = jsonDecode(listDocuments[c['document']] as String);
+        expect(
+          JsonSourceRules.list(document, rule),
+          listRows[c['name']]['list'],
+          reason: '${c['name']} ($rule)',
+        );
       }
-      final expectedRefusal = _refusalFor[declared['kind']];
-      if (refusal == null) {
-        failures.add(
-          '$name ($rule): declared ${declared['kind']} but the product now '
-          'compares it (${jsonEncode(observed)})',
-        );
-      } else if (expectedRefusal == null) {
-        failures.add(
-          '$name ($rule): declared kind ${declared['kind']} has no refusal '
-          'type in _refusalFor',
-        );
-      } else if (!expectedRefusal.matches(refusal, {})) {
-        failures.add(
-          '$name ($rule): declared ${declared['kind']} refused with '
-          '${refusal.runtimeType}, expected $expectedRefusal',
+      stdout.writeln(
+        'jsonpath a7d37f17 getList compared: ${listCases.length}, notCompared: 0',
+      );
+    });
+
+    test('the product renders and merges selected string lists', () {
+      for (final c in listCases) {
+        final rule = c['rule'] as String;
+        final document = jsonDecode(listDocuments[c['document']] as String);
+        expect(
+          JsonSourceRules.stringList(document, rule),
+          listRows[c['name']]['stringList'],
+          reason: '${c['name']} ($rule)',
         );
       }
-      notCompared.add(
-        '$name (${declared['kind']}): expected ${jsonEncode(expected)}, '
-        'observed ${jsonEncode(observed)} — ${declared['reason']}',
+      stdout.writeln(
+        'jsonpath a7d37f17 getStringList compared: ${listCases.length}, notCompared: 0',
+      );
+    });
+  });
+}
+
+Map<String, dynamic> _json(String path) =>
+    (jsonDecode(File(path).readAsStringSync()) as Map).cast<String, dynamic>();
+
+String _hex(List<int> bytes) =>
+    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+
+void _compareScalar(
+  String baseline,
+  List<Map> cases,
+  Map<String, dynamic> documents,
+  Map<String, dynamic> golden,
+) {
+  final compared = <String>[];
+  final notCompared = <String>[];
+  final failures = <String>[];
+  for (final c in cases) {
+    final name = c['name'] as String;
+    final rule = c['rule'] as String;
+    final declared = c['declared'] as Map?;
+    final row = (golden[name] as Map).cast<String, dynamic>();
+    final expected = row['text'];
+    final document = jsonDecode(documents[c['document']] as String);
+
+    Object? actual;
+    Object? refusal;
+    try {
+      actual = JsonSourceRules.extract(document, rule);
+    } catch (error) {
+      refusal = error;
+    }
+    final observed = refusal?.toString() ?? actual;
+
+    if (declared == null) {
+      if (refusal != null || observed != expected) {
+        failures.add(
+          '$name ($rule): expected ${jsonEncode(expected)}, '
+          'observed ${jsonEncode(observed)}',
+        );
+      } else {
+        compared.add(name);
+      }
+      continue;
+    }
+    final expectedRefusal = _refusalFor[declared['kind']];
+    if (refusal == null) {
+      failures.add(
+        '$name ($rule): declared ${declared['kind']} but the product now '
+        'compares it (${jsonEncode(observed)})',
+      );
+    } else if (expectedRefusal == null) {
+      failures.add(
+        '$name ($rule): declared kind ${declared['kind']} has no refusal '
+        'type in _refusalFor',
+      );
+    } else if (!expectedRefusal.matches(refusal, {})) {
+      failures.add(
+        '$name ($rule): declared ${declared['kind']} refused with '
+        '${refusal.runtimeType}, expected $expectedRefusal',
       );
     }
-
-    // The report is the comparator's own verdict list: the rows it compared, the
-    // rows it could not, and, by name and value, anything that differs. It goes
-    // to stdout because a `notCompared` row is the harness's observation, not a
-    // hidden skip (the contract's wording), and to failures so a red run names
-    // the values.
-    stdout.writeln('jsonpath compared: ${compared.length}');
-    for (final line in notCompared) {
-      stdout.writeln('jsonpath notCompared: $line');
-    }
-    expect(failures, isEmpty, reason: failures.join('\n'));
-    expect(
-      notCompared,
-      hasLength(
-        cases.where((c) => c['declared'] != null).length,
-      ),
-      reason: notCompared.join('\n'),
+    notCompared.add(
+      '$name (${declared['kind']}): expected ${jsonEncode(expected)}, '
+      'observed ${jsonEncode(observed)} — ${declared['reason']}',
     );
-    expect(compared, hasLength(cases.length - notCompared.length));
-    printOnFailure('notCompared:\n${notCompared.join('\n')}');
-  });
+  }
+
+  // The report is the comparator's own verdict list: the rows it compared, the
+  // rows it could not, and, by name and value, anything that differs. It goes
+  // to stdout because a `notCompared` row is the harness's observation, not a
+  // hidden skip (the contract's wording), and to failures so a red run names
+  // the values.
+  stdout.writeln(
+    'jsonpath $baseline getString compared: ${compared.length}, notCompared: ${notCompared.length}',
+  );
+  for (final line in notCompared) {
+    stdout.writeln('jsonpath notCompared: $line');
+  }
+  expect(failures, isEmpty, reason: failures.join('\n'));
+  expect(
+    notCompared,
+    hasLength(cases.where((c) => c['declared'] != null).length),
+    reason: notCompared.join('\n'),
+  );
+  expect(compared, hasLength(cases.length - notCompared.length));
+  printOnFailure('notCompared:\n${notCompared.join('\n')}');
 }
 
 /// The refusal each declared kind must produce, so a row that starts failing a

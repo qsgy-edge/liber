@@ -75,7 +75,7 @@ private val whitespace = Regex("\\s+")
 private fun requireTranscription(frozenPath: File) {
     val frozen = whitespace.replace(frozenPath.readText(Charsets.UTF_8), "")
     val transcribed = whitespace.replace(FROZEN_BODY, "")
-    check(frozen.contains(transcribed)) {
+    check(frozen.contains("funtoNumChapter(s:String?):String?{$transcribed}")) {
         "${frozenPath.path} no longer contains the transcribed toNumChapter body; " +
             "re-read JsExtensions.kt and update FROZEN_BODY"
     }
@@ -109,5 +109,5 @@ fun main(args: Array<String>) {
         golden[case.name] = first
     }
     File(args[1]).writeText(gson.toJson(golden), Charsets.UTF_8)
-    println("wrote ${golden.size} rows from ${fixtures.baseline} (${jsExtensions.sha1})")
+    println("wrote ${golden.size} rows using corpus from ${fixtures.baseline}")
 }

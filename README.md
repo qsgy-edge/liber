@@ -23,7 +23,7 @@ Current capabilities on `master`:
 Live status, gates, and remaining scope:
 
 - Live route, active tickets, and platform delivery order live in the [`wayfinder:map` issue (`#1`)](https://github.com/qsgy-edge/liber/issues/1).
-- Phase and per-platform claim gates live in [`docs/compatibility/delivery-phases.md`](docs/compatibility/delivery-phases.md), and remaining capability gaps are tracked in [`docs/compatibility/book-source-capability-matrix.md`](docs/compatibility/book-source-capability-matrix.md). App builds alone are not runtime or compatibility claims; a Book Source is compatible on a platform only when every stage it reaches passes the differential contract there.
+- [Delivery phases](docs/compatibility/delivery-phases.md) define the per-platform claim gates. The [capability matrix](docs/compatibility/book-source-capability-matrix.md) indexes implemented surfaces; the [P5 audit](docs/compatibility/p5-windows-audit.md) tracks comparison receipts and gaps. A Book Source is compatible on a platform only when every stage it reaches passes the differential contract there.
 
 ## Layout
 
@@ -201,11 +201,12 @@ dart run tool/source_triage.dart <path-to-fjs.dll> <exported-sources.json>
 
 ## Verification and evidence
 
-- Goldens for the source runtime are produced by executing the frozen Legado
-  baseline, never written by hand; the comparison scripts and the committed
-  goldens live in `tool/`. The harnesses for those runs are in this repository;
-  the WebView contract harness is in `liber-archive` because it links against
-  the frozen application's classes.
+- Goldens are produced by executing pinned Legado code. `tool/` contains the
+  replay tools, committed historical goldens and the selected JSONPath and
+  `toNumChapter` host-JVM goldens. Selected-reference device bundles for Spec A
+  are external and bound to their ticket receipts. The [P5 audit](docs/compatibility/p5-windows-audit.md)
+  separates those bundles from runnable local comparisons and records the
+  independent WebView destination evidence.
 - Aggregate compatibility claims must keep `not-run` rows, coverage gaps, and
   policy rejections visible. A green workflow is not a compatibility verdict.
 - The delivery phases and the claim ladder live in

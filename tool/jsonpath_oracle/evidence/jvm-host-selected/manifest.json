@@ -1,0 +1,122 @@
+{
+  "baseline": "a7d37f1707a70a459ad708f4fe79341d1e42d716",
+  "referenceRelease": "3.26101819",
+  "library": "com.jayway.jsonpath:json-path:3.0.0",
+  "provenance": "Source-executed on Windows host JVM; no device observation. The 85 scalar inputs are reused from the historical corpus; only the selected sources and jars supply the expected outputs.",
+  "command": "bash tool/jsonpath_oracle/run_golden.sh --selected <new golden path>",
+  "toolchain": {
+    "java": "21.0.4 (Android Studio JBR, Windows x64)",
+    "kotlinCompiler": "2.3.20",
+    "kotlinStdlib": "2.3.20",
+    "gson": "2.11.0",
+    "androidxAnnotation": "1.10.0",
+    "jvmTarget": "1.8"
+  },
+  "sha256": {
+    "tool/jsonpath_oracle/fixtures.json": "ae340c45b570e1daf71affc82e7c1c444c54da2c964a30173d2eaa6a2077f951",
+    "tool/jsonpath_oracle/fixtures-selected.json": "45b87b340f7c1cd919c7313d79e633ad57b925f3e28644a91828ea956db476df",
+    "tool/jsonpath_oracle/frozen-selected.sha1": "fcca1546868417640650293bd65ea596b34add596916f447d318290148ee5609",
+    "tool/jsonpath_oracle/jars-selected.sha256": "35014d7e9dcde8a583fb0b32055d86a049c0c978c6437658db8285814abd421c",
+    "tool/jsonpath_oracle/SelectedJsonPathOracle.kt": "cbe0678a5d68453df0f01005824f238adbac4397a9205b5e3d9b6f859f9e40ad",
+    "tool/jsonpath_oracle/JsonPathOracle.kt": "993070f3a19c8e87c1bab88a002a7c5b53b000392a8d4c177abce813882d82a2",
+    "tool/jsonpath_oracle/FrozenDebugStub.kt": "c2ba1e5c65ddc9d92892b0ed957f3f139baa059f1287cf219d0d6dfca224205b",
+    "tool/jsonpath_oracle/run_golden.sh": "fc07840bb4c3adcde2a3a3bd1ae4f145264796414be33f9ea185f57c4583d104",
+    "tool/jsonpath_oracle/evidence/jvm-host-selected/golden.json": "a268fbbd4f61a0a88e2b11b88a1702b148d8aa344d1d9b9017635dc9b8993091"
+  },
+  "goldenSha1": "af31803270623c80728442b64ba483e957323084",
+  "determinism": "Two fresh readers per case; two complete generations produced byte-identical goldens.",
+  "scalarCompared": 74,
+  "notCompared": [
+    {
+      "name": "declared-scan-index-guard",
+      "rule": "$..[0].content",
+      "kind": "scan-element-index",
+      "reason": "The matrix row names `$..[N]...` as refused by name: the frozen ScanPathToken.walkArray element-index guard is what decides what it answers, and this reader refuses the form instead of guessing it. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "A",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-scan-wildcard",
+      "rule": "$..*.content",
+      "kind": "scan-element-index",
+      "reason": "The same guard reached through the `$..*.` spelling. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-operator-triple-equals",
+      "rule": "$.data[?(@.hasContent===1)].content",
+      "kind": "operator-not-run",
+      "reason": "The library knows `===` and this reader does not run it, which the matrix row names. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "A",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-operator-contains",
+      "rule": "$.data[?(@.title contains 'T')].content",
+      "kind": "operator-not-run",
+      "reason": "`contains` is one of the operators the matrix row lists as not run. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "A",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-operator-subsetof",
+      "rule": "$.data[?(@.tags subsetof ['x'])].content",
+      "kind": "operator-not-run",
+      "reason": "`subsetof` from the same list. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "B",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-function-in-filter-path",
+      "rule": "$.data[?(@.title.length() > 1)].content",
+      "kind": "unsupported-path-form",
+      "reason": "A function call in a filter path, which the matrix row lists among the refused path forms. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "ok"
+    },
+    {
+      "name": "declared-quoted-property",
+      "rule": "$.data['title']",
+      "kind": "unsupported-path-form",
+      "reason": "A quoted property name, refused by name in the matrix row. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "error:com.jayway.jsonpath.PathNotFoundException"
+    },
+    {
+      "name": "declared-slice-step",
+      "rule": "$.data[::2]",
+      "kind": "refused-by-both",
+      "reason": "`[::n]` is refused by the library and by this reader, so the compared text the frozen side would carry is the empty one getString leaves — the two shapes differ and the matrix row names both. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "error:com.jayway.jsonpath.InvalidPathException"
+    },
+    {
+      "name": "declared-slice-all",
+      "rule": "$.data[:]",
+      "kind": "refused-by-both",
+      "reason": "`[:]` from the same sentence. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "error:com.jayway.jsonpath.InvalidPathException"
+    },
+    {
+      "name": "declared-slice-over-map",
+      "rule": "$.meta[1:2]",
+      "kind": "failed-read-shape",
+      "reason": "The recorded divergence in the matrix row: a definite slice over a non-array is a named FormatException where the frozen reader swallows the library PathNotFoundException into an empty text. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "error:com.jayway.jsonpath.PathNotFoundException"
+    },
+    {
+      "name": "declared-slice-over-null",
+      "rule": "$.nul[1:2]",
+      "kind": "failed-read-shape",
+      "reason": "The same divergence over a null value. [docs/compatibility/book-source-capability-matrix.md:121]",
+      "frozenText": "",
+      "frozenRead": "error:com.jayway.jsonpath.PathNotFoundException"
+    }
+  ],
+  "stringListCompared": 18,
+  "listCompared": 18,
+  "hashEncoding": "UTF-8 text with LF line endings"
+}

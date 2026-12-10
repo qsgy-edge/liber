@@ -19,12 +19,32 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-frozen="${LIBER_LEGADO:-D:/GithubRepositories/Android/legado}"
+case "${1:-}" in
+  '')
+    frozen="${LIBER_LEGADO:-D:/GithubRepositories/Android/legado}"
+    pins="$here/frozen.sha1"
+    golden="$here/evidence/jvm-host/golden.json"
+    ;;
+  --selected)
+    if [[ $# != 2 || -e "$2" ]]; then
+      echo "usage: $0 --selected <new golden path>" >&2
+      exit 2
+    fi
+    frozen="${LIBER_LEGADO:-D:/GithubRepositories/Android/legado-a7d37f17}"
+    pins="$here/frozen-selected.sha1"
+    golden="$2"
+    revision="a7d37f1707a70a459ad708f4fe79341d1e42d716"
+    if [ "$(git -C "$frozen" rev-parse HEAD)" != "$revision" ] || [ -n "$(git -C "$frozen" status --porcelain --untracked-files=all)" ]; then
+      echo "run_golden.sh: selected checkout must be clean at $revision" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "usage: $0 [--selected <new golden path>]" >&2; exit 2 ;;
+esac
 gradle_cache="${GRADLE_CACHE:-$HOME/.gradle/caches/modules-2/files-2.1}"
 
 # The frozen hashes this golden is labelled with: a dirty or different checkout
 # cannot emit a golden that claims the baseline revision.
-pins="$here/frozen.sha1"
 if ! (cd "$frozen" && sha1sum -c "$pins" >/dev/null); then
   echo "run_golden.sh: $frozen does not match $pins" >&2
   exit 1
@@ -74,6 +94,8 @@ fi
 
 jar() { cygpath -w "$1"; }
 out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+mkdir -p "$(dirname "$golden")"
 
 java -Dfile.encoding=UTF-8 \
   -cp "$(jar "$kc");$(jar "$stdlib");$(jar "$reflect");$(jar "$coroutines");$(jar "$trove");$(jar "$annotations")" \
@@ -88,7 +110,7 @@ java -Dfile.encoding=UTF-8 \
 java -Dfile.encoding=UTF-8 -cp "$(jar "$out");$(jar "$stdlib");$(jar "$gson")" \
   tool.tonum.ToNumChapterOracleKt \
   "$(jar "$here/fixtures.json")" \
-  "$(jar "$here/evidence/jvm-host/golden.json")" \
+  "$(jar "$golden")" \
   "$(jar "$frozen/app/src/main/java/io/legado/app/help/JsExtensions.kt")"
 
 echo "kotlin-compiler-embeddable $(basename "$kc" .jar)" >&2

@@ -1,119 +1,123 @@
-# P5 audit — the v1-scope rows against Windows differential evidence
+# P5 Book Source compatibility audit
 
-Ticket: the audit was run by the batch-14 controller on 2026-09-24 (no ticket; this document is the
-record, and `docs/compatibility/delivery-phases.md` cites it). It answers one question against the
-phase table's P5 exit criterion — *"for every in-v1 row: a differential fixture and a passing
-comparison"* — and records the answer it found rather than the answer the route wanted.
+[#74](https://github.com/qsgy-edge/liber/issues/74) remains open. The Windows
+comparisons below refresh the checked-in fixtures, not the external device
+bundles or the other platforms. The P5 aggregate is withheld.
 
-**Verdict.** Every v1 differential fixture that exists **passes on Windows** on the integrated tree.
-The P5 exit criterion is **not met**: 16 v1 capability rows have no differential fixture at all, and
-one row's only evidence is a recorded report that no command re-derives. The differential contract is
-explicit that this blocks the claim — *"a capability with no fixture is a declared coverage gap. A
-gap blocks every aggregate claim that depends on that capability"* — so **no v1-scope compatibility
-claim is recorded for Windows (or any platform) by this batch**. What is recorded is the gap list
-below, with each row's owner, so the next batch can close rows instead of re-auditing.
+- Historical reference: `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
+- Selected reference: Legado `3.26101819`, `a7d37f1707a70a459ad708f4fe79341d1e42d716`.
+- Windows destination: `master` based on `d0e9b6a3f2e83dfec191f4fed5b261c29a41ee61`
+  with the JSON list changes in this revision. `flutter build windows --debug --no-pub` exited 0.
+  `build/windows/x64/runner/Debug/fjs.dll` SHA-256:
+  `4a22f0c4d4e0e3d5b683f593e25ea2ead3dec04c06bd88b5a92500dc66931a80`.
 
-## 1. Executed Windows differentials (all pass)
+## Checked-in historical fixtures on Windows
 
-Tree: `master` `2ff2e0d`, native library `build/windows/x64/runner/Debug/fjs.dll`
-sha256 `2cc5454f50cef752…`, controller-run on 2026-09-24. Commands are the ones the
-capability rows' own tickets recorded; each row's verdict is the comparator's own.
+Use a matching debug DLL and a fresh output directory outside the repository.
+In the commands below, `<A>` is `android-17-os4.0.0.31`, `<B>` is
+`android-17-os4.0.0.25`, and `<C>` is `android-17-os4.0.4.0`.
+All historical inputs retain their original identities and `notCompared` rows.
 
-| Corpus | Command | Windows result |
+| Corpus | Command | Rerun verdict |
 |---|---|---|
-| SLICE-01 (first slice R2–R9) | `dart run tool/first_slice_replay.dart <dll> --out …` then `dart run tool/first_slice_compare.dart tool/first_slice/evidence/android-17-os4.0.0.31/golden.json …` | `status: pass`, **8 pass / 0 fail / 9 notCompared** |
-| FIELDS-01 (result fields, content title, `canReName`, `wordCount`) | `dart run tool/result_field_replay.dart <dll> …` then `dart run tool/result_field_compare.dart tool/result_field_oracle/evidence/android-17-os4.0.0.31/golden.json …` | **8 pass / 0 fail / 6 notCompared** |
-| REQUEST-01 v2 (charset decode, redirect rules, query bytes, page lists, defaults) | `dart run tool/nested_oracle_compare.dart --requests <dll> tool/nested_oracle/evidence/android-17-os4.0.0.31/request-oracle.json …` | **20 pass / 0 fail / 3 notCompared** (23 rows, 3 declared divergences) |
-| HTML extraction corpus (45 cases, incl. the 4 rule-field rows) | `dart run tool/html_adapter_gate.dart <dll> tool/html_oracle/evidence/android-17-os4.0.0.31/golden.json …` | **pass, 45 cases compared against the frozen golden** |
-| Nested/shared JS scope | `dart run tool/nested_oracle_compare.dart <dll> tool/nested_oracle/evidence/android-17-os4.0.0.25/golden.json …` | `pass`, `countMatches`/`requestsMatch` true |
-| Execution-model state | `dart run tool/state_oracle_compare.dart <dll> tool/nested_oracle/evidence/android-17-os4.0.0.25/state-expanded-golden.json …` | `pass`, 0 differences, 1 named `notCompared` |
-| Replacement JavaScript | `dart run tool/replace_js_oracle/compare.dart <dll> tool/replace_js_oracle/evidence/android-17-os4.0.0.31/golden.json …` | **11 pass / 0 fail / 2 notCompared** |
-| reSegment stage | `flutter test test` (`test/content_re_segment_differential_test.dart`, JVM-host golden) | pass (part of the 724-test suite) |
-| `toNumChapter` (Chinese numerals, shorthand, invalid, signed-Int overflow) | `bash tool/tonum_chapter_oracle/run_golden.sh` then `flutter test test/to_num_chapter_differential_test.dart` (JVM-host golden, the frozen `AppPattern`/`StringUtils` bytes executed) | pass, **26 cases compared**; the golden re-runs byte-identically (batch 16) |
-| JSONPath adapter (85-rule corpus) | `bash tool/jsonpath_oracle/run_golden.sh` then `flutter test test/jsonpath_differential_test.dart` (the frozen `AnalyzeByJSonPath`/`RuleAnalyzer` against json-path 2.9.0, JVM-host golden) | pass, **74 rules compared / 11 declared `notCompared`**, each declared row printed with expected and observed (batch 16) |
-| Runtime gates (per-platform row set) | `python tool/ci_runtime.py windows x86_64-pc-windows-msvc` | **16 rows, exit 0** (manifest in `.ci-results/`) |
+| SLICE-01 | `dart run tool/first_slice_replay.dart <dll> --out <slice.json>`; `dart run tool/first_slice_compare.dart tool/first_slice/evidence/<A>/golden.json <slice.json> <out>` | exit 0 / 0; 8 pass / 0 fail / 9 notCompared |
+| FIELDS-01 | `dart run tool/result_field_replay.dart <dll> --out <fields.json>`; `dart run tool/result_field_compare.dart tool/result_field_oracle/evidence/<A>/golden.json <fields.json> <out>` | exit 0 / 0; 8 / 0 / 6 |
+| REQUEST-01 v2 | `dart run tool/nested_oracle_compare.dart --requests <dll> tool/nested_oracle/evidence/<A>/request-oracle.json <out>` | exit 0; 20 / 0 / 3 |
+| HTML extraction | `dart run tool/html_adapter_gate.dart <dll> tool/html_oracle/evidence/<A>/golden.json <out> tool/html_oracle/evidence/<A>/fixtures.json` | exit 0; 45 compared, zero mismatches |
+| Nested/shared JS | `dart run tool/nested_oracle_compare.dart <dll> tool/nested_oracle/evidence/<B>/golden.json <out>` | exit 0; 15 observations / 8 requests, zero mismatches |
+| Execution-model STATE | `dart run tool/state_oracle_compare.dart <dll> tool/nested_oracle/evidence/<B>/state-expanded-golden.json <out>` | exit 0; 4 requests, zero differences, 1 notCompared (`firstCompletesWhileSecondHeld`) |
+| JSLIB-01 v2 | `dart run tool/nested_oracle_compare.dart --jslib <dll> tool/nested_oracle/evidence/<C>/jslib-oracle.json <out>` | exit 0; 18 observations / 7 requests, zero mismatches |
+| REPLACE-JS-01 | `dart run tool/replace_js_oracle/compare.dart <dll> tool/replace_js_oracle/evidence/<A>/golden.json <out>` | exit **1**; **10 / 1 / 2**. The historical `js-match-and-capture` content mismatch is the known result after #138's replacement change; not a pass against this golden. |
 
-The `notCompared` entries are the contract's own recorded categories (platform-generated headers,
-provenance fields, the execution-model divergence, the three REQUEST-01 divergences); each carries
-its reason in the report JSON, and none of them is inside a claimed row.
+With `LIBER_FJS_LIBRARY` set to the DLL above, this command exited 0 (17 tests):
 
-Outside this table but re-executed in the same batch: the **WebView destination corpus on Windows**
-(14 fixtures through one binary, sampled equal around every fixture — 13 `match`, `WV-14`
-`policy-rejected` because WebView2 cannot surface a certificate error), with the manifest rewritten to
-the current revision so the committed rows describe it; and on 2026-09-24, with the handset attached, the
-**Android half of the same corpus**: the frozen oracle re-captured for the device's current fingerprint
-(`evidence/android-os4.0.0.31/`, 14/14 rows, System WebView 155.0.8059.4 — the operator-confirmed pin that
-supersedes the 154-pinned golden) and the 14 destination rows through the product adapter
-(`evidence/android-destination/`, 13 `match` + `WV-14` `policy-rejected` with its certificate checks true,
-one APK hash across the sweep). The archived prototype rows are refused by name by the comparator and are
-superseded. The iOS, macOS and Linux destination rows stay `not-run`, so the five-platform aggregate does
-not follow.
+```text
+flutter test --no-pub -r expanded test/content_re_segment_differential_test.dart test/to_num_chapter_differential_test.dart test/jsonpath_differential_test.dart
+```
 
-## 2. A row whose evidence is a recorded result, not a re-runnable comparison
+It covers historical reSegment
+6 cases, chapter numerals 26, and JSONPath 2.9.0 74 compared / 11 named
+`notCompared`, plus the selected comparisons below. The host-surface gate
+(`dart run tool/host_surface_gate.dart <dll>`) passed 110/110 and
+`python tool/ci_runtime.py windows x86_64-pc-windows-msvc` passed 17/17 (manifest
+SHA-256 `9c9976e0fa8f0527c86b4f171520b3642c5bfabaad41f3a1d386179ba6529cb6`,
+ignored `.ci-results/`). The latter's default HTML gate is product-only.
 
-| Row | Owner | State |
+## Selected host-JVM fixtures
+
+These reference source executions are reproducible from the checked-in inputs
+and selected pins. They do not constitute Android device rows. Both selected
+generators run each case twice and produced byte-identical output on an
+independent invocation. The destination tests consume both reference revisions.
+
+| Surface | Selected Windows result | Evidence |
 |---|---|---|
-| User replace rules on TOC titles and content | #17 | `tool/replace_rule_oracle/evidence/comparison.json` records the 2026-09-21 handset run (13 pass / 0 fail / 2 notCompared). The capture it came from was never committed, so no command re-derives it; the comparator now refuses that file by name and says what a golden is (#70, batch 14). The rows stay that run's result. |
+| JSONPath | json-path 3.0.0: `getString` 74 compared / 11 existing `notCompared`; `getStringList` 18 and `getList` 18, zero differences | [JSONPath oracle](../../tool/jsonpath_oracle/README.md), `tool/jsonpath_oracle/evidence/jvm-host-selected/{golden,manifest}.json`. The 85 scalar outcomes are unchanged. Selected text lists render containers in Java/json-smart form before replacement; an explicit null path leaves `||` fallback in play. Raw lists keep JSON values and omit nulls in `%%`, while text lists keep `"null"`. |
+| `java.toNumChapter` | 26 compared / 0 `notCompared`; the selected bytes produce the same golden as the historical run | [Chapter number oracle](../../tool/tonum_chapter_oracle/README.md), `tool/tonum_chapter_oracle/evidence/jvm-host-selected/{golden,manifest}.json`. The selected `AppPattern` and `StringUtils` were compiled; the oracle checks the `JsExtensions` transcription. |
 
-## 3. Declared coverage gaps (no differential fixture)
+## Selected device reference and destination receipts
 
-Each row below is implemented and covered by tests or a gate (the capability matrix's ✅), but the
-contract wants a frozen comparison, and there is none. The owner column is the ticket that would
-build it.
+The non-Apple [Spec A acceptance](https://github.com/qsgy-edge/liber/issues/133#issuecomment-7215371536)
+is bound to `1d0ac8757bb2937bbcb05786f4320a5b1fbfa736` and its original binaries on
+Windows, Linux ARM64 and Android ARM64. The Git tree contains the ordinary-source
+corpora and tools. The selected device bundles below are external; no usable
+copies were found in the accessible local evidence directory. Replaying an older
+committed golden does not refresh any selected device row.
 
-**Batch 15 measured all seventeen families against the operator's used set** (`dart run
-tool/source_triage.dart --usage <backup.zip>`, `#74`): **no family is unused** — the used set calls every
-one of them, from `ajaxAll` and `java.connect(` at 1 of 150 up to `loginCheckJs` at 9 of 150 — so
-`decision 18`'s "zero usage retires a row" route retires nothing here. The operator signed this
-disposition list (2026-09-24):
-
-- **Build a differential fixture** — the rows below whose product claim matches the frozen: the
-  request/login/limiter families, the rule-derived families, the multi-URL shapes, the hatches, the
-  emulated members and the cleanup rules. **`#74` owns them** (wave 2 builds them family by family).
-- **`policy-rejected`** — the TLS row: the baseline trusts every certificate unconditionally
-  (`HttpHelper.kt:63-65`), so the product's validation default plus the per-source confirmation is a
-  *deliberate* divergence with no parity to compare; the divergence is recorded in ADR 0011 §5 and the
-  differential contract, and `#75`'s WebView halves now reach the same confirmation.
-- **Product-owned, not a differential row** — host-surface cleanup on delete/re-point and the bound on
-  persisted growth (`#36`/`#37`): the frozen has no counterpart, and the same is true of the JSON
-  pipeline (#29) and libfjs's runtime tests (#35), which are excluded below.
-- **Implemented instead of retired** — the `book`/`chapter` variable members: the one used call site
-  made "record a divergence" the wrong answer, and `#76` implemented the whole six-member family
-  (batch 15).
-
-| v1 row | Owner | What exists today |
-|---|---|---|
-| Login flow (`loginUrl`, `loginUi`, `loginCheckJs`) | #59/#60 | product tests + a driven run (batch 11); the UI half of `loginUi` is `policy-rejected` (a visible page cannot be driven headlessly) |
-| TOC markers (`updateTime`, `isVolume`, `isVip`, `isPay`) | #13 | extracted, persisted (schema v6) and shown; product tests |
-| `bookUrlPattern` | #61 | product tests + a driven run |
-| Source variables (`getVariable`/`setVariable`) | #59 | host-surface gate + product tests |
-| Book and chapter variables (`book`/`chapter` `.getVariable`/`.putVariable`/`.variable`) | #76 | implemented in batch 15 over `books.variable`/`chapters.variable`, gate-checked — the gap that remains is the differential fixture, not the capability |
-| Local `jsLib` shared scope | #13 | product tests |
-| Per-source concurrency and `concurrentRate` | #42 | the limiter around every source request; the frozen multi-URL `nextTocUrl` branch is recorded unexercised |
-| `enabledCookieJar` parity | #42 | product tests; the session/persistent split divergence is recorded |
-| `java` multi-URL `ajax`/`ajaxAll`, header-string `connect`, `getHeaderMap` | #43 | source-derived Windows tests + host gate; `docs/compatibility/host-surface-43.md` states no frozen golden was executed |
-| `toNumChapter` Chinese numerals | #43 | **host-JVM fixture since batch 16** (`tool/tonum_chapter_oracle/`, 26 cases: fullwidth and Chinese numerals, the frozen shorthand, invalid `-1`, signed-Int overflow) — the claim moved from source-derived to frozen-executed; the device rows stay `not-run` |
-| JSONPath filters and slices | #44 | **host-JVM fixture since batch 16** (`tool/jsonpath_oracle/`, 85 rules, 74 compared / 11 declared `notCompared`); the field text now renders json-smart's own container and escape forms (`_fieldText`, `#78`), and the sibling `getStringList`/`list` boundary is named as out-of-corpus |
-| Multi-URL page results and `imageStyle` | #14/#67 | product tests and widget rows; the frozen-device layout rows stay `not-run` (no handset in batch 14) |
-| User-confirmed browser and captcha hatches | #32 | product tests + host gate; the visible-page rows are `policy-rejected` for the same reason as `loginUi` |
-| Named refusals, emulated `androidId`/`getWebViewUA`, bounded logs and toasts | #31 | host gate; the emulated members are named divergences by design |
-
-| Disposition | Families |
+| v1 row | Selected evidence and current boundary |
 |---|---|
-| Build a fixture (`#74` wave 2) | login (non-UI), TOC markers, `bookUrlPattern`, source variables, book/chapter variables, local `jsLib`, concurrency and `concurrentRate`, `enabledCookieJar`, the `java` multi-URL family, `toNumChapter`, JSONPath, multi-URL page results, the hatches' non-UI half |
-| `policy-rejected` | TLS per-source exception; the `loginUi` and hatch *visible-page* halves |
-| Out of the differential set | host-surface cleanup/growth (`#36`/`#37`) |
-| Implemented (was a gap) | book/chapter variable members (`#76`) |
+| `loginUrl`, `loginCheckJs`, `loginUi` | [A2 AUTH](https://github.com/qsgy-edge/liber/issues/137#issuecomment-6573568280) compares static login, stage hooks, stored headers and seed/restart. The interactive static form is product-tested; AUTH does not compare it. Dynamic login UI is external. |
+| `enabledCookieJar` | AUTH covers sources with the jar enabled and disabled, cookie use and restart. Cookie ownership and named storage differences remain in the contract. |
+| TOC fields `updateTime`, `isVolume`, `isVip`, `isPay`; `bookUrlPattern` | [A3 FIELDS](https://github.com/qsgy-edge/liber/issues/138#issuecomment-7215369643), including the [four marker/URL cases](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394). The full A3 receipt records seven corpora, 29 cases / 90 requests / 28 strict rows per destination. |
+| Source, book and chapter variables; snapshots | [A1 STATE](https://github.com/qsgy-edge/liber/issues/146#issuecomment-6556444760): 26 observations / 17 requests including restart, source isolation and TOC variable restoration. Snapshot coverage is limited to the recorded lifecycle and fields. |
+| Local `jsLib` | A1 JSLIB v3: 18 observations / 7 requests; independent of the historical v2 comparison. |
+| `concurrentRate`; `java.ajax`, `ajaxAll`, header-string `connect`, `source.getHeaderMap` | A2 HTTP-BOUNDARY compares the enumerated forms, including both rate forms and cancellation. Two positives each had 46 observations / 55 requests with 61 strict differences, all named, zero unattributed. This is not raw HTTP parity. |
+| #14 multi-URL pagination | A2 covers the **HTML** TOC/body list cohorts with named parallel-vs-serial differences. **JSON declared multi-URL pagination** is the remaining unbuilt v1 device differential fixture; existing product tests and selected JVM list evidence are not full-stage device evidence. |
+| #66 HTML list read | [A3 scalar/list](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 45 scalar + 11 list matches at the selected checkpoint. The list bundle includes a narrow JSON string-array case; it is separate from the committed historical HTML 45. |
+| #67 `imageStyle` | A3 records four body layouts and 20 target image requests across the three non-Apple destinations. The raw capture and layout comparison bundle are not in the repository; recover the inputs or recapture. Windows `TEXT` slot fitting is a named difference. |
+| #17 reader title/body user replace rules | [Selected reader receipt](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 13 pass / 0 fail / 2 named `notCompared`, using a fresh successful partition and a separate failed-timeout witness. No local raw bundle. The historical `tool/replace_rule_oracle/evidence/comparison.json` is a report, not a golden; the reference capture for that report is not checked in. |
 
-Not gaps, for the record: the JSON pipeline reaching the shelf and the reader (#29) is a product
-path with no frozen stage; libfjs's runtime tests (#35) are CI gates, not compatibility rows.
+**Affected destination reruns (Windows, Linux ARM64, Android ARM64).**
+`b934432` changed the shared request admission clock: refresh A2 timing,
+long-request and cancellation observations. #22 (`42ed5d0`) and #45 (`d89f7e0`)
+changed shared HTML splitting/selection and field reads: refresh affected HTML
+four-stage, pagination, scalar/list, and rendered-document extraction rows.
+LLRT retirement (`f72276d`) and #33 (`26480d4`, `213215f`) changed the shared
+native/JS runtime and login-check wrapper: refresh scripted A1 JSLIB/STATE,
+A2 AUTH/header/helper and A3 scripted rows, and the app's JS-to-confirmation-to-reading
+path. Reuse unaffected observations only under their original bindings.
 
-## 4. What the next batch should do with this
+## Independent WebView destinations
 
-1. Build the signed fixture list above (`#74` wave 2), cheapest first: the request/host-surface
-   families have device harnesses already (`tool/nested_oracle/RequestOracle.java` and
-   `tool/html_oracle/`), and one JVM host-surface sweep can cover login (non-UI), source variables,
-   local `jsLib`, concurrency, the `java` family and `toNumChapter` together.
-2. The device-backed rows (#66's list read, #67's `imageStyle` layouts, #75's Android destination row)
-   need the handset attached; `adb devices` was empty at this audit, so they stay `not-run`.
-3. The five-platform aggregate stays blocked on #56 regardless of this document.
+[Spec B3](https://github.com/qsgy-edge/liber/issues/141#issuecomment-7338002542)
+retains acceptance at `063c4c6dcc1047b8786142c070f3e64f928b9a8c`. The Windows
+WebView2 and Android standalone receipts remain bound to their original adapter
+builds and historical reference. Offline replay of WV-01–14 via
+`node tool/webview_oracle/tools/compare_to_golden.js <golden> <destination>` exited
+0 on all 28 inputs: each destination had 13 `match` and WV-14 `policy-rejected`.
+Inputs are in `tool/webview_oracle/evidence/`: `android/` for Windows reference,
+`android-os3.0.304.0/` for Android reference, and `windows-destination/` or
+`android-destination/` for observed output. No new native WebView was run.
+
+Linux ARM64 WebKitGTK has independent [B1 differential diagnostics](https://github.com/qsgy-edge/liber/issues/139#issuecomment-7313720372)
+and [B3 real-host results](https://github.com/qsgy-edge/liber/issues/141#issuecomment-7324707037)
+(22 WebKit, 5 restart and 4 no-WebKit passes; named differences remain). Those
+standalone browser/profile receipts are distinct from the changed shared app
+paths identified above. macOS and iOS product rows remain `not-run` in the
+Apple supplemental milestone.
+
+## Confirmed dispositions and exit criteria
+
+| Row | Disposition |
+|---|---|
+| #30/#75 TLS per-source exception | `policy-rejected` against frozen unconditional trust (ADR 0011 §5); separate B3 evidence verifies product confirmation. |
+| #36/#37 source delete/re-point cleanup and persisted growth | Product-only; outside the differential set. #29 product flows and #35 runtime gates are also not parity rows. |
+| #31 named refusals, `androidId`, `getWebViewUA`, bounded logs and toasts | `policy-rejected` where the operation is refused; other outcomes are intentional policy emulation (ADR 0011 §6), covered by product tests and `host_surface_gate`. |
+| #32 `startBrowser*`, `getVerificationCode`, `openUrl` | `policy-rejected` against frozen unconfirmed `SourceVerificationHelp`, for visible and non-UI paths alike (ADR 0011 §4). B3, product tests and the host gate cover product-confirmed behavior. |
+| #17 `tocUiUseReplace = true` | v1-external. `listTitle` retains the frozen default (conversion without user title rules). Reader title/body replacement remains in scope above. |
+
+#74 still needs the JSON multi-URL device fixture, recovery or recapture of the
+external Spec A/#67 bundles, and the affected destination reruns before the
+corresponding non-Apple P5 claim. Apple product rows are `not-run`, not implied
+by the Windows result or CI. See the [delivery gates](delivery-phases.md) and
+[differential contract](book-source-differential-contract.md) for claim boundaries.

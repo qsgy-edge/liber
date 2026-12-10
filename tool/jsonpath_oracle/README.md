@@ -1,6 +1,6 @@
 # JSONPath oracle (host JVM)
 
-The frozen `AnalyzeByJSonPath.kt` wraps **json-path 2.9.0**
+The historical `AnalyzeByJSonPath.kt` wraps **json-path 2.9.0**
 (`gradle/libs.versions.toml:22`) directly — `JsonPath.parse(json).read(rule)` —
 and hands the result to `getString`, which joins a list with `"\n"` and takes
 `toString()` of anything else. `tool/jsonpath_probe/` already records what the
@@ -45,7 +45,45 @@ Reproduce:
 bash tool/jsonpath_oracle/run_golden.sh
 ```
 
-## The compared boundary
+## Selected reference (3.26101819)
+
+`run_golden.sh --selected` requires a clean Legado checkout at
+`a7d37f1707a70a459ad708f4fe79341d1e42d716`, checks `frozen-selected.sha1`, and
+compiles the actual `AnalyzeByJSonPath.kt` and `RuleAnalyzer.kt`. Use Git Bash
+on Windows, JDK 17 or newer and an external jar directory. The no-argument
+mode and `evidence/jvm-host/` retain their historical reference.
+
+The selected checkout declares json-path **3.0.0** (`gradle/libs.versions.toml:19,193`,
+`app/build.gradle:290`). `jars-selected.sha256` pins the standalone JVM runtime
+closure from Maven Central metadata: json-smart 2.6.0, accessors-smart 2.6.0,
+ASM 9.7.1 and SLF4J API 2.0.17. This is the isolated oracle classpath, not an
+Android app dependency-resolution receipt. The script fetches missing jars
+into the external directory and checks all five digests before compilation.
+
+```bash
+export JSONPATH_JARS=/tmp/liber-jsonpath-selected-jars
+bash tool/jsonpath_oracle/run_golden.sh --selected /tmp/jsonpath-1.json
+bash tool/jsonpath_oracle/run_golden.sh --selected /tmp/jsonpath-2.json
+cmp /tmp/jsonpath-1.json /tmp/jsonpath-2.json
+cmp tool/jsonpath_oracle/evidence/jvm-host-selected/golden.json /tmp/jsonpath-1.json
+flutter test --no-pub test/jsonpath_differential_test.dart
+```
+
+`SelectedJsonPathOracle.kt` runs all 85 existing scalar cases and the 18 pairs
+in `fixtures-selected.json` twice with fresh readers. The selected golden and
+manifest bind both corpora, the pins and the harness. The destination compares
+74 scalar cases with the same 11 named exclusions and all 18 cases at each
+list seam. `JsonSourceRules.stringList` compares per-item Java/json-smart text;
+`JsonSourceRules.list` compares raw JSON values. A definite null path returns
+no item and does not stop `||` fallback. In `%%`, text lists keep `null` as
+text, while raw lists skip the null slot without moving the other lists. A
+standalone non-null raw scalar singleton is a product behavior outside the
+compared getList shapes. The JSON paging regression checks fallback and
+replacement on container text before resolving an address for an explicit
+JSONPath. Bare property rules on that page path keep the scalar handling;
+this test does not stand in for a device pagination fixture.
+
+## The scalar boundary
 
 `AnalyzeByJSonPath.getString(rule)` is the field text a JSON rule carries into
 the stage output. The product's entry is `JsonSourceRules.extract(document,
@@ -81,29 +119,7 @@ exception and leaves an empty text, and the product refuses by name.
 - The device golden (`not-run`, owned by #38).
 - A number at or above 1e7 or below 1e-3: the JVM writes scientific notation
   where Dart writes a decimal. No row reaches that band.
-- The rule-level `&&`/`||`/`%%` merges over more than one branch and the
-  `{{...}}` template form; those stay the adapter's source-derived rows.
-- The sibling list boundary, named and reachability-stated (ticket #78's list
-  lane decided *not* to route it, from the counts below). The frozen
-  `AnalyzeByJSonPath.getStringList` renders each matched element through
-  `toString()` as well (`AnalyzeByJSonPath.kt:83-86`), which
-  `AnalyzeRule.getStringList` reaches for a JSON rule (`AnalyzeRule.kt:204`);
-  the product's `_pageTexts` (`lib/source/json_source_pipeline.dart`, the
-  `nextContentUrl`/`nextTocUrl` page walk) reads `JsonSourceRules.list` and
-  stringifies each item with Dart's `'$item'`, so a container item carries
-  `{k: v}` / `[a, b]` where the frozen side carries json-smart's `{k=v}` /
-  `["z","y"]`. The element-list entry (`JsonSourceRules.list` over
-  `ruleSearch.bookList`/`ruleToc.chapterList`) is *not* this boundary: it keeps
-  the raw matches, which is the frozen `getList`, not `getStringList`. Nothing
-  reaches the container case: the only product entries are
-  `ruleToc.nextTocUrl` and `ruleContent.nextContentUrl`, none of the 150 used
-  sources declares either on a JSON-pipeline source, and across the whole
-  2026-09-17 export (676 JSON-pipeline records, 93 declared next-page rules) no
-  rule ends in an index/wildcard/slice/filter token — the leaf shape that names
-  a container directly (58 are script-only, 31 a literal template, 4 a path
-  ending in a property name, whose value a static count cannot settle). Routing
-  it would need its own rows on the `getStringList` boundary and an observable
-  assertion for a shape no exported source reaches, so the `getString` boundary
-  stays this fixture's claim and the container rendering stays a named limit.
-- `validate` and the pipeline above `extract`: this fixture compares the reader's
-  field text, not the rule-shape gate or the stage that consumes the text.
+- Scalar rule-level merges and the `{{...}}` template form. The selected list
+  corpus separately compares `&&`, `||` and `%%` list merges.
+- Rule validation and full pipeline behavior. In particular, JSON declared
+  multi-URL page fetching still needs a frozen device fixture (#74).

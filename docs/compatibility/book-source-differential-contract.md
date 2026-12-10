@@ -571,10 +571,20 @@ divergence is in the differential contract" has something to point at:
 
 - **TLS trust.** The baseline trusts every certificate and every hostname for every source request
   (`HttpHelper.kt:63,65` — `unsafeSSLSocketFactory` plus `unsafeHostnameVerifier`). This product validates by
-default: a certificate or hostname failure is a named outcome, the user is asked once per source and host, and
-the exception the confirmation stores is what the transport reads afterwards (ADR 0011 §5, #30). A fixture that
-needs the baseline's trust is `policy-rejected` until the user has granted that exception for the source under
-test; no fixture grants one today.
+  default: a certificate or hostname failure is a named outcome, the user is asked once per source and host,
+  and the transport reads the stored confirmation (ADR 0011 §5, #30). A differential fixture that needs the
+  baseline's unconditional trust is `policy-rejected`. WV-14 retains that verdict. [B3's confirmed-exception
+  product receipt](https://github.com/qsgy-edge/liber/issues/141#issuecomment-7338002542) covers the approved
+  confirmation path within its platform scope, separately from the frozen differential.
+- **Verification hatches.** The frozen unconfirmed `SourceVerificationHelp` behavior is `policy-rejected`
+  for both the visible and non-UI results of `startBrowser*`, `getVerificationCode` and `openUrl` (ADR 0011 §4).
+  #141 verifies the user-confirmed product path; it does not turn either frozen path into a parity row.
+- **Emulated or refused host members.** #31's opaque `androidId`, emulated `getWebViewUA`, bounded logs and
+  toasts, and named refusals are intentional policy behavior (ADR 0011 §6). Product tests and the host-surface
+  gate cover these outcomes; the frozen behavior is not an additional v1 parity requirement.
+- **User title replacements in the TOC list.** #17 compares reader title/body processing. The TOC list
+  converts text without applying user title rules, matching the frozen default; `tocUiUseReplace = true`
+  is v1-external.
 - **Cookie trimming.** The baseline evicts random pairs from its cookie store to stay at 4 096 characters
   (`CookieStore.kt`); this product bounds the session jar differently and does not reproduce the random
   eviction (ADR 0011 §3).

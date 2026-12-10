@@ -6,13 +6,14 @@ import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_service.dart';
 import 'package:liber/source/js_source_runtime.dart';
 import 'package:liber/source/source_host_dispatcher.dart';
+import 'package:pointycastle/digests/sha1.dart';
 
 import 'native_library.dart';
 
 /// The frozen comparison for `java.toNumChapter` (the Chinese-numeral row).
 ///
-/// The golden is executed evidence from the frozen `AppPattern.kt` and
-/// `StringUtils.kt` at `14dd2494` on a host JVM (`tool/tonum_chapter_oracle/`):
+/// Both goldens execute the frozen `AppPattern.kt` and `StringUtils.kt` on a
+/// host JVM (`tool/tonum_chapter_oracle/`):
 /// the frozen bytes hold the pattern and the numeral conversion, and the member
 /// that composes them is a transcription the harness verifies against
 /// `JsExtensions.kt` on every run. This test runs the product's own
@@ -26,14 +27,16 @@ import 'native_library.dart';
 /// not the four-stage device golden.
 void main() {
   const fixturesPath = 'tool/tonum_chapter_oracle/fixtures.json';
-  const goldenPath =
-      'tool/tonum_chapter_oracle/evidence/jvm-host/golden.json';
+  const goldenPath = 'tool/tonum_chapter_oracle/evidence/jvm-host/golden.json';
 
   final fixtures = (jsonDecode(File(fixturesPath).readAsStringSync()) as Map)
       .cast<String, dynamic>();
   final cases = (fixtures['cases'] as List).cast<Map>();
   final golden = (jsonDecode(File(goldenPath).readAsStringSync()) as Map)
       .cast<String, dynamic>();
+
+  const selectedPath = 'tool/tonum_chapter_oracle/evidence/jvm-host-selected';
+  const selectedBaseline = 'a7d37f1707a70a459ad708f4fe79341d1e42d716';
 
   late InProcessSourceScriptRuntime runtime;
 
@@ -56,9 +59,7 @@ void main() {
   );
 
   test('every case in the corpus has a golden row', () {
-    expect(golden.keys.toSet(), {
-      for (final c in cases) c['name'] as String,
-    });
+    expect(golden.keys.toSet(), {for (final c in cases) c['name'] as String});
   });
 
   test('the frozen corpus names its own provenance', () {
@@ -74,6 +75,99 @@ void main() {
     );
   });
 
+  test('historical and selected manifests retain distinct provenance', () {
+    final historical =
+        jsonDecode(
+              File(
+                'tool/tonum_chapter_oracle/evidence/jvm-host/manifest.json',
+              ).readAsStringSync(),
+            )
+            as Map;
+    final selected =
+        jsonDecode(File('$selectedPath/manifest.json').readAsStringSync())
+            as Map;
+    expect(historical['baseline'], '14dd24945b2914ce2708b8abaa4ee67ceef892af');
+    expect(selected['baseline'], selectedBaseline);
+    expect(selected['fixtures'], fixturesPath);
+    expect(selected['golden'], '$selectedPath/golden.json');
+    expect(
+      historical['goldenSha1'],
+      '250bccb5446b08f1e571abcecd17639627daa71a',
+    );
+    expect(selected['goldenSha1'], '250bccb5446b08f1e571abcecd17639627daa71a');
+    expect(
+      selected['fixturesSha1'],
+      'cc9017d6f7f0d044e20a81b7a2f3f485071dbadf',
+    );
+    expect(selected['fixturesBaseline'], fixtures['baseline']);
+    expect(selected['pins'], 'tool/tonum_chapter_oracle/frozen-selected.sha1');
+    expect(
+      selected['harness'],
+      'tool/tonum_chapter_oracle/ToNumChapterOracle.kt',
+    );
+    String sha1(String path) => SHA1Digest()
+        .process(
+          utf8.encode(File(path).readAsStringSync().replaceAll('\r\n', '\n')),
+        )
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    expect(sha1(goldenPath), historical['goldenSha1']);
+    expect(sha1('$selectedPath/golden.json'), selected['goldenSha1']);
+    expect(sha1(fixturesPath), selected['fixturesSha1']);
+    expect(sha1(selected['pins'] as String), selected['pinsSha1']);
+    expect(sha1(selected['harness'] as String), selected['harnessSha1']);
+    expect(
+      sha1('tool/tonum_chapter_oracle/FrozenDebugStub.kt'),
+      selected['stubSha1'],
+    );
+    expect(
+      sha1('tool/tonum_chapter_oracle/run_golden.sh'),
+      selected['scriptSha1'],
+    );
+    expect((historical['deviceRow'] as Map)['status'], 'not-run');
+    expect((selected['deviceRow'] as Map)['status'], 'not-run');
+    final sources = (selected['frozenSources'] as List).cast<Map>();
+    expect(
+      {for (final source in sources) source['path']: source['sha1']},
+      {
+        'app/src/main/java/io/legado/app/help/JsExtensions.kt':
+            '41b34fae7ca1d6f9c8d4241d3c61e2b12066c93b',
+        'app/src/main/java/io/legado/app/constant/AppPattern.kt':
+            '3b2969f6be727cd03ee2b53b91c9cb282ac47803',
+        'app/src/main/java/io/legado/app/utils/StringUtils.kt':
+            '8dbf018c04ffcf117794593beaeebe7b717b0d81',
+      },
+    );
+  });
+
+  test('selected golden covers the unchanged corpus', () {
+    final selected =
+        jsonDecode(File('$selectedPath/golden.json').readAsStringSync()) as Map;
+    expect(selected.keys.toSet(), {for (final c in cases) c['name'] as String});
+    expect(cases.length, 26);
+  });
+
+  test(
+    'the product member matches the selected member for every case',
+    () async {
+      final selected =
+          jsonDecode(File('$selectedPath/golden.json').readAsStringSync())
+              as Map;
+      for (final c in cases) {
+        final input = c['input'];
+        final actual = await run('java.toNumChapter(${jsonEncode(input)})');
+        expect(
+          actual,
+          selected[c['name']],
+          reason: '${c['name']} ($input): ${c['note']}',
+        );
+      }
+      stdout.writeln(
+        'toNumChapter a7d37f17 compared: ${cases.length}, notCompared: 0',
+      );
+    },
+  );
+
   test('the product member matches the frozen member for every case', () async {
     for (final c in cases) {
       final name = c['name'] as String;
@@ -81,6 +175,9 @@ void main() {
       final actual = await run('java.toNumChapter(${jsonEncode(input)})');
       expect(actual, golden[name], reason: '$name ($input): ${c['note']}');
     }
+    stdout.writeln(
+      'toNumChapter 14dd2494 compared: ${cases.length}, notCompared: 0',
+    );
   });
 }
 
@@ -88,9 +185,10 @@ void main() {
 /// fixture defect rather than a compared observation.
 class _NoHostCalls implements SourceHttpTransport, BookSourceTransport {
   @override
-  Future<SourceHttpResponse> send(SourceHttpRequest request) => throw StateError(
-    'java.toNumChapter reached the HTTP transport: ${request.url}',
-  );
+  Future<SourceHttpResponse> send(SourceHttpRequest request) =>
+      throw StateError(
+        'java.toNumChapter reached the HTTP transport: ${request.url}',
+      );
 
   @override
   Future<String> request({
