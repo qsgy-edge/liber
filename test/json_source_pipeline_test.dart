@@ -11,6 +11,7 @@ import 'package:liber/source/http_source_transport.dart';
 import 'package:liber/source/json_source_pipeline.dart';
 import 'package:liber/source/js_source_runtime.dart';
 import 'package:liber/source/source_host_state.dart';
+import 'package:liber/source/source_url_rules.dart';
 
 import 'package:liber/source/native_library.dart';
 
@@ -1412,6 +1413,105 @@ void main() {
     },
   );
 
+  test('JSON paging scripts receive the whole replaced TOC list', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    final paths = <String>[];
+    server.listen((request) async {
+      final path = request.uri.path;
+      paths.add(path);
+      final body = switch (path) {
+        '/search' => {
+          'chapters': [
+            {'title': 'book', 'url': '/info'},
+          ],
+        },
+        '/info' => {'toc': '/toc/root'},
+        _ => {
+          'chapters': [
+            {'title': path, 'url': '/chapter$path'},
+          ],
+          if (path == '/toc/root') 'next': ['page:/toc/2', 'page:/toc/3'],
+        },
+      };
+      request.response.write(jsonEncode(body));
+      await request.response.close();
+    });
+    final pipeline = JsonSourcePipeline({
+      'bookSourceUrl': base,
+      'searchUrl': '/search',
+      'ruleSearch': {
+        'bookList': r'$.chapters',
+        'name': r'$.title',
+        'bookUrl': r'$.url',
+      },
+      'ruleBookInfo': {'tocUrl': r'$.toc'},
+      'ruleToc': {
+        'chapterList': r'$.chapters',
+        'chapterName': r'$.title',
+        'chapterUrl': r'$.url',
+        'nextTocUrl':
+            r'@json: $.next[*]##^page:##@js: '
+            'Array.isArray(result) && typeof result === "object" && result.length === 2'
+            r' ? result[1] + "\n" + result[0] : null',
+      },
+    }, HttpSourceTransport());
+    final hits = await pipeline.search('book');
+    final (_, chapters) = await pipeline.details(hits.single);
+    expect(chapters.map((chapter) => chapter.name), [
+      '/toc/root',
+      '/toc/3',
+      '/toc/2',
+    ]);
+    expect(paths, ['/search', '/info', '/toc/root', '/toc/3', '/toc/2']);
+  });
+
+  test('JSON paging scripts receive empty and replaced content lists', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    final paths = <String>[];
+    server.listen((request) async {
+      final path = request.uri.path;
+      paths.add(path);
+      final body = switch (path) {
+        '/text/root' => {'body': 'first', 'next': []},
+        '/text/2' => {
+          'body': 'second',
+          'next': ['page:/text/3', 'page:/text/unused'],
+        },
+        '/text/3' => {
+          'body': 'last',
+          'next': ['stop'],
+        },
+        _ => {
+          'body': 'unexpected',
+          'next': ['stop'],
+        },
+      };
+      request.response.write(jsonEncode(body));
+      await request.response.close();
+    });
+    final pipeline = JsonSourcePipeline({
+      'bookSourceUrl': base,
+      'ruleContent': {
+        'content': r'$.body',
+        'nextContentUrl':
+            r'$.next[*]##^page:##<js>'
+            'Array.isArray(result) && typeof result === "object"'
+            ' ? (result.length === 0 ? ["/text/2"]'
+            ' : result.length === 2 && result[1] === "/text/unused" ? [result[0]] : [])'
+            ' : []</js>',
+      },
+    }, HttpSourceTransport());
+    final content = await pipeline.chapter(
+      SourceChapter('chapter', Uri.parse('$base/text/root')),
+    );
+    expect(content.text, 'first\nsecond\nlast');
+    expect(paths, ['/text/root', '/text/2', '/text/3']);
+  });
+
   test(
     'JSON nextContentUrl applies replacement to frozen container text',
     () async {
@@ -1447,6 +1547,266 @@ void main() {
       );
       expect(paths, ['/text/1', '/text/2']);
       expect(content.text, 'first\nsecond');
+    },
+  );
+
+  test('JSON declared TOC pages keep distinct request options', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    final requests = <(String, String, String)>[];
+    const postA = ',{"method":"POST","body":"k=a"}';
+    const postB = ',{"method":"POST","body":"k=b"}';
+    server.listen((request) async {
+      final path = request.uri.path;
+      final post = await utf8.decoder.bind(request).join();
+      requests.add((request.method, path, post));
+      final title = post.isEmpty ? 'root' : post;
+      final body = switch (path) {
+        '/search' => {
+          'chapters': [
+            {'title': 'book', 'url': '/info'},
+          ],
+        },
+        '/info' => {'toc': '/toc/root'},
+        _ => {
+          'chapters': [
+            {'title': title, 'url': '/chapter/$title'},
+          ],
+          if (post.isEmpty)
+            'next': [
+              'root',
+              'root$postA',
+              '$base/toc/root$postA',
+              'root$postB',
+            ],
+        },
+      };
+      request.response.write(jsonEncode(body));
+      await request.response.close();
+    });
+    final pipeline = JsonSourcePipeline({
+      'bookSourceUrl': base,
+      'searchUrl': '/search',
+      'ruleSearch': {
+        'bookList': r'$.chapters',
+        'name': r'$.title',
+        'bookUrl': r'$.url',
+      },
+      'ruleBookInfo': {'tocUrl': r'$.toc'},
+      'ruleToc': {
+        'chapterList': r'$.chapters',
+        'chapterName': r'$.title',
+        'chapterUrl': r'$.url',
+        'nextTocUrl': r'$.next[*]',
+      },
+    }, HttpSourceTransport());
+    final hits = await pipeline.search('book');
+    final (_, chapters) = await pipeline.details(hits.single);
+    expect(chapters.map((chapter) => chapter.name), ['root', 'k=a', 'k=b']);
+    expect(requests.skip(2), [
+      ('GET', '/toc/root', ''),
+      ('POST', '/toc/root', 'k=a'),
+      ('POST', '/toc/root', 'k=b'),
+    ]);
+  });
+
+  test(
+    'JSON sequential content pages can revisit a path with other options',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final base = 'http://127.0.0.1:${server.port}';
+      final requests = <(String, String, String)>[];
+      const postA = ',{"method":"POST","body":"k=a"}';
+      const postB = ',{"method":"POST","body":"k=b"}';
+      server.listen((request) async {
+        final post = await utf8.decoder.bind(request).join();
+        requests.add((request.method, request.uri.path, post));
+        final body = switch (post) {
+          'k=a' => {
+            'body': 'first',
+            'next': ['root$postB'],
+          },
+          'k=b' => {
+            'body': 'second',
+            'next': ['/text/root'],
+          },
+          _ => {'body': 'last', 'next': []},
+        };
+        request.response.write(jsonEncode(body));
+        await request.response.close();
+      });
+      final pipeline = JsonSourcePipeline({
+        'bookSourceUrl': base,
+        'ruleContent': {'content': r'$.body', 'nextContentUrl': r'$.next[*]'},
+      }, HttpSourceTransport());
+      final chapter = SourceChapter(
+        'chapter',
+        Uri.parse('$base/text/root'),
+        rawAddress: '$base/text/root$postA',
+      );
+      final content = await pipeline.chapter(chapter);
+      expect(content.text, 'first\nsecond\nlast');
+      expect(requests, [
+        ('POST', '/text/root', 'k=a'),
+        ('POST', '/text/root', 'k=b'),
+        ('GET', '/text/root', ''),
+      ]);
+    },
+  );
+
+  test('JSON bare pagination rules still pass scalar text to JS', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    server.listen((request) async {
+      final first = request.uri.path == '/text/1';
+      request.response.write(
+        jsonEncode({
+          'body': first ? 'first' : 'second',
+          if (first) 'next': '/text/2',
+        }),
+      );
+      await request.response.close();
+    });
+    final pipeline = JsonSourcePipeline({
+      'bookSourceUrl': base,
+      'ruleContent': {
+        'content': r'$.body',
+        'nextContentUrl': 'next@js: result.startsWith("/") ? result : null',
+      },
+    }, HttpSourceTransport());
+    final content = await pipeline.chapter(
+      SourceChapter('chapter', Uri.parse('$base/text/1')),
+    );
+    expect(content.text, 'first\nsecond');
+  });
+
+  test('JSON TOC treats a 303 landing page as a bare address', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    const post = ',{"method":"POST","body":"k=a"}';
+    final requests = <(String, String)>[];
+    server.listen((request) async {
+      final path = request.uri.path;
+      final method = request.method;
+      requests.add((method, path));
+      if (path == '/start') {
+        await request.response.redirect(
+          Uri.parse('/landing'),
+          status: HttpStatus.seeOther,
+        );
+        return;
+      }
+      final title = method == 'GET' ? 'landing' : 'post';
+      request.response.write(
+        jsonEncode({
+          'chapters': [
+            {'title': title, 'url': '/chapter/$title'},
+          ],
+          if (method == 'GET') 'next': ['/landing', '/landing$post'],
+        }),
+      );
+      await request.response.close();
+    });
+    final bookUrl = Uri.parse('$base/book');
+    final pipeline = JsonSourcePipeline({
+      'bookSourceUrl': base,
+      'ruleToc': {
+        'chapterList': r'$.chapters',
+        'chapterName': r'$.title',
+        'chapterUrl': r'$.url',
+        'nextTocUrl': r'$.next[*]',
+      },
+    }, HttpSourceTransport());
+    final (_, chapters) = await pipeline.tableOfContents(
+      SourceBookInfo(
+        book: HtmlBook(url: bookUrl, title: 'book'),
+        tocAddress: '$base/start$post',
+        tocBase: bookUrl,
+        bookUrl: bookUrl,
+        bookOptions: const SourceUrlOptions(),
+        bookAddress: '$bookUrl',
+        keyword: '',
+        page: null,
+      ),
+    );
+    expect(chapters.map((chapter) => chapter.name), ['landing', 'post']);
+    expect(requests, [
+      ('POST', '/start'),
+      ('GET', '/landing'),
+      ('POST', '/landing'),
+    ]);
+  });
+
+  test(
+    'JSON retained TOC and content recognize their own option tail',
+    () async {
+      const base = 'http://127.0.0.1:1';
+      const address = '$base/book,{"method":"POST","body":"k=a"}';
+      final bookUrl = Uri.parse('$base/book');
+      final response = jsonEncode({
+        'chapters': [
+          {'title': 'chapter', 'url': '/chapter'},
+        ],
+        'body': 'first',
+        'next': [address],
+      });
+      final pipeline = JsonSourcePipeline({
+        'bookSourceUrl': base,
+        'ruleToc': {
+          'chapterList': r'$.chapters',
+          'chapterName': r'$.title',
+          'chapterUrl': r'$.url',
+          'nextTocUrl': r'$.next[*]',
+        },
+        'ruleContent': {'content': r'$.body', 'nextContentUrl': r'$.next[*]'},
+      }, const _UnusedTransport());
+      final (_, chapters) = await pipeline.tableOfContents(
+        SourceBookInfo(
+          book: HtmlBook(
+            url: bookUrl,
+            title: 'book',
+            addressContext: (
+              comparisonAddress: address,
+              publicationAddress: address,
+            ),
+          ),
+          tocAddress: '',
+          tocBase: bookUrl,
+          bookUrl: bookUrl,
+          bookOptions: const SourceUrlOptions(),
+          bookAddress: address,
+          keyword: '',
+          page: null,
+          tocHtml: response,
+        ),
+      );
+      expect(chapters.map((chapter) => chapter.name), ['chapter']);
+      await expectLater(
+        pipeline.chapter(
+          SourceChapter(
+            'chapter',
+            bookUrl,
+            fetchContext: (
+              requestAddress: address,
+              retainedPage: SourceStageResponse(
+                body: response,
+                url: Uri.parse(address),
+              ),
+            ),
+          ),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Content page cycle',
+          ),
+        ),
+      );
     },
   );
 

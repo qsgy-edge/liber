@@ -1,0 +1,874 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "JSON-MULTI-URL-01",
+  "baselineCommit": "a7d37f1707a70a459ad708f4fe79341d1e42d716",
+  "origin": "http://127.0.0.1:18779",
+  "target": {
+    "package": "com.legado.app.debug",
+    "apkSha256": "593cc00c7d588e78cc32775d85aeb4d05957c6fd56f4ba942096753e8a5283b5"
+  },
+  "hostInitialization": {
+    "registrations": [
+      {
+        "type": "io.legado.app.data.entities.BookSource",
+        "factory": "native-base-source"
+      },
+      {
+        "type": "io.legado.app.data.entities.RssSource",
+        "factory": "native-base-source"
+      },
+      {
+        "type": "io.legado.app.data.entities.HttpTTS",
+        "factory": "native-base-source"
+      },
+      {
+        "type": "io.legado.app.data.entities.rule.ExploreRule",
+        "factory": "read-only-java-object"
+      },
+      {
+        "type": "io.legado.app.data.entities.rule.SearchRule",
+        "factory": "read-only-java-object"
+      },
+      {
+        "type": "io.legado.app.data.entities.rule.BookInfoRule",
+        "factory": "read-only-java-object"
+      },
+      {
+        "type": "io.legado.app.data.entities.rule.ContentRule",
+        "factory": "read-only-java-object"
+      },
+      {
+        "type": "io.legado.app.data.entities.BookChapter",
+        "factory": "read-only-java-object"
+      },
+      {
+        "type": "io.legado.app.data.entities.Book$ReadConfig",
+        "factory": "read-only-java-object"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "toc-declared-multi",
+      "stage": "toc",
+      "start": "/toc-declared-multi/root",
+      "nextRule": "$.next[*]",
+      "cohort": [
+        "toc-declared-multi/toc3",
+        "toc-declared-multi/toc2"
+      ],
+      "expectedRequests": [
+        "toc-declared-multi/root",
+        "toc-declared-multi/toc3",
+        "toc-declared-multi/toc2"
+      ],
+      "routes": [
+        {
+          "id": "toc-declared-multi/root",
+          "path": "/toc-declared-multi/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-root"
+              }
+            ],
+            "next": [
+              "toc3",
+              "http://127.0.0.1:18779/toc-declared-multi/toc3",
+              "root",
+              "",
+              "javascript:void(0)",
+              "toc2"
+            ]
+          }
+        },
+        {
+          "id": "toc-declared-multi/toc3",
+          "path": "/toc-declared-multi/toc3",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc3",
+                "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc3"
+              }
+            ],
+            "next": [
+              "poison"
+            ]
+          }
+        },
+        {
+          "id": "toc-declared-multi/toc2",
+          "path": "/toc-declared-multi/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc2"
+              }
+            ],
+            "next": [
+              "poison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-declared-multi",
+      "stage": "content",
+      "start": "/content-declared-multi/root",
+      "nextRule": "$.next[*]",
+      "nextChapterUrl": "http://127.0.0.1:18779/content-declared-multi/p2",
+      "cohort": [
+        "content-declared-multi/p3",
+        "content-declared-multi/p2"
+      ],
+      "expectedRequests": [
+        "content-declared-multi/root",
+        "content-declared-multi/p3",
+        "content-declared-multi/p2"
+      ],
+      "routes": [
+        {
+          "id": "content-declared-multi/root",
+          "path": "/content-declared-multi/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "p3",
+              "http://127.0.0.1:18779/content-declared-multi/p3",
+              "javascript:void(0)",
+              "p2"
+            ]
+          }
+        },
+        {
+          "id": "content-declared-multi/p3",
+          "path": "/content-declared-multi/p3",
+          "response": {
+            "body": "p3",
+            "next": [
+              "poison"
+            ]
+          }
+        },
+        {
+          "id": "content-declared-multi/p2",
+          "path": "/content-declared-multi/p2",
+          "response": {
+            "body": "p2",
+            "next": [
+              "poison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-sequential-single",
+      "stage": "toc",
+      "start": "/toc-sequential-single/root",
+      "nextRule": "$.next[*]",
+      "expectedRequests": [
+        "toc-sequential-single/root",
+        "toc-sequential-single/toc2",
+        "toc-sequential-single/toc3"
+      ],
+      "routes": [
+        {
+          "id": "toc-sequential-single/root",
+          "path": "/toc-sequential-single/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-root"
+              }
+            ],
+            "next": [
+              "toc2"
+            ]
+          }
+        },
+        {
+          "id": "toc-sequential-single/toc2",
+          "path": "/toc-sequential-single/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc2"
+              }
+            ],
+            "next": [
+              "toc3",
+              "must-not-fetch"
+            ]
+          }
+        },
+        {
+          "id": "toc-sequential-single/toc3",
+          "path": "/toc-sequential-single/toc3",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc3",
+                "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc3"
+              }
+            ],
+            "next": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-sequential-single",
+      "stage": "content",
+      "start": "/content-sequential-single/root",
+      "nextRule": "$.next[*]",
+      "expectedRequests": [
+        "content-sequential-single/root",
+        "content-sequential-single/p2",
+        "content-sequential-single/p3"
+      ],
+      "routes": [
+        {
+          "id": "content-sequential-single/root",
+          "path": "/content-sequential-single/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "p2"
+            ]
+          }
+        },
+        {
+          "id": "content-sequential-single/p2",
+          "path": "/content-sequential-single/p2",
+          "response": {
+            "body": "p2",
+            "next": [
+              "p3",
+              "must-not-fetch"
+            ]
+          }
+        },
+        {
+          "id": "content-sequential-single/p3",
+          "path": "/content-sequential-single/p3",
+          "response": {
+            "body": "p3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-sequential-next-chapter-guard",
+      "stage": "content",
+      "start": "/content-sequential-next-chapter-guard/root",
+      "nextRule": "$.next[*]",
+      "nextChapterUrl": "http://127.0.0.1:18779/content-sequential-next-chapter-guard/p2",
+      "expectedRequests": [
+        "content-sequential-next-chapter-guard/root"
+      ],
+      "routes": [
+        {
+          "id": "content-sequential-next-chapter-guard/root",
+          "path": "/content-sequential-next-chapter-guard/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "http://127.0.0.1:18779/content-sequential-next-chapter-guard/p2"
+            ]
+          }
+        },
+        {
+          "id": "content-sequential-next-chapter-guard/p2",
+          "path": "/content-sequential-next-chapter-guard/p2",
+          "response": {
+            "body": "p2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-empty-list",
+      "stage": "toc",
+      "start": "/toc-empty-list/root",
+      "nextRule": "$.next[*]",
+      "expectedRequests": [
+        "toc-empty-list/root"
+      ],
+      "routes": [
+        {
+          "id": "toc-empty-list/root",
+          "path": "/toc-empty-list/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-empty-list/chapter-root"
+              }
+            ],
+            "next": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-dedupe-to-single",
+      "stage": "toc",
+      "start": "/toc-dedupe-to-single/root",
+      "nextRule": "$.next[*]",
+      "expectedRequests": [
+        "toc-dedupe-to-single/root",
+        "toc-dedupe-to-single/toc2",
+        "toc-dedupe-to-single/toc3"
+      ],
+      "routes": [
+        {
+          "id": "toc-dedupe-to-single/root",
+          "path": "/toc-dedupe-to-single/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-root"
+              }
+            ],
+            "next": [
+              "root",
+              "toc2",
+              "http://127.0.0.1:18779/toc-dedupe-to-single/toc2",
+              "javascript:void(0)"
+            ]
+          }
+        },
+        {
+          "id": "toc-dedupe-to-single/toc2",
+          "path": "/toc-dedupe-to-single/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc2"
+              }
+            ],
+            "next": [
+              "toc3"
+            ]
+          }
+        },
+        {
+          "id": "toc-dedupe-to-single/toc3",
+          "path": "/toc-dedupe-to-single/toc3",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc3",
+                "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc3"
+              }
+            ],
+            "next": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-list-combinators-and-replace",
+      "stage": "toc",
+      "start": "/toc-list-combinators-and-replace/root",
+      "nextRule": "$.empty[*]||$.next[*]||$.poison[*]##^url:##",
+      "cohort": [
+        "toc-list-combinators-and-replace/toc3",
+        "toc-list-combinators-and-replace/toc2"
+      ],
+      "expectedRequests": [
+        "toc-list-combinators-and-replace/root",
+        "toc-list-combinators-and-replace/toc3",
+        "toc-list-combinators-and-replace/toc2"
+      ],
+      "routes": [
+        {
+          "id": "toc-list-combinators-and-replace/root",
+          "path": "/toc-list-combinators-and-replace/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-root"
+              }
+            ],
+            "next": [
+              "url:toc3",
+              "url:toc2"
+            ],
+            "empty": [],
+            "poison": [
+              "poison"
+            ]
+          }
+        },
+        {
+          "id": "toc-list-combinators-and-replace/toc3",
+          "path": "/toc-list-combinators-and-replace/toc3",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc3",
+                "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-list-combinators-and-replace/toc2",
+          "path": "/toc-list-combinators-and-replace/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc2"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-list-concat",
+      "stage": "toc",
+      "start": "/toc-list-concat/root",
+      "nextRule": "$.left[*]&&$.right[*]",
+      "cohort": [
+        "toc-list-concat/toc3",
+        "toc-list-concat/toc2"
+      ],
+      "expectedRequests": [
+        "toc-list-concat/root",
+        "toc-list-concat/toc3",
+        "toc-list-concat/toc2"
+      ],
+      "routes": [
+        {
+          "id": "toc-list-concat/root",
+          "path": "/toc-list-concat/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-list-concat/chapter-root"
+              }
+            ],
+            "left": [
+              "toc3"
+            ],
+            "right": [
+              "toc2"
+            ]
+          }
+        },
+        {
+          "id": "toc-list-concat/toc3",
+          "path": "/toc-list-concat/toc3",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc3",
+                "url": "http://127.0.0.1:18779/toc-list-concat/chapter-toc3"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-list-concat/toc2",
+          "path": "/toc-list-concat/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-list-concat/chapter-toc2"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-list-interleave",
+      "stage": "toc",
+      "start": "/toc-list-interleave/root",
+      "nextRule": "$.left[*]%%$.right[*]",
+      "cohort": [
+        "toc-list-interleave/a1",
+        "toc-list-interleave/b1",
+        "toc-list-interleave/a2",
+        "toc-list-interleave/b2"
+      ],
+      "expectedRequests": [
+        "toc-list-interleave/root",
+        "toc-list-interleave/a1",
+        "toc-list-interleave/b1",
+        "toc-list-interleave/a2",
+        "toc-list-interleave/b2"
+      ],
+      "routes": [
+        {
+          "id": "toc-list-interleave/root",
+          "path": "/toc-list-interleave/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-root"
+              }
+            ],
+            "left": [
+              "a1",
+              "a2"
+            ],
+            "right": [
+              "b1",
+              "b2",
+              "poison"
+            ]
+          }
+        },
+        {
+          "id": "toc-list-interleave/a1",
+          "path": "/toc-list-interleave/a1",
+          "response": {
+            "chapters": [
+              {
+                "title": "a1",
+                "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-a1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-list-interleave/b1",
+          "path": "/toc-list-interleave/b1",
+          "response": {
+            "chapters": [
+              {
+                "title": "b1",
+                "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-b1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-list-interleave/a2",
+          "path": "/toc-list-interleave/a2",
+          "response": {
+            "chapters": [
+              {
+                "title": "a2",
+                "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-a2"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-list-interleave/b2",
+          "path": "/toc-list-interleave/b2",
+          "response": {
+            "chapters": [
+              {
+                "title": "b2",
+                "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-b2"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-script-and-template-list",
+      "stage": "content",
+      "start": "/content-script-and-template-list/root",
+      "nextRule": "@js: (typeof result === 'string' ? JSON.parse(result) : result).next",
+      "cohort": [
+        "content-script-and-template-list/p3",
+        "content-script-and-template-list/p2"
+      ],
+      "expectedRequests": [
+        "content-script-and-template-list/root",
+        "content-script-and-template-list/p3",
+        "content-script-and-template-list/p2"
+      ],
+      "routes": [
+        {
+          "id": "content-script-and-template-list/root",
+          "path": "/content-script-and-template-list/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "p3",
+              "p2"
+            ]
+          }
+        },
+        {
+          "id": "content-script-and-template-list/p3",
+          "path": "/content-script-and-template-list/p3",
+          "response": {
+            "body": "p3",
+            "next": [
+              "poison"
+            ]
+          }
+        },
+        {
+          "id": "content-script-and-template-list/p2",
+          "path": "/content-script-and-template-list/p2",
+          "response": {
+            "body": "p2",
+            "next": [
+              "poison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-template-newlines",
+      "stage": "content",
+      "start": "/content-template-newlines/root",
+      "nextRule": "{{'p3\\np2'}}",
+      "cohort": [
+        "content-template-newlines/p3",
+        "content-template-newlines/p2"
+      ],
+      "expectedRequests": [
+        "content-template-newlines/root",
+        "content-template-newlines/p3",
+        "content-template-newlines/p2"
+      ],
+      "routes": [
+        {
+          "id": "content-template-newlines/root",
+          "path": "/content-template-newlines/root",
+          "response": {
+            "body": "root"
+          }
+        },
+        {
+          "id": "content-template-newlines/p3",
+          "path": "/content-template-newlines/p3",
+          "response": {
+            "body": "p3"
+          }
+        },
+        {
+          "id": "content-template-newlines/p2",
+          "path": "/content-template-newlines/p2",
+          "response": {
+            "body": "p2"
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-list-then-script",
+      "stage": "content",
+      "start": "/content-list-then-script/root",
+      "nextRule": "$.next[*]@js: typeof result === 'string' ? 'item-' + result : 'p3\\np2'",
+      "cohort": [
+        "content-list-then-script/p3",
+        "content-list-then-script/p2"
+      ],
+      "expectedRequests": [
+        "content-list-then-script/root",
+        "content-list-then-script/p3",
+        "content-list-then-script/p2"
+      ],
+      "routes": [
+        {
+          "id": "content-list-then-script/root",
+          "path": "/content-list-then-script/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "p2",
+              "p3"
+            ]
+          }
+        },
+        {
+          "id": "content-list-then-script/p3",
+          "path": "/content-list-then-script/p3",
+          "response": {
+            "body": "p3"
+          }
+        },
+        {
+          "id": "content-list-then-script/p2",
+          "path": "/content-list-then-script/p2",
+          "response": {
+            "body": "p2"
+          }
+        },
+        {
+          "id": "content-list-then-script/item-p2",
+          "path": "/content-list-then-script/item-p2",
+          "response": {
+            "body": "item-p2"
+          }
+        },
+        {
+          "id": "content-list-then-script/item-p3",
+          "path": "/content-list-then-script/item-p3",
+          "response": {
+            "body": "item-p3"
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-sequential-cycle",
+      "stage": "toc",
+      "start": "/toc-sequential-cycle/root",
+      "nextRule": "$.next[*]",
+      "cycle": true,
+      "expectedRequests": [
+        "toc-sequential-cycle/root",
+        "toc-sequential-cycle/toc2"
+      ],
+      "routes": [
+        {
+          "id": "toc-sequential-cycle/root",
+          "path": "/toc-sequential-cycle/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-root"
+              }
+            ],
+            "next": [
+              "toc2"
+            ]
+          }
+        },
+        {
+          "id": "toc-sequential-cycle/toc2",
+          "path": "/toc-sequential-cycle/toc2",
+          "response": {
+            "chapters": [
+              {
+                "title": "toc2",
+                "url": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-toc2"
+              }
+            ],
+            "next": [
+              "root"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "content-declared-self",
+      "stage": "content",
+      "start": "/content-declared-self/root",
+      "nextRule": "$.next[*]",
+      "cohort": [
+        "content-declared-self/root",
+        "content-declared-self/p2"
+      ],
+      "expectedRequests": [
+        "content-declared-self/root",
+        "content-declared-self/root",
+        "content-declared-self/p2"
+      ],
+      "routes": [
+        {
+          "id": "content-declared-self/root",
+          "path": "/content-declared-self/root",
+          "response": {
+            "body": "root",
+            "next": [
+              "root",
+              "p2"
+            ]
+          }
+        },
+        {
+          "id": "content-declared-self/p2",
+          "path": "/content-declared-self/p2",
+          "response": {
+            "body": "p2",
+            "next": [
+              "poison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "toc-distinct-url-options",
+      "stage": "toc",
+      "start": "/toc-distinct-url-options/root",
+      "nextRule": "$.next[*]",
+      "cohort": [
+        "toc-distinct-url-options/same-a",
+        "toc-distinct-url-options/same-b"
+      ],
+      "expectedRequests": [
+        "toc-distinct-url-options/root",
+        "toc-distinct-url-options/same-a",
+        "toc-distinct-url-options/same-b"
+      ],
+      "routes": [
+        {
+          "id": "toc-distinct-url-options/root",
+          "path": "/toc-distinct-url-options/root",
+          "response": {
+            "chapters": [
+              {
+                "title": "root",
+                "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-root"
+              }
+            ],
+            "next": [
+              "same,{\"method\":\"POST\",\"body\":\"k=a\"}",
+              "same,{\"method\":\"POST\",\"body\":\"k=b\"}"
+            ]
+          }
+        },
+        {
+          "id": "toc-distinct-url-options/same-a",
+          "path": "/toc-distinct-url-options/same",
+          "method": "POST",
+          "body": "k=a",
+          "response": {
+            "chapters": [
+              {
+                "title": "same-a",
+                "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-a"
+              }
+            ]
+          }
+        },
+        {
+          "id": "toc-distinct-url-options/same-b",
+          "path": "/toc-distinct-url-options/same",
+          "method": "POST",
+          "body": "k=b",
+          "response": {
+            "chapters": [
+              {
+                "title": "same-b",
+                "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-b"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

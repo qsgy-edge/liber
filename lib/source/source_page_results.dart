@@ -86,8 +86,12 @@ bool _declaresNothing(String address) {
 /// resolved against the page it was read from.
 ///
 /// [dropSelf] is the TOC stage's own filter (`BookChapterList.kt:96-100`),
-/// which removes an item equal to the page it was read from; the content stage
-/// keeps such an item and refuses it through the visited-URL cycle check.
+/// which removes an item with the same identity as the page it was read from.
+/// Content keeps it and checks it for sequential cycles.
+/// [distinguishUrlOptions] keeps JSON requests to one URL with distinct option
+/// tails apart without executing the options. HTML retains its URL-only walk.
+/// [retainedFirstAddress] supplies the native text of a reused first page; its
+/// response URL can contain the options already, as part of its resolution base.
 /// [nextChapterUrl] is the content stage's guard (`BookContent.kt:85-88`),
 /// null in the TOC stage; the frozen reads it only in the sequential walk.
 ///
@@ -112,23 +116,37 @@ Future<int> walkSourcePages({
   required String cycleError,
   bool dropSelf = false,
   Uri? nextChapterUrl,
+  bool distinguishUrlOptions = false,
+  String? retainedFirstAddress,
 }) async {
   var visits = 0;
 
-  /// The pages [request] declares, with the walk they select.
+  String identity(Uri url, [String address = '']) =>
+      '$url${distinguishUrlOptions ? sourceUrlOptionTailOf(address) : ''}';
+
+  String responseIdentity(SourcePageRequest request, SourcePageVisit result) {
+    // A redirect's URL remains the base but does not inherit the initiating
+    // address's options (for example a POST redirected to a bare GET).
+    return identity(
+      result.pageUrl,
+      request.url == result.pageUrl ? request.address : '',
+    );
+  }
+
+  /// The pages this response declares, with the walk they select.
   Future<({List<SourcePageRequest> pages, SourcePageWalk walk})> declared(
-    SourcePageRequest request,
     SourcePageVisit result, {
+    required String currentIdentity,
     required bool firstPage,
   }) async {
     final pages = <SourcePageRequest>[];
+    final seen = <String>{if (dropSelf) currentIdentity};
     for (final item in result.items) {
       if (_declaresNothing(item)) continue;
       final target = await resolve(item, result.pageUrl);
-      // The frozen's list read keeps the first occurrence of an address and
-      // drops every later one (`AnalyzeRule.kt:226-235`, in declared order).
-      if (dropSelf && target.url == result.pageUrl) continue;
-      if (pages.any((page) => page.url == target.url)) continue;
+      // Keep the first occurrence of the complete resolved address, in
+      // declared order (`AnalyzeRule.getStringList`, URL postprocessing).
+      if (!seen.add(identity(target.url, item))) continue;
       pages.add((
         url: target.url,
         options: target.options,
@@ -156,7 +174,14 @@ Future<int> walkSourcePages({
 
   final firstPage = await visit(first, readNext: true);
   visits++;
-  final firstDeclared = await declared(first, firstPage, firstPage: true);
+  final firstIdentity = retainedFirstAddress == null
+      ? responseIdentity(first, firstPage)
+      : identity(first.url, retainedFirstAddress);
+  final firstDeclared = await declared(
+    firstPage,
+    currentIdentity: firstIdentity,
+    firstPage: true,
+  );
   switch (firstDeclared.walk) {
     case SourcePageWalk.none:
       return visits;
@@ -175,16 +200,20 @@ Future<int> walkSourcePages({
   // following page's own list. The repeated-URL check is the frozen
   // `nextUrlList.contains` guard, which this product answers with a named
   // refusal instead of stopping the walk.
-  final visited = <Uri>{firstPage.pageUrl};
+  final visited = {firstIdentity};
   var page = firstDeclared.pages.first;
   while (true) {
-    if (!visited.add(page.url) ||
+    if (!visited.add(identity(page.url, page.address)) ||
         (maxPages != null && visited.length > maxPages)) {
       throw StateError(cycleError);
     }
     final result = await visit(page, readNext: true);
     visits++;
-    final declaredNext = await declared(page, result, firstPage: false);
+    final declaredNext = await declared(
+      result,
+      currentIdentity: responseIdentity(page, result),
+      firstPage: false,
+    );
     if (declaredNext.walk == SourcePageWalk.none) return visits;
     page = declaredNext.pages.first;
   }

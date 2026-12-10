@@ -6,8 +6,9 @@ bundles or the other platforms. The P5 aggregate is withheld.
 
 - Historical reference: `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
 - Selected reference: Legado `3.26101819`, `a7d37f1707a70a459ad708f4fe79341d1e42d716`.
-- Windows destination: `master` based on `d0e9b6a3f2e83dfec191f4fed5b261c29a41ee61`
-  with the JSON list changes in this revision. `flutter build windows --debug --no-pub` exited 0.
+- Windows destination for the historical and host-JVM reruns: `master` based
+  on `d0e9b6a3f2e83dfec191f4fed5b261c29a41ee61` with the JSON list changes.
+  `flutter build windows --debug --no-pub` exited 0.
   `build/windows/x64/runner/Debug/fjs.dll` SHA-256:
   `4a22f0c4d4e0e3d5b683f593e25ea2ead3dec04c06bd88b5a92500dc66931a80`.
 
@@ -60,9 +61,9 @@ independent invocation. The destination tests consume both reference revisions.
 The non-Apple [Spec A acceptance](https://github.com/qsgy-edge/liber/issues/133#issuecomment-7215371536)
 is bound to `1d0ac8757bb2937bbcb05786f4320a5b1fbfa736` and its original binaries on
 Windows, Linux ARM64 and Android ARM64. The Git tree contains the ordinary-source
-corpora and tools. The selected device bundles below are external; no usable
-copies were found in the accessible local evidence directory. Replaying an older
-committed golden does not refresh any selected device row.
+corpora and tools. The original Spec A selected device bundles are external;
+no usable copies were found in the accessible local evidence directory.
+Replaying an older committed golden does not refresh a selected device row.
 
 | v1 row | Selected evidence and current boundary |
 |---|---|
@@ -72,10 +73,26 @@ committed golden does not refresh any selected device row.
 | Source, book and chapter variables; snapshots | [A1 STATE](https://github.com/qsgy-edge/liber/issues/146#issuecomment-6556444760): 26 observations / 17 requests including restart, source isolation and TOC variable restoration. Snapshot coverage is limited to the recorded lifecycle and fields. |
 | Local `jsLib` | A1 JSLIB v3: 18 observations / 7 requests; independent of the historical v2 comparison. |
 | `concurrentRate`; `java.ajax`, `ajaxAll`, header-string `connect`, `source.getHeaderMap` | A2 HTTP-BOUNDARY compares the enumerated forms, including both rate forms and cancellation. Two positives each had 46 observations / 55 requests with 61 strict differences, all named, zero unattributed. This is not raw HTTP parity. |
-| #14 multi-URL pagination | A2 covers the **HTML** TOC/body list cohorts with named parallel-vs-serial differences. **JSON declared multi-URL pagination** is the remaining unbuilt v1 device differential fixture; existing product tests and selected JVM list evidence are not full-stage device evidence. |
+| #14 multi-URL pagination | A2 covers the HTML TOC/body list cohorts. `JSON-MULTI-URL-01` covers JSON TOC/content against the selected Android 36 reference: Windows 5 pass / 11 named `notCompared` / 0 fail. Android and Linux ARM64 product comparisons are `not-run`. |
 | #66 HTML list read | [A3 scalar/list](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 45 scalar + 11 list matches at the selected checkpoint. The list bundle includes a narrow JSON string-array case; it is separate from the committed historical HTML 45. |
 | #67 `imageStyle` | A3 records four body layouts and 20 target image requests across the three non-Apple destinations. The raw capture and layout comparison bundle are not in the repository; recover the inputs or recapture. Windows `TEXT` slot fitting is a named difference. |
 | #17 reader title/body user replace rules | [Selected reader receipt](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 13 pass / 0 fail / 2 named `notCompared`, using a fresh successful partition and a separate failed-timeout witness. No local raw bundle. The historical `tool/replace_rule_oracle/evidence/comparison.json` is a report, not a golden; the reference capture for that report is not checked in. |
+
+### JSON-MULTI-URL-01
+
+The selected `a7d37f17` reference is bound by
+[`golden.json`](../../tool/json_multi_url_oracle/evidence/android-36-a7d37f17/golden.json)
+and its [manifest](../../tool/json_multi_url_oracle/evidence/android-36-a7d37f17/manifest.json)
+(two independent Android 36 positives and one non-promotable missing-response control).
+Windows replay from `master` at `e5cb6aeb011496a3ff62cdde598a33f2561ae6b3`
+with the JSON pagination fixes and the debug DLL pinned above exited 0 for both
+commands. Of 16 cases, 5 passed strictly, 10 recorded `page-list-scheduling`, and
+1 recorded `sequential-cycle-refusal`; no unmatched differences remained.
+
+```text
+dart run tool/json_multi_url_oracle/runner.dart <dll> tool/json_multi_url_oracle/fixtures-selected.json <windows-after-fix.json>
+dart run tool/json_multi_url_oracle/compare.dart tool/json_multi_url_oracle/fixtures-selected.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/golden.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/manifest.json <windows-after-fix.json> <windows-compare-after-fix.json>
+```
 
 **Affected destination reruns (Windows, Linux ARM64, Android ARM64).**
 `b934432` changed the shared request admission clock: refresh A2 timing,
@@ -116,8 +133,8 @@ Apple supplemental milestone.
 | #32 `startBrowser*`, `getVerificationCode`, `openUrl` | `policy-rejected` against frozen unconfirmed `SourceVerificationHelp`, for visible and non-UI paths alike (ADR 0011 §4). B3, product tests and the host gate cover product-confirmed behavior. |
 | #17 `tocUiUseReplace = true` | v1-external. `listTitle` retains the frozen default (conversion without user title rules). Reader title/body replacement remains in scope above. |
 
-#74 still needs the JSON multi-URL device fixture, recovery or recapture of the
-external Spec A/#67 bundles, and the affected destination reruns before the
-corresponding non-Apple P5 claim. Apple product rows are `not-run`, not implied
-by the Windows result or CI. See the [delivery gates](delivery-phases.md) and
-[differential contract](book-source-differential-contract.md) for claim boundaries.
+#74 remains open. The JSON multi-URL reference and Windows comparison are
+available; the Android and Linux ARM64 product rows, recovery or recapture of
+the external Spec A/#67 bundles, and affected destination reruns remain for the
+corresponding non-Apple P5 claim. Apple product rows remain `not-run`. See the
+[delivery gates](delivery-phases.md) and [differential contract](book-source-differential-contract.md).

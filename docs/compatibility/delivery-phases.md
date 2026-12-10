@@ -247,7 +247,7 @@ Caveats, recorded so no later batch treats the list as more than it is:
 | `toNumChapter` Chinese numerals | #43/#74 — 26 host-JVM cases on both references | 3 records (token) |
 | JSONPath filters, slices and list reads | #44/#74 — historical 2.9.0 and selected 3.0.0 host-JVM evidence | not counted separately |
 | The JSON pipeline reaching the shelf and the reader | #29 — product-only | — |
-| Multi-URL page results and image styling (`imageStyle`) | #14/#67 — serial declared-order product pagination; HTML compared by A2, JSON device fixture pending; four body-image modes measured by A3 | `imageStyle` 28 non-empty / 35 present; multi-URL results not independently counted |
+| Multi-URL page results and image styling (`imageStyle`) | #14/#67 — serial declared-order product pagination; HTML compared by A2, [JSON compared on Windows against the selected device reference](p5-windows-audit.md#json-multi-url-01) (Android/Linux ARM64 destinations `not-run`); four body-image modes measured by A3 | `imageStyle` 28 non-empty / 35 present; multi-URL results not independently counted |
 | WebView request path (`webView`, `webViewDelayTime`) | #55/#139/#141 — independent Windows WebView2, Linux ARM64 WebKitGTK and Android evidence; Apple product rows `not-run` | 18 records mention `webView` (token); `ruleContent.webJs` is present in 12 and empty in all of them |
 | Verification hatches (`startBrowser*`, `getVerificationCode`, `openUrl`) | #32/#141 — frozen unconfirmed behavior is `policy-rejected`; product confirmation tested | 3 / 2 |
 | TLS per-source exception | #30/#75/#141 — frozen default trust is `policy-rejected`; confirmed product path has separate evidence | — |

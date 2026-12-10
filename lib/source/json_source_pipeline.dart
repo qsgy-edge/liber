@@ -1644,6 +1644,8 @@ class JsonSourcePipeline implements BookSourcePipeline {
       // (`BookChapterList.kt:48-86`); repeated URLs still fail by name.
       maxPages: null,
       cycleError: 'TOC page cycle',
+      distinguishUrlOptions: true,
+      retainedFirstAddress: retainedFirstPage ? retainedLogicalText : null,
       // The frozen drops an item equal to the page it was read from
       // (`BookChapterList.kt:96-100`).
       dropSelf: true,
@@ -2311,6 +2313,8 @@ class JsonSourcePipeline implements BookSourcePipeline {
       // address ends it, and a repeated URL still fails by name.
       maxPages: null,
       cycleError: 'Content page cycle',
+      distinguishUrlOptions: true,
+      retainedFirstAddress: retainedPage != null ? requestText : null,
       // The frozen stops the one-URL walk before fetching the next chapter's
       // own URL (`BookContent.kt:85-88`); the declared-list walk has no guard.
       nextChapterUrl: nextChapterUrl == null || nextChapterUrl.isEmpty
@@ -2518,12 +2522,10 @@ class JsonSourcePipeline implements BookSourcePipeline {
     return bytes;
   }
 
-  /// For explicit `$`- or dot-leading JSONPath pagination, render each match
-  /// as frozen `getStringList` text before applying the field's replacement
-  /// and script. A path with no results declares no pages.
-  ///
-  /// Other extraction forms keep the scalar page path. A script-only field
-  /// runs its script on the document itself.
+  /// Explicit JSONPath pagination renders and replaces each match before
+  /// passing the whole list (including an empty list) to any trailing script.
+  /// Other extraction forms keep their scalar read; a script-only field runs
+  /// on the document itself.
   Future<List<String>> _pageTexts(
     Object? document,
     String rule, {
@@ -2551,19 +2553,20 @@ class JsonSourcePipeline implements BookSourcePipeline {
     final extraction = fields.rule.trim();
     final lower = extraction.toLowerCase();
     final text = lower.startsWith('@json:')
-        ? extraction.substring(6)
+        ? extraction.substring(6).trimLeft()
         : extraction;
-    final items =
-        text.isEmpty || !(text.startsWith(r'$') || text.startsWith('.'))
-        ? ['${JsonSourceRules.extract(document, fields.rule)}']
-        : JsonSourceRules.stringList(document, fields.rule);
-    final texts = <String>[];
-    for (final item in items) {
-      final applied = await field.apply(applyRuleReplacement(item, fields));
-      if (applied == null) continue;
-      texts.add('$applied');
+    if (!(text.startsWith(r'$') || text.startsWith('.'))) {
+      final scalar = JsonSourceRules.extract(document, fields.rule);
+      final replaced = applyRuleReplacement('$scalar', fields);
+      final applied = await field.apply(replaced);
+      return [if (applied != null) '$applied'];
     }
-    return texts;
+    final items = JsonSourceRules.stringList(document, text);
+    final texts = [
+      for (final item in items) applyRuleReplacement(item, fields),
+    ];
+    if (field.scripts.isEmpty) return texts;
+    return sourceScriptTexts(await field.apply(texts));
   }
 
   /// One book, end to end, over the three stage entries.

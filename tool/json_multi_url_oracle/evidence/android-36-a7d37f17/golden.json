@@ -1,0 +1,1926 @@
+{
+  "baselineCommit": "a7d37f1707a70a459ad708f4fe79341d1e42d716",
+  "cases": [
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-declared-multi",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-declared-multi"
+            ]
+          },
+          "id": "toc-declared-multi/root",
+          "method": "GET",
+          "path": "/toc-declared-multi/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-declared-multi"
+            ]
+          },
+          "id": "toc-declared-multi/toc3",
+          "method": "GET",
+          "path": "/toc-declared-multi/toc3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-declared-multi"
+            ]
+          },
+          "id": "toc-declared-multi/toc2",
+          "method": "GET",
+          "path": "/toc-declared-multi/toc2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-declared-multi/root",
+        "toc-declared-multi/toc2",
+        "toc-declared-multi/toc3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-declared-multi/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc3",
+            "index": 1,
+            "title": "toc3",
+            "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc3"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc2",
+            "index": 2,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-declared-multi/chapter-toc2"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-declared-multi",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-multi"
+            ]
+          },
+          "id": "content-declared-multi/root",
+          "method": "GET",
+          "path": "/content-declared-multi/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-multi"
+            ]
+          },
+          "id": "content-declared-multi/p3",
+          "method": "GET",
+          "path": "/content-declared-multi/p3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-multi"
+            ]
+          },
+          "id": "content-declared-multi/p2",
+          "method": "GET",
+          "path": "/content-declared-multi/p2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-declared-multi/root",
+        "content-declared-multi/p2",
+        "content-declared-multi/p3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\np3\np2"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-sequential-single",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-sequential-single"
+            ]
+          },
+          "id": "toc-sequential-single/root",
+          "method": "GET",
+          "path": "/toc-sequential-single/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-sequential-single"
+            ]
+          },
+          "id": "toc-sequential-single/toc2",
+          "method": "GET",
+          "path": "/toc-sequential-single/toc2",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-sequential-single"
+            ]
+          },
+          "id": "toc-sequential-single/toc3",
+          "method": "GET",
+          "path": "/toc-sequential-single/toc3",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-sequential-single/root",
+        "toc-sequential-single/toc2",
+        "toc-sequential-single/toc3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-sequential-single/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc2",
+            "index": 1,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc2"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc3",
+            "index": 2,
+            "title": "toc3",
+            "url": "http://127.0.0.1:18779/toc-sequential-single/chapter-toc3"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-sequential-single",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-sequential-single"
+            ]
+          },
+          "id": "content-sequential-single/root",
+          "method": "GET",
+          "path": "/content-sequential-single/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-sequential-single"
+            ]
+          },
+          "id": "content-sequential-single/p2",
+          "method": "GET",
+          "path": "/content-sequential-single/p2",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-sequential-single"
+            ]
+          },
+          "id": "content-sequential-single/p3",
+          "method": "GET",
+          "path": "/content-sequential-single/p3",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-sequential-single/root",
+        "content-sequential-single/p2",
+        "content-sequential-single/p3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\np2\np3"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-sequential-next-chapter-guard",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-sequential-next-chapter-guard"
+            ]
+          },
+          "id": "content-sequential-next-chapter-guard/root",
+          "method": "GET",
+          "path": "/content-sequential-next-chapter-guard/root",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-sequential-next-chapter-guard/root"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-empty-list",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-empty-list"
+            ]
+          },
+          "id": "toc-empty-list/root",
+          "method": "GET",
+          "path": "/toc-empty-list/root",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-empty-list/root"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-empty-list/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-empty-list/chapter-root"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-dedupe-to-single",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-dedupe-to-single"
+            ]
+          },
+          "id": "toc-dedupe-to-single/root",
+          "method": "GET",
+          "path": "/toc-dedupe-to-single/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-dedupe-to-single"
+            ]
+          },
+          "id": "toc-dedupe-to-single/toc2",
+          "method": "GET",
+          "path": "/toc-dedupe-to-single/toc2",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-dedupe-to-single"
+            ]
+          },
+          "id": "toc-dedupe-to-single/toc3",
+          "method": "GET",
+          "path": "/toc-dedupe-to-single/toc3",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-dedupe-to-single/root",
+        "toc-dedupe-to-single/toc2",
+        "toc-dedupe-to-single/toc3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc2",
+            "index": 1,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc2"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc3",
+            "index": 2,
+            "title": "toc3",
+            "url": "http://127.0.0.1:18779/toc-dedupe-to-single/chapter-toc3"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-list-combinators-and-replace",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-combinators-and-replace"
+            ]
+          },
+          "id": "toc-list-combinators-and-replace/root",
+          "method": "GET",
+          "path": "/toc-list-combinators-and-replace/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-combinators-and-replace"
+            ]
+          },
+          "id": "toc-list-combinators-and-replace/toc3",
+          "method": "GET",
+          "path": "/toc-list-combinators-and-replace/toc3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-combinators-and-replace"
+            ]
+          },
+          "id": "toc-list-combinators-and-replace/toc2",
+          "method": "GET",
+          "path": "/toc-list-combinators-and-replace/toc2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-list-combinators-and-replace/root",
+        "toc-list-combinators-and-replace/toc2",
+        "toc-list-combinators-and-replace/toc3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc3",
+            "index": 1,
+            "title": "toc3",
+            "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc3"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc2",
+            "index": 2,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-list-combinators-and-replace/chapter-toc2"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-list-concat",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-concat"
+            ]
+          },
+          "id": "toc-list-concat/root",
+          "method": "GET",
+          "path": "/toc-list-concat/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-concat"
+            ]
+          },
+          "id": "toc-list-concat/toc3",
+          "method": "GET",
+          "path": "/toc-list-concat/toc3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-concat"
+            ]
+          },
+          "id": "toc-list-concat/toc2",
+          "method": "GET",
+          "path": "/toc-list-concat/toc2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-list-concat/root",
+        "toc-list-concat/toc2",
+        "toc-list-concat/toc3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-list-concat/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-list-concat/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-concat/chapter-toc3",
+            "index": 1,
+            "title": "toc3",
+            "url": "http://127.0.0.1:18779/toc-list-concat/chapter-toc3"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-concat/chapter-toc2",
+            "index": 2,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-list-concat/chapter-toc2"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-list-interleave",
+      "inFlightPeak": 4,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-interleave"
+            ]
+          },
+          "id": "toc-list-interleave/root",
+          "method": "GET",
+          "path": "/toc-list-interleave/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-interleave"
+            ]
+          },
+          "id": "toc-list-interleave/a1",
+          "method": "GET",
+          "path": "/toc-list-interleave/a1",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-interleave"
+            ]
+          },
+          "id": "toc-list-interleave/b1",
+          "method": "GET",
+          "path": "/toc-list-interleave/b1",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-interleave"
+            ]
+          },
+          "id": "toc-list-interleave/a2",
+          "method": "GET",
+          "path": "/toc-list-interleave/a2",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-list-interleave"
+            ]
+          },
+          "id": "toc-list-interleave/b2",
+          "method": "GET",
+          "path": "/toc-list-interleave/b2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-list-interleave/root",
+        "toc-list-interleave/b2",
+        "toc-list-interleave/a2",
+        "toc-list-interleave/b1",
+        "toc-list-interleave/a1"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-list-interleave/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-interleave/chapter-a1",
+            "index": 1,
+            "title": "a1",
+            "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-a1"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-interleave/chapter-b1",
+            "index": 2,
+            "title": "b1",
+            "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-b1"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-interleave/chapter-a2",
+            "index": 3,
+            "title": "a2",
+            "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-a2"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-list-interleave/chapter-b2",
+            "index": 4,
+            "title": "b2",
+            "url": "http://127.0.0.1:18779/toc-list-interleave/chapter-b2"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-script-and-template-list",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-script-and-template-list"
+            ]
+          },
+          "id": "content-script-and-template-list/root",
+          "method": "GET",
+          "path": "/content-script-and-template-list/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-script-and-template-list"
+            ]
+          },
+          "id": "content-script-and-template-list/p3",
+          "method": "GET",
+          "path": "/content-script-and-template-list/p3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-script-and-template-list"
+            ]
+          },
+          "id": "content-script-and-template-list/p2",
+          "method": "GET",
+          "path": "/content-script-and-template-list/p2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-script-and-template-list/root",
+        "content-script-and-template-list/p2",
+        "content-script-and-template-list/p3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\np3\np2"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-template-newlines",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-template-newlines"
+            ]
+          },
+          "id": "content-template-newlines/root",
+          "method": "GET",
+          "path": "/content-template-newlines/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-template-newlines"
+            ]
+          },
+          "id": "content-template-newlines/p3",
+          "method": "GET",
+          "path": "/content-template-newlines/p3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-template-newlines"
+            ]
+          },
+          "id": "content-template-newlines/p2",
+          "method": "GET",
+          "path": "/content-template-newlines/p2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-template-newlines/root",
+        "content-template-newlines/p2",
+        "content-template-newlines/p3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\np3\np2"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-list-then-script",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-list-then-script"
+            ]
+          },
+          "id": "content-list-then-script/root",
+          "method": "GET",
+          "path": "/content-list-then-script/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-list-then-script"
+            ]
+          },
+          "id": "content-list-then-script/p3",
+          "method": "GET",
+          "path": "/content-list-then-script/p3",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-list-then-script"
+            ]
+          },
+          "id": "content-list-then-script/p2",
+          "method": "GET",
+          "path": "/content-list-then-script/p2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-list-then-script/root",
+        "content-list-then-script/p2",
+        "content-list-then-script/p3"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\np3\np2"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-sequential-cycle",
+      "inFlightPeak": 1,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-sequential-cycle"
+            ]
+          },
+          "id": "toc-sequential-cycle/root",
+          "method": "GET",
+          "path": "/toc-sequential-cycle/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-sequential-cycle"
+            ]
+          },
+          "id": "toc-sequential-cycle/toc2",
+          "method": "GET",
+          "path": "/toc-sequential-cycle/toc2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-sequential-cycle/root",
+        "toc-sequential-cycle/toc2"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-toc2",
+            "index": 1,
+            "title": "toc2",
+            "url": "http://127.0.0.1:18779/toc-sequential-cycle/chapter-toc2"
+          }
+        ]
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "content-declared-self",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-self"
+            ]
+          },
+          "id": "content-declared-self/root",
+          "method": "GET",
+          "path": "/content-declared-self/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-self"
+            ]
+          },
+          "id": "content-declared-self/root",
+          "method": "GET",
+          "path": "/content-declared-self/root",
+          "status": 200
+        },
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "content-declared-self"
+            ]
+          },
+          "id": "content-declared-self/p2",
+          "method": "GET",
+          "path": "/content-declared-self/p2",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "content-declared-self/root",
+        "content-declared-self/p2",
+        "content-declared-self/root"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "text": "root\nroot\np2"
+      }
+    },
+    {
+      "category": null,
+      "error": null,
+      "id": "toc-distinct-url-options",
+      "inFlightPeak": 2,
+      "outcome": "ok",
+      "requests": [
+        {
+          "body": "",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-distinct-url-options"
+            ]
+          },
+          "id": "toc-distinct-url-options/root",
+          "method": "GET",
+          "path": "/toc-distinct-url-options/root",
+          "status": 200
+        },
+        {
+          "body": "k=a",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "content-length": [
+              "3"
+            ],
+            "content-type": [
+              "application/x-www-form-urlencoded; charset=utf-8"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-distinct-url-options"
+            ]
+          },
+          "id": "toc-distinct-url-options/same-a",
+          "method": "POST",
+          "path": "/toc-distinct-url-options/same",
+          "status": 200
+        },
+        {
+          "body": "k=b",
+          "headers": {
+            "accept-encoding": [
+              "gzip, deflate, br"
+            ],
+            "cache-control": [
+              "no-cache"
+            ],
+            "connection": [
+              "Keep-Alive"
+            ],
+            "content-length": [
+              "3"
+            ],
+            "content-type": [
+              "application/x-www-form-urlencoded; charset=utf-8"
+            ],
+            "host": [
+              "127.0.0.1:18779"
+            ],
+            "keep-alive": [
+              "300"
+            ],
+            "user-agent": [
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+            ],
+            "x-liber-fixture": [
+              "toc-distinct-url-options"
+            ]
+          },
+          "id": "toc-distinct-url-options/same-b",
+          "method": "POST",
+          "path": "/toc-distinct-url-options/same",
+          "status": 200
+        }
+      ],
+      "sendOrder": [
+        "toc-distinct-url-options/root",
+        "toc-distinct-url-options/same-b",
+        "toc-distinct-url-options/same-a"
+      ],
+      "serverErrors": [],
+      "terminal": true,
+      "unmatchedRequests": [],
+      "value": {
+        "chapters": [
+          {
+            "address": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-root",
+            "index": 0,
+            "title": "root",
+            "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-root"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-a",
+            "index": 1,
+            "title": "same-a",
+            "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-a"
+          },
+          {
+            "address": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-b",
+            "index": 2,
+            "title": "same-b",
+            "url": "http://127.0.0.1:18779/toc-distinct-url-options/chapter-same-b"
+          }
+        ]
+      }
+    }
+  ],
+  "cleanup": {
+    "databaseClosed": true,
+    "databaseOpened": true,
+    "ok": true,
+    "preferencesRemoved": [
+      {
+        "name": "liber_json_multi_url_01_com.legado.app.debug_preferences",
+        "ok": true
+      },
+      {
+        "name": "liber_json_multi_url_01_liber_json_multi_url_probe",
+        "ok": true
+      }
+    ],
+    "prefixedResidueAbsent": true,
+    "scratchRemoved": true,
+    "serverClosed": true
+  },
+  "completed": true,
+  "corpusSha256": "e0c0d2026976b6cc84bfbf04339fe0483fd6fb51092e2371cb4f74984498f3a4",
+  "drop": null,
+  "fatal": null,
+  "fingerprint": "Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys",
+  "firebaseStartupContainment": {
+    "beforeBinding": true,
+    "handled": true,
+    "intercepted": 1,
+    "provider": "com.google.firebase.provider.FirebaseInitProvider"
+  },
+  "fixtureId": "JSON-MULTI-URL-01",
+  "harnessApkSha256": "c00c6fc1b55a82b1b08942003a0612c1db08c81e3874bc9db934bb6bbe876d71",
+  "hostInitialization": {
+    "applicationAttached": false,
+    "applicationClass": "io.legado.app.App",
+    "engine": "com.script.rhino.RhinoScriptEngine.initialize()",
+    "invokedOn": "unattached-instance",
+    "method": "io.legado.app.App#initRhino()",
+    "notRun": [
+      "io.legado.app.App.onCreate",
+      "io.legado.app.App.attachBaseContext",
+      "io.legado.app.help.DefaultData.upVersion",
+      "io.legado.app.help.http.Cronet.preDownload",
+      "io.legado.app.help.AppFreezeMonitor.init",
+      "io.legado.app.service.AutoTaskScheduler.refresh",
+      "com.jeremyliao.liveeventbus.LiveEventBus.config"
+    ],
+    "registeredWrappers": {
+      "io.legado.app.data.entities.Book$ReadConfig": "read-only-java-object",
+      "io.legado.app.data.entities.BookChapter": "read-only-java-object",
+      "io.legado.app.data.entities.BookSource": "native-base-source",
+      "io.legado.app.data.entities.HttpTTS": "native-base-source",
+      "io.legado.app.data.entities.RssSource": "native-base-source",
+      "io.legado.app.data.entities.rule.BookInfoRule": "read-only-java-object",
+      "io.legado.app.data.entities.rule.ContentRule": "read-only-java-object",
+      "io.legado.app.data.entities.rule.ExploreRule": "read-only-java-object",
+      "io.legado.app.data.entities.rule.SearchRule": "read-only-java-object"
+    },
+    "verified": true
+  },
+  "platform": "android",
+  "preferenceProbe": {
+    "name": "liber_json_multi_url_01_liber_json_multi_url_probe",
+    "verified": true
+  },
+  "promotable": true,
+  "schemaVersion": 1,
+  "sdk": 36,
+  "startupContainment": {
+    "beforeBinding": true,
+    "handled": 1,
+    "intercepted": 1,
+    "provider": "io.legado.app.api.ReaderProvider",
+    "service": "shortcut"
+  },
+  "targetApkSha256": "593cc00c7d588e78cc32775d85aeb4d05957c6fd56f4ba942096753e8a5283b5",
+  "targetPackage": "com.legado.app.debug",
+  "threadCount": 32
+}
