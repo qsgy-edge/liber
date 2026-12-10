@@ -108,7 +108,7 @@ ProcessResult runCommand(
   }
   log.finer('Running command $executable ${arguments.join(' ')}');
   final res = Process.runSync(
-    _resolveExecutable(executable),
+    resolveCommandExecutable(executable),
     arguments,
     workingDirectory: workingDirectory,
     environment: environment,
@@ -159,7 +159,7 @@ class RustupNotFoundException implements Exception {
   }
 }
 
-String _resolveExecutable(String executable) {
+String resolveCommandExecutable(String executable) {
   if (executable == 'rustup') {
     final resolved = Rustup.executablePath();
     if (resolved != null) {

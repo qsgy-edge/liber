@@ -15,6 +15,7 @@ import 'options.dart';
 import 'rustup.dart';
 import 'target.dart';
 import 'util.dart';
+import 'windows_cargo_diagnostics.dart';
 
 final _log = Logger('builder');
 
@@ -124,9 +125,14 @@ class RustBuilder {
     required this.target,
     required this.environment,
     this.toolchain,
-  });
+    WindowsCargoDiagnosticsRunner? windowsCargoRunner,
+    bool? isWindowsHostOverride,
+  })  : _windowsCargoRunner = windowsCargoRunner,
+        _isWindowsHostOverride = isWindowsHostOverride;
 
   final String? toolchain;
+  final WindowsCargoDiagnosticsRunner? _windowsCargoRunner;
+  final bool? _isWindowsHostOverride;
 
   void prepare(
     Rustup rustup,
@@ -161,27 +167,36 @@ class RustBuilder {
     buildEnvironment['CARGO_BUILD_BUILD_DIR'] =
         Platform.environment['CARGO_BUILD_BUILD_DIR'] ??
             '{cargo-cache-home}/liber/build';
-    runCommand(
-      'rustup',
-      [
-        'run',
-        _toolchain,
-        'cargo',
-        'build',
-        if (Platform.environment['CI'] == 'true') '--locked',
-        ...extraArgs,
-        '--manifest-path',
-        manifestPath,
-        '-p',
-        environment.crateInfo.packageName,
-        if (!environment.configuration.isDebug) '--release',
-        '--target',
-        target.rust,
-        '--target-dir',
-        environment.targetTempDir,
-      ],
-      environment: buildEnvironment,
-    );
+    final arguments = [
+      'run',
+      _toolchain,
+      'cargo',
+      'build',
+      if (Platform.environment['CI'] == 'true') '--locked',
+      ...extraArgs,
+      '--manifest-path',
+      manifestPath,
+      '-p',
+      environment.crateInfo.packageName,
+      if (!environment.configuration.isDebug) '--release',
+      '--target',
+      target.rust,
+      '--target-dir',
+      environment.targetTempDir,
+    ];
+    if (isWindowsNativeCargoTarget(target,
+        isWindowsHost: _isWindowsHostOverride)) {
+      await (_windowsCargoRunner ?? WindowsCargoDiagnosticsRunner()).run(
+        executable: 'rustup',
+        arguments: ensureCargoVeryVerbose(arguments),
+        environment: buildEnvironment,
+        target: target.rust,
+        configuration: environment.configuration.name,
+        targetTempDir: environment.targetTempDir,
+      );
+    } else {
+      runCommand('rustup', arguments, environment: buildEnvironment);
+    }
     return path.join(
       environment.targetTempDir,
       target.rust,

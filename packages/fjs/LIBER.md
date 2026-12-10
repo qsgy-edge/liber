@@ -101,6 +101,9 @@ so Flutter builds reuse the same compiled artifacts), and `CI=true` passes
 worktrees and Flutter harnesses; final libraries stay in each build's existing
 target directory. An explicit `CARGO_BUILD_BUILD_DIR` overrides the default.
 Concurrent builds using the shared directory wait for Cargo's build lock.
+On a Windows host building a Windows target, Cargokit uses `cargo build -vv`
+and retains both output streams and failure resource snapshots under
+`CARGOKIT_TARGET_TEMP_DIR/diagnostics/`; successful runs remove their own logs.
 For a native diagnostic build, set `CARGO_BUILD_BUILD_DIR` to the same value and
 use `cargo build --release --locked` from `libfjs/`, keeping the tested target
 directory and loaded DLL provenance explicit.
