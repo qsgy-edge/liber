@@ -12,6 +12,26 @@ use markup5ever_rcdom::{Handle, NodeData as RcData, RcDom};
 
 pub type NodeId = usize;
 
+/// Selecting the original string is distinct from selecting a retained Document.
+#[derive(Clone, Copy)]
+pub(crate) enum Scope {
+    Input,
+    Element(NodeId),
+}
+
+impl Scope {
+    pub(crate) fn from_id(id: NodeId) -> Self {
+        if id == 0 { Self::Input } else { Self::Element(id) }
+    }
+
+    pub(crate) fn id(self) -> NodeId {
+        match self {
+            Self::Input => 0,
+            Self::Element(id) => id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeKind {
     Document,
@@ -21,6 +41,8 @@ pub enum NodeKind {
     Data { text: String },
     Comment { text: String },
     Element { name: String, attrs: Vec<(String, String)> },
+    /// Its tag and immutable attributes are inherited from its parent.
+    PseudoTextElement,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +55,7 @@ pub struct Node {
 #[derive(Debug, Clone, Default)]
 pub struct Dom {
     pub nodes: Vec<Node>,
+    has_pseudo_text: bool,
 }
 
 impl Dom {
@@ -42,7 +65,7 @@ impl Dom {
             .from_utf8()
             .read_from(&mut html.as_bytes())
             .expect("html5ever reads from an in-memory buffer");
-        let mut dom = Dom { nodes: Vec::new() };
+        let mut dom = Dom::default();
         dom.nodes.push(Node { parent: None, children: Vec::new(), kind: NodeKind::Document });
         let root = rc.document.clone();
         let children = root.children.borrow().clone();
@@ -94,16 +117,47 @@ impl Dom {
         id
     }
 
+    pub(crate) fn is_pseudo_text(&self, id: NodeId) -> bool {
+        matches!(self.kind(id), NodeKind::PseudoTextElement)
+    }
+
+    pub(crate) fn has_pseudo_text(&self) -> bool {
+        self.has_pseudo_text
+    }
+
+    /// jsoup MatchText wraps direct TextNodes in place, preserving their sibling slots.
+    pub(crate) fn wrap_text_children(&mut self, id: NodeId) {
+        if !matches!(self.kind(id), NodeKind::Element { .. }) {
+            return;
+        }
+        for index in 0..self.nodes[id].children.len() {
+            let text = self.nodes[id].children[index];
+            if !matches!(self.kind(text), NodeKind::Text { .. }) {
+                continue;
+            }
+            self.has_pseudo_text = true;
+            let wrapper = self.nodes.len();
+            self.nodes.push(Node {
+                parent: Some(id),
+                children: vec![text],
+                kind: NodeKind::PseudoTextElement,
+            });
+            self.nodes[id].children[index] = wrapper;
+            self.nodes[text].parent = Some(wrapper);
+        }
+    }
+
     pub fn kind(&self, id: NodeId) -> &NodeKind {
         &self.nodes[id].kind
     }
 
     pub fn is_element(&self, id: NodeId) -> bool {
-        matches!(self.nodes[id].kind, NodeKind::Element { .. })
+        matches!(self.kind(id), NodeKind::Element { .. } | NodeKind::PseudoTextElement)
     }
 
     pub fn element_name(&self, id: NodeId) -> Option<&str> {
-        match &self.nodes[id].kind {
+        let owner = self.element_metadata_owner(id);
+        match self.kind(owner) {
             NodeKind::Element { name, .. } => Some(name),
             _ => None,
         }
@@ -113,8 +167,16 @@ impl Dom {
         self.element_name(id) == Some(name)
     }
 
+    fn element_metadata_owner(&self, id: NodeId) -> NodeId {
+        if self.is_pseudo_text(id) {
+            self.parent(id).expect("pseudo text element retains its originating parent")
+        } else {
+            id
+        }
+    }
+
     pub fn attributes(&self, id: NodeId) -> &[(String, String)] {
-        match &self.nodes[id].kind {
+        match self.kind(self.element_metadata_owner(id)) {
             NodeKind::Element { attrs, .. } => attrs,
             _ => &[],
         }
@@ -234,15 +296,14 @@ impl Dom {
                 let preserve = self.preserve_whitespace(self.parent(id));
                 append_normalised_text(accum, text, preserve);
             }
-            NodeKind::Element { name, .. } => {
+            _ => {
                 if !accum.is_empty()
-                    && (is_block(name) || name == "br")
+                    && self.element_name(id).is_some_and(|name| is_block(name) || name == "br")
                     && !last_char_is_whitespace(accum)
                 {
                     accum.push(' ');
                 }
             }
-            _ => {}
         }
         for child in self.children(id).to_vec() {
             self.text_accum(child, accum);
@@ -273,15 +334,17 @@ impl Dom {
                     let preserve = self.preserve_whitespace(Some(id));
                     append_normalised_text(&mut accum, text, preserve);
                 }
-                NodeKind::Element { name, .. } => {
-                    if name == "br" && !last_char_is_whitespace(&accum) {
-                        accum.push(' ');
-                    }
+                _ if self.is_tag(child, "br") && !last_char_is_whitespace(&accum) => {
+                    accum.push(' ');
                 }
                 _ => {}
             }
         }
-        accum.trim().to_string()
+        if self.is_pseudo_text(id) {
+            java_trim(&accum).to_owned()
+        } else {
+            accum.trim().to_owned()
+        }
     }
 
     /// jsoup `Element.wholeText()`: raw text including descendants, `br` as newline.
@@ -295,7 +358,7 @@ impl Dom {
         match self.kind(id) {
             NodeKind::Text { text } => accum.push_str(text),
             NodeKind::Data { text } => accum.push_str(text),
-            NodeKind::Element { name, .. } if name == "br" => accum.push('\n'),
+            _ if self.is_tag(id, "br") => accum.push('\n'),
             _ => {}
         }
         for child in self.children(id).to_vec() {
@@ -309,7 +372,7 @@ impl Dom {
         for child in self.children(id).to_vec() {
             match self.kind(child) {
                 NodeKind::Text { text } | NodeKind::Data { text } => accum.push_str(text),
-                NodeKind::Element { name, .. } if name == "br" => accum.push('\n'),
+                _ if self.is_tag(child, "br") => accum.push('\n'),
                 _ => {}
             }
         }

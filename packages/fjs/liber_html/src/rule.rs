@@ -7,7 +7,7 @@
 //! JavaScript and templates, JSON, regex captures - fail loudly instead
 //! of returning approximated values.
 
-use crate::dom::{Dom, NodeId, NodeKind};
+use crate::dom::{Dom, NodeId, NodeKind, Scope, normalise_whitespace};
 use crate::entity::unescape_html;
 use crate::selector::{self, Evaluator};
 use crate::serialize;
@@ -68,6 +68,7 @@ pub struct SourceRule {
     pub mode: Mode,
     pub rule: String,
     pub replace: Option<Replace>,
+    empty_input: bool,
 }
 
 impl SourceRule {
@@ -107,7 +108,7 @@ impl SourceRule {
         } else {
             rule
         };
-        Ok(SourceRule { mode, rule, replace })
+        Ok(SourceRule { mode, rule, replace, empty_input: raw.is_empty() })
     }
 }
 
@@ -552,19 +553,23 @@ fn find_indexes(rule: &str) -> Result<IndexSpec, RuleError> {
 }
 
 /// Port of `ElementsSingle.getElementsSingle`.
-pub fn elements_single(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, RuleError> {
+pub fn elements_single(dom: &mut Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, RuleError> {
+    elements_single_scoped(dom, Scope::from_id(context), rule)
+}
+
+fn elements_single_scoped(dom: &mut Dom, context: Scope, rule: &str) -> Result<Vec<NodeId>, RuleError> {
     let spec = find_indexes(rule)?;
     let mut elements: Vec<NodeId> = if spec.before_rule.is_empty() {
-        dom.element_children(context)
+        dom.element_children(context.id())
     } else {
         let rules: Vec<&str> = spec.before_rule.split('.').collect();
         match rules[0] {
-            "children" => dom.element_children(context),
-            "class" => selector::collect(dom, context, &Evaluator::Class(argument(rules.get(1)))),
-            "tag" => selector::collect(dom, context, &Evaluator::Tag(normalize(argument(rules.get(1))))),
-            "id" => selector::collect(dom, context, &Evaluator::Id(argument(rules.get(1)))),
-            "text" => selector::collect(dom, context, &Evaluator::ContainsOwnText(argument(rules.get(1)))),
-            _ => selector::select(dom, context, &spec.before_rule)?,
+            "children" => dom.element_children(context.id()),
+            "class" => selector::collect_scoped(dom, context, &Evaluator::Class(argument(rules.get(1)))),
+            "tag" => selector::collect_scoped(dom, context, &Evaluator::Tag(normalize(argument(rules.get(1))))),
+            "id" => selector::collect_scoped(dom, context, &Evaluator::Id(argument(rules.get(1)))),
+            "text" => selector::collect_scoped(dom, context, &Evaluator::ContainsOwnText(argument(rules.get(1)))),
+            _ => selector::select_scoped(dom, context, &spec.before_rule)?,
         }
     };
 
@@ -687,18 +692,21 @@ fn normalize(value: String) -> String {
 }
 
 /// Frozen `AnalyzeByJSoup.getElements`.
-pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, RuleError> {
-    if rule.is_empty() {
+pub fn elements(dom: &mut Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, RuleError> {
+    elements_parsed(dom, Scope::from_id(context), &SourceRule::parse(rule)?)
+}
+
+pub(crate) fn elements_parsed(dom: &mut Dom, context: Scope, source: &SourceRule) -> Result<Vec<NodeId>, RuleError> {
+    if source.empty_input {
         return Ok(Vec::new());
     }
-    let source = SourceRule::parse(rule)?;
     if source.mode == Mode::XPath {
         if source.rule.is_empty() {
             return Err(RuleError::parse("XPath 规则缺少表达式"));
         }
         let mut budget = crate::xpath::Budget::default();
         return xpath_merge(&source.rule, &mut |part| {
-            match crate::xpath::select(dom, context, part, &mut budget)? {
+            match crate::xpath::select(dom, context.id(), part, &mut budget)? {
                 crate::xpath::Matches::Elements(found) => Ok(found),
                 crate::xpath::Matches::Values(_) => Err(RuleError::unsupported("XPath 列表规则必须返回 HTML 元素")),
             }
@@ -708,7 +716,7 @@ pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, R
     let mut results: Vec<Vec<NodeId>> = Vec::new();
     if source.mode == Mode::Css {
         for part in &parts {
-            let found = selector::select(dom, context, part)?;
+            let found = selector::select_scoped(dom, context, part)?;
             let non_empty = !found.is_empty();
             results.push(found);
             if non_empty && merge.as_deref() == Some("||") {
@@ -722,15 +730,19 @@ pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, R
             let found = if chain.len() > 1 {
                 let mut current = vec![context];
                 for step in &chain {
+                    if current.is_empty() {
+                        break;
+                    }
+                    let step = SourceRule::parse(step)?;
                     let mut next = Vec::new();
-                    for element in &current {
-                        next.extend(elements(dom, *element, step)?);
+                    for element in current {
+                        next.extend(elements_parsed(dom, element, &step)?.into_iter().map(Scope::Element));
                     }
                     current = next;
                 }
-                current
+                current.into_iter().map(Scope::id).collect()
             } else {
-                elements_single(dom, context, &trimmed)?
+                elements_single_scoped(dom, context, &trimmed)?
             };
             let non_empty = !found.is_empty();
             results.push(found);
@@ -759,7 +771,8 @@ fn result_last(dom: &Dom, elements: &[NodeId], last_rule: &str) -> Result<Vec<St
                 let mut nodes: Vec<String> = Vec::new();
                 for child in dom.children(*element) {
                     if let NodeKind::Text { text } = dom.kind(*child) {
-                        let trimmed = text.trim_matches(|c: char| c <= ' ');
+                        let normalized = dom.is_pseudo_text(*element).then(|| normalise_whitespace(text));
+                        let trimmed = normalized.as_deref().unwrap_or(text).trim_matches(|c: char| c <= ' ');
                         if !trimmed.is_empty() {
                             nodes.push(trimmed.to_string());
                         }
@@ -801,7 +814,7 @@ fn result_last(dom: &Dom, elements: &[NodeId], last_rule: &str) -> Result<Vec<St
 }
 
 /// Frozen `AnalyzeByJSoup.getResultList`.
-fn result_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>, RuleError> {
+fn result_list(dom: &mut Dom, context: Scope, rule: &str) -> Result<Vec<String>, RuleError> {
     if rule.is_empty() {
         return Ok(Vec::new());
     }
@@ -812,29 +825,33 @@ fn result_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>, Ru
     for step in &chain[..last] {
         let mut next = Vec::new();
         for element in &elements {
-            next.extend(elements_single(dom, *element, step)?);
+            next.extend(elements_single_scoped(dom, *element, step)?.into_iter().map(Scope::Element));
         }
         elements = next;
     }
     if elements.is_empty() {
         return Ok(Vec::new());
     }
+    let elements: Vec<_> = elements.into_iter().map(Scope::id).collect();
     result_last(dom, &elements, &chain[last])
 }
 
 /// Frozen `AnalyzeByJSoup.getStringList`.
-pub fn string_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>, RuleError> {
-    if rule.is_empty() {
+pub fn string_list(dom: &mut Dom, context: NodeId, rule: &str) -> Result<Vec<String>, RuleError> {
+    string_list_parsed(dom, Scope::from_id(context), &SourceRule::parse(rule)?)
+}
+
+fn string_list_parsed(dom: &mut Dom, context: Scope, source: &SourceRule) -> Result<Vec<String>, RuleError> {
+    if source.empty_input {
         return Ok(Vec::new());
     }
-    let source = SourceRule::parse(rule)?;
     if source.rule.is_empty() {
-        return Ok(vec![dom.data(context)]);
+        return Ok(vec![dom.data(context.id())]);
     }
     if source.mode == Mode::XPath {
         let mut budget = crate::xpath::Budget::default();
         return xpath_merge(&source.rule, &mut |part| {
-            crate::xpath::select(dom, context, part, &mut budget)?.strings(dom, &mut budget)
+            crate::xpath::select(dom, context.id(), part, &mut budget)?.strings(dom, &mut budget)
         });
     }
     let (parts, merge) = split_merge(&source.rule);
@@ -844,7 +861,7 @@ pub fn string_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>
             let Some(last_index) = part.rfind('@') else {
                 return Err(RuleError::unsupported("CSS 规则缺少提取方式"));
             };
-            let elements = selector::select(dom, context, &part[..last_index])?;
+            let elements = selector::select_scoped(dom, context, &part[..last_index])?;
             result_last(dom, &elements, &part[last_index + 1..])?
         } else {
             result_list(dom, context, part)?
@@ -860,23 +877,22 @@ pub fn string_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>
 }
 
 /// The frozen wrapper receives the original response string, not a reprinted document.
-fn current_html(dom: &Dom, context: NodeId, html: Option<&str>) -> String {
-    if context == 0 {
+fn current_html(dom: &Dom, context: Scope, html: Option<&str>) -> String {
+    if matches!(context, Scope::Input) {
         if let Some(html) = html {
             return html.to_owned();
         }
     }
-    serialize::outer_html(dom, context)
+    serialize::outer_html(dom, context.id())
 }
 
 /// Joined scalar extraction and replacement, before the caller's entity pass.
 fn string_joined(
-    dom: &Dom,
-    context: NodeId,
-    rule: &str,
+    dom: &mut Dom,
+    context: Scope,
+    source: &SourceRule,
     html: Option<&str>,
 ) -> Result<(String, usize), RuleError> {
-    let source = SourceRule::parse(rule)?;
     if source.mode == Mode::XPath {
         if source.rule.is_empty() {
             let replace = source.replace.as_ref().expect("replacement fields required");
@@ -887,7 +903,7 @@ fn string_joined(
             return Ok((apply_replace(&current, replace), 1));
         }
         let mut budget = crate::xpath::Budget::default();
-        let (value, count) = xpath_string(dom, context, &source.rule, &mut budget)?;
+        let (value, count) = xpath_string(dom, context.id(), &source.rule, &mut budget)?;
         // XPath joins an empty match list to "", so replacement still runs.
         let value = match &source.replace {
             Some(replace) => apply_replace(&value, replace),
@@ -895,7 +911,7 @@ fn string_joined(
         };
         return Ok((value, count));
     }
-    let values = string_list(dom, context, rule)?;
+    let values = string_list_parsed(dom, context, source)?;
     let count = values.len();
     // The default getString sees null when jsoup matched nothing, so ## has no value to replace.
     if count == 0 {
@@ -916,18 +932,18 @@ fn string_joined(
 /// Frozen `AnalyzeRule.getString`, with the `##` replacement applied to
 /// the joined extraction. The count distinguishes a missing pagination list
 /// from a value-rule fallback without changing the bridge job shape.
-pub fn string_with_count(dom: &Dom, context: NodeId, rule: &str) -> Result<(String, usize), RuleError> {
-    string_with_html(dom, context, rule, None, true)
+pub fn string_with_count(dom: &mut Dom, context: NodeId, rule: &str) -> Result<(String, usize), RuleError> {
+    string_with_html(dom, Scope::from_id(context), &SourceRule::parse(rule)?, None, true)
 }
 
 pub(crate) fn string_with_html(
-    dom: &Dom,
-    context: NodeId,
-    rule: &str,
+    dom: &mut Dom,
+    context: Scope,
+    source: &SourceRule,
     html: Option<&str>,
     unescape: bool,
 ) -> Result<(String, usize), RuleError> {
-    let (joined, count) = string_joined(dom, context, rule, html)?;
+    let (joined, count) = string_joined(dom, context, source, html)?;
     Ok((if unescape { unescape_html(&joined) } else { joined }, count))
 }
 
@@ -936,11 +952,11 @@ pub(crate) fn string_with_html(
 /// unescape. The frozen content stage reads `ruleContent.content` this way
 /// (`BookContent.kt:177`) and runs `unescapeHtml4` after the formatter.
 pub fn string_raw_with_count(
-    dom: &Dom,
+    dom: &mut Dom,
     context: NodeId,
     rule: &str,
 ) -> Result<(String, usize), RuleError> {
-    string_with_html(dom, context, rule, None, false)
+    string_with_html(dom, Scope::from_id(context), &SourceRule::parse(rule)?, None, false)
 }
 
 /// Frozen `AnalyzeRule.getStringList` (`AnalyzeRule.kt:159-235`): the per-item
@@ -955,20 +971,19 @@ pub fn string_raw_with_count(
 /// `BookContent.kt:187`), so its `##` runs per declared item and its values
 /// reach the caller as the extraction left them.
 pub fn string_list_with_count(
-    dom: &Dom,
+    dom: &mut Dom,
     context: NodeId,
     rule: &str,
 ) -> Result<(Vec<String>, usize), RuleError> {
-    string_list_with_html(dom, context, rule, None)
+    string_list_with_html(dom, Scope::from_id(context), &SourceRule::parse(rule)?, None)
 }
 
 pub(crate) fn string_list_with_html(
-    dom: &Dom,
-    context: NodeId,
-    rule: &str,
+    dom: &mut Dom,
+    context: Scope,
+    source: &SourceRule,
     html: Option<&str>,
 ) -> Result<(Vec<String>, usize), RuleError> {
-    let source = SourceRule::parse(rule)?;
     if source.mode == Mode::XPath && source.rule.is_empty() {
         let current = current_html(dom, context, html);
         let replaced = apply_replace(&current, source.replace.as_ref().expect("replacement required"));
@@ -976,7 +991,7 @@ pub(crate) fn string_list_with_html(
         let count = values.len();
         return Ok((values, count));
     }
-    let values = string_list(dom, context, rule)?;
+    let values = string_list_parsed(dom, context, source)?;
     let values = match &source.replace {
         Some(replace) => values
             .into_iter()
@@ -988,7 +1003,7 @@ pub(crate) fn string_list_with_html(
     Ok((values, count))
 }
 
-pub fn string(dom: &Dom, context: NodeId, rule: &str) -> Result<String, RuleError> {
+pub fn string(dom: &mut Dom, context: NodeId, rule: &str) -> Result<String, RuleError> {
     string_with_count(dom, context, rule).map(|(value, _)| value)
 }
 
@@ -1005,13 +1020,13 @@ mod tests {
     "#;
 
     fn text(rule: &str) -> String {
-        let dom = Dom::parse(DOC);
-        string(&dom, 0, rule).expect("rule evaluates")
+        let mut dom = Dom::parse(DOC);
+        string(&mut dom, 0, rule).expect("rule evaluates")
     }
 
     fn list(rule: &str) -> Vec<String> {
-        let dom = Dom::parse(DOC);
-        string_list(&dom, 0, rule).expect("rule evaluates")
+        let mut dom = Dom::parse(DOC);
+        string_list(&mut dom, 0, rule).expect("rule evaluates")
     }
 
     #[test]
@@ -1037,35 +1052,35 @@ mod tests {
 
     #[test]
     fn entities_are_unescaped_like_the_frozen_get_string() {
-        let dom = Dom::parse("<div id=\"e\">A&amp;amp;B</div>");
-        assert_eq!(string(&dom, 0, "#e@text").unwrap(), "A&B");
+        let mut dom = Dom::parse("<div id=\"e\">A&amp;amp;B</div>");
+        assert_eq!(string(&mut dom, 0, "#e@text").unwrap(), "A&B");
     }
 
     #[test]
     fn the_raw_read_answers_analyze_string_unescape_false() {
         // jsoup's `text()` normalizes `&nbsp;` to a plain space before either
         // read, so `&amp;` is the entity that distinguishes the two.
-        let dom = Dom::parse("<div id=\"e\">A&amp;amp;B&nbsp;C</div>");
+        let mut dom = Dom::parse("<div id=\"e\">A&amp;amp;B&nbsp;C</div>");
         // The default read spends the one unescape; the raw read keeps the
         // entity text, the shape `ruleContent.content` is read with.
-        assert_eq!(string_with_count(&dom, 0, "#e@text").unwrap(), ("A&B C".to_string(), 1));
-        assert_eq!(string_raw_with_count(&dom, 0, "#e@text").unwrap(), ("A&amp;B C".to_string(), 1));
+        assert_eq!(string_with_count(&mut dom, 0, "#e@text").unwrap(), ("A&B C".to_string(), 1));
+        assert_eq!(string_raw_with_count(&mut dom, 0, "#e@text").unwrap(), ("A&amp;B C".to_string(), 1));
         // The `##` replacement still runs on the joined value before either
         // answer; only the trailing entity pass differs.
-        let (raw, count) = string_raw_with_count(&dom, 0, "#e@text##B##&amp;").unwrap();
+        let (raw, count) = string_raw_with_count(&mut dom, 0, "#e@text##B##&amp;").unwrap();
         assert_eq!(raw, "A&amp;&amp; C");
         assert_eq!(count, 1);
-        assert_eq!(string_with_count(&dom, 0, "#e@text##B##&amp;").unwrap(), ("A&& C".to_string(), 1));
+        assert_eq!(string_with_count(&mut dom, 0, "#e@text##B##&amp;").unwrap(), ("A&& C".to_string(), 1));
         // Nothing matched: both reads answer the empty value and a zero count.
-        assert_eq!(string_raw_with_count(&dom, 0, "#missing@text").unwrap(), (String::new(), 0));
+        assert_eq!(string_raw_with_count(&mut dom, 0, "#missing@text").unwrap(), (String::new(), 0));
     }
 
     #[test]
     fn all_keeps_script_and_style_nodes() {
-        let dom = Dom::parse("<div id=\"c\"><script>var a=1;</script>正文</div>");
-        let all = string(&dom, 0, "#c@all").unwrap();
+        let mut dom = Dom::parse("<div id=\"c\"><script>var a=1;</script>正文</div>");
+        let all = string(&mut dom, 0, "#c@all").unwrap();
         assert!(all.contains("<script>var a=1;</script>"), "{all}");
-        let html = string(&dom, 0, "#c@html").unwrap();
+        let html = string(&mut dom, 0, "#c@html").unwrap();
         assert!(!html.contains("<script>"), "{html}");
     }
 
@@ -1082,10 +1097,10 @@ mod tests {
 
     #[test]
     fn unmatched_replacement_keeps_default_value_and_list_empty() {
-        let dom = Dom::parse("<div class='body'>first</div>");
+        let mut dom = Dom::parse("<div class='body'>first</div>");
         let rule = "a.next@href##$##,{\"webView\":true}";
-        assert!(string_list(&dom, 0, rule).unwrap().is_empty());
-        assert_eq!(string_with_count(&dom, 0, rule).unwrap(), (String::new(), 0));
+        assert!(string_list(&mut dom, 0, rule).unwrap().is_empty());
+        assert_eq!(string_with_count(&mut dom, 0, rule).unwrap(), (String::new(), 0));
     }
 
     #[test]
@@ -1119,7 +1134,7 @@ mod tests {
 
     #[test]
     fn analyze_string_list_replaces_each_item_and_keeps_entities() {
-        let dom = Dom::parse(
+        let mut dom = Dom::parse(
             "<div id=\"e\">A&amp;amp;B</div><ul class=\"pages\">\
              <li><a href=\"/p/1\">1</a></li><li><a href=\"/p/2\">2</a></li></ul>",
         );
@@ -1127,24 +1142,24 @@ mod tests {
         // every item; the single-value read runs the same field on the join,
         // where the same anchor reaches only the first line.
         let (values, count) =
-            string_list_with_count(&dom, 0, ".pages li@a@href##^/p/##/page/").unwrap();
+            string_list_with_count(&mut dom, 0, ".pages li@a@href##^/p/##/page/").unwrap();
         assert_eq!(values, vec!["/page/1", "/page/2"]);
         assert_eq!(count, 2);
-        assert_eq!(string(&dom, 0, ".pages li@a@href##^/p/##/page/").unwrap(), "/page/1\n/p/2");
+        assert_eq!(string(&mut dom, 0, ".pages li@a@href##^/p/##/page/").unwrap(), "/page/1\n/p/2");
         // The list read answers the extraction as it is; only the single-value
         // read unescapes entities, and it does so last.
-        assert_eq!(string_list_with_count(&dom, 0, "#e@text").unwrap().0, vec!["A&amp;B"]);
-        assert_eq!(string(&dom, 0, "#e@text").unwrap(), "A&B");
+        assert_eq!(string_list_with_count(&mut dom, 0, "#e@text").unwrap().0, vec!["A&amp;B"]);
+        assert_eq!(string(&mut dom, 0, "#e@text").unwrap(), "A&B");
         // A single match is the same value either read: no join happens.
         assert_eq!(
-            string_list_with_count(&dom, 0, ".pages li.0@a@href##^/p/##/page/").unwrap(),
+            string_list_with_count(&mut dom, 0, ".pages li.0@a@href##^/p/##/page/").unwrap(),
             (vec!["/page/1".to_string()], 1)
         );
     }
 
     #[test]
     fn a_list_item_keeps_its_own_newline() {
-        let dom = Dom::parse(
+        let mut dom = Dom::parse(
             "<ul class=\"pages\"><li><a href=\"/p/1\">1</a></li>\
              <li><a href=\"/p/2\n/p/3\">2</a></li></ul>",
         );
@@ -1152,7 +1167,7 @@ mod tests {
         // list read keeps it as one value, where a joined value split back
         // apart would answer three.
         assert_eq!(
-            string_list_with_count(&dom, 0, ".pages li@a@href").unwrap(),
+            string_list_with_count(&mut dom, 0, ".pages li@a@href").unwrap(),
             (vec!["/p/1".to_string(), "/p/2\n/p/3".to_string()], 2)
         );
     }
@@ -1213,7 +1228,7 @@ D");
 
     #[test]
     fn unsupported_rule_families_fail_loudly() {
-        let dom = Dom::parse(DOC);
+        let mut dom = Dom::parse(DOC);
         for rule in [
             "div@js:result",
             "div@XPath://a",
@@ -1221,7 +1236,7 @@ D");
             "div@href$1",
             "div{{page}}",
         ] {
-            let error = string(&dom, 0, rule).expect_err(rule);
+            let error = string(&mut dom, 0, rule).expect_err(rule);
             assert_eq!(error.kind, RuleErrorKind::Unsupported, "{}", rule);
         }
     }

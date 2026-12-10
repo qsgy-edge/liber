@@ -14,10 +14,10 @@ fn job(id: &str, rule: &str, parent: Option<&str>, index: Option<i32>, output: J
 #[test]
 fn elements_root_self_preserves_original_node_identity() {
     for (html, selection) in [(LIST, "li"), (TABLE, "tr")] {
-        let dom = Dom::parse(html);
-        for node in rule::elements(&dom, 0, selection).unwrap() {
-            assert!(rule::elements(&dom, node, "").unwrap().is_empty());
-            assert_eq!(rule::elements(&dom, node, ":root").unwrap(), vec![node]);
+        let mut dom = Dom::parse(html);
+        for node in rule::elements(&mut dom, 0, selection).unwrap() {
+            assert!(rule::elements(&mut dom, node, "").unwrap().is_empty());
+            assert_eq!(rule::elements(&mut dom, node, ":root").unwrap(), vec![node]);
         }
     }
 }
@@ -59,10 +59,10 @@ fn parent_index_keeps_table_serialization_and_original_sibling_position() {
     assert!(result.jobs[4].values[0].starts_with("<tr"));
     // Compare to the same original DOM's structural selection, without making
     // up another frozen output for this new structural invariant.
-    let dom = Dom::parse(TABLE);
-    let original = rule::elements(&dom, 0, "tr").unwrap();
-    assert_eq!(rule::elements(&dom, original[1], "@CSS:tbody > tr:nth-child(2)").unwrap(), vec![original[1]]);
-    assert!(rule::elements(&dom, original[0], "@CSS:tbody > tr:nth-child(2)").unwrap().is_empty());
+    let mut dom = Dom::parse(TABLE);
+    let original = rule::elements(&mut dom, 0, "tr").unwrap();
+    assert_eq!(rule::elements(&mut dom, original[1], "@CSS:tbody > tr:nth-child(2)").unwrap(), vec![original[1]]);
+    assert!(rule::elements(&mut dom, original[0], "@CSS:tbody > tr:nth-child(2)").unwrap().is_empty());
 }
 
 #[test]

@@ -44,6 +44,29 @@ void main() {
     expect(html.value, '<a href="/ad">忽略</a>\n<a href="/1">第一章</a>');
   });
 
+  test('matchText shares rewrites within a batch without crossing trees', () async {
+    final batch = HtmlRuleBatch('<p>A<br>B</p>');
+    final clean = batch.elements('xpath', '//p');
+    final pseudo = batch.elements('css', '@CSS:p:matchText');
+    final second = batch.elements(
+      'second',
+      ':root',
+      parent: pseudo,
+      parentIndex: 1,
+    );
+    final secondText = batch.elementsText('second-text', '@ownText', second);
+    final xpathText = batch.elementsText('xpath-text', '@ownText', clean);
+    final cssText = batch.documentTextList('css-text', '@CSS:p > p@ownText');
+    final xpathCount = batch.documentText('xpath-count', '@XPath:count(//p)');
+    await batch.run();
+
+    expect(pseudo.length, 2);
+    expect(secondText.values, ['B']);
+    expect(xpathText.values, ['A B']);
+    expect(cssText.values, ['A', 'B']);
+    expect(xpathCount.value, '1');
+  });
+
   test('no-match scalar and element values skip append replacement', () async {
     final batch = HtmlRuleBatch(document);
     final missing = batch.documentText(

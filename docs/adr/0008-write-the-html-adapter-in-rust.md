@@ -18,12 +18,10 @@ build, the platform glue and the codegen for no separation the module boundary d
 already give. `liber_html` stays independently testable (`cargo test` in the crate) because
 its tests do not link the JavaScript runtime.
 
-**Whole documents cross the boundary.** One call takes a fetched page plus every rule of one
-pipeline stage and returns the results together, which is the frozen `AnalyzeByJSoup` shape:
-one tree, many rules. A call per selector would marshal the document once per rule, and the
-marshalling cost would eat the gain the move to Rust is for. Jobs name their context: the
-document, or the matches of an earlier `Elements` job, so a stage's per-element extractions
-stay inside the same call.
+**Whole documents cross the boundary.** One call takes a fetched page and an ordered batch
+of rules and returns their results together. Batching avoids marshalling the document for
+every selector. Jobs name their context: the document or the matches of an earlier element
+selection in that call. A pipeline stage may use more than one call.
 
 **The call is synchronous.** The Dart layer this replaces parsed and selected on the UI
 isolate, so nothing regressed by keeping the work there; a synchronous boundary also keeps
@@ -94,9 +92,40 @@ extend the selected v1 reference claim. Expectations come from `AnalyzeByXPath.k
 `AnalyzeRule.kt`, and inspection and Windows JVM probes of the released JsoupXpath
 2.5.3 dependency. The frozen APK comparison for XPath remains `not-run`.
 
+## `:matchText` (#45)
+
+Port jsoup 1.16.2's in-place tree rewrite. A pseudo text element replaces a direct text
+node in the same sibling slot, keeps the parent's tag and attributes, and holds the
+original text node as its sole child. Blank text nodes are included; comments and
+script/style data nodes are not. Pseudo elements share their parent's immutable tag
+and attributes and participate in selection and extraction with stable identity.
+Serialization skips their tags and keeps the added text depth. A virtual match would have to reproduce the same tree relationships and
+mutations in each consumer. Per-extraction copies would hide rewrites from later reads.
+
+A selector containing `:matchText` uses jsoup's stable cost order, per-selection
+structural memoization, and live child traversal with early stopping. Other selectors
+retain their existing behavior, including the legacy relative-selector parser.
+Ordinary `textNodes` and the ordinary `html` script/style filtering output remain
+unchanged.
+
+Inside one ordered `HtmlRuleBatch`, root CSS and root XPath represent separate cached
+analyses of the input string. They share one parse until a rewrite; the untouched
+tree is materialized from the input only if used. Earlier and later element selections
+retain their tree of origin: CSS on an XPath-produced element mutates that same XPath
+tree. XPath positions on a rewritten tree follow its live document order, not
+arena IDs. A Document selected by a rule stays an element context for subsequent
+jobs. No tree is shared across bridge calls. Dart pipeline reads that use separate batches
+(e.g. search category and URL, body and next page, dynamic fields and JS node operations)
+do not share rewrites. The TOC batch still declares item reads before its next-page read,
+unlike the historical reference; #45 covers the ordered adapter, not pipeline ordering.
+
+The corpus uses source-derived expectations from historical `14dd2494` and jsoup
+1.16.2, checked on the Windows JVM. The Windows destination gate passes; frozen APK
+comparison is `not-run`. This does not extend the selected reference claim.
+
 ## Consequences
 
-`lib/source/html_source_pipeline.dart` now declares each stage's rules as one
+`lib/source/html_source_pipeline.dart` declares batches of rules using
 `HtmlRuleBatch` (`lib/source/html_rule_adapter.dart`), and the old rule layer with its
 `text`/`textNodes`/`href`/`src` whitelist is gone, so `ownText`, `html`, `all` and every
 attribute name are reachable. `tool/html_oracle/fixtures.json` holds the current extraction

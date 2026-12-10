@@ -15,6 +15,14 @@ expectations follow the historical
 they are source-derived with Windows JVM spot checks. XPath device comparison
 is `not-run` (see [ADR 0008](../../docs/adr/0008-write-the-html-adapter-in-rust.md#xpath-engine-22)).
 
+The #45 `:matchText` rows cover scalar and list extraction, pseudo text and blank
+node serialization, attribute inheritance, selector evaluation order, and rule
+composition. Expectations follow historical Legado `14dd2494` and jsoup
+1.16.2 and were checked on the Windows JVM. Each gate row is a separate analysis;
+the crate and Dart adapter tests cover mutation and node identity across jobs
+within one batch. The Windows destination gate passes; the frozen-device row
+is `not-run`. The 45-case snapshot and selected corpora keep their original scope.
+
 A case may carry `"path": "rule"`: its frozen entry point is
 `AnalyzeRule.getString` over a rule that carries a script, so the destination
 side runs the product's rule-field path (`lib/source/rule_field.dart` in front of

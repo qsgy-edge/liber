@@ -7,9 +7,8 @@
 //! positioning, and result extraction - so the product can call one adapter
 //! instead of approximating the semantics with a different HTML library.
 //!
-//! The boundary takes a whole document plus every rule of one pipeline stage and
-//! returns the results together: one call per fetched page, never one call per
-//! selector.
+//! Each call takes a document and an ordered batch of rules and returns their
+//! results together. Element selections and any tree rewrites stay in that batch.
 
 pub mod dom;
 pub mod entity;
@@ -20,6 +19,7 @@ mod xpath;
 
 pub use dom::{Dom, NodeId};
 
+use dom::Scope;
 use std::collections::{HashMap, HashSet};
 
 /// What a job returns: matched elements (only their count leaves the adapter),
@@ -79,13 +79,57 @@ pub struct Analysis {
     pub jobs: Vec<JobOutcome>,
 }
 
-/// Runs one stage's jobs against one document.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Tree {
+    Css,
+    XPath,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ContextNode {
+    tree: Tree,
+    id: NodeId,
+}
+
+impl ContextNode {
+    fn scope(self, raw_html: Option<&str>) -> Scope {
+        if raw_html.is_some() { Scope::Input } else { Scope::Element(self.id) }
+    }
+}
+
+struct BatchTrees<'a> {
+    html: &'a str,
+    primary: Dom,
+    rewritten_by: Option<Tree>,
+    other: Option<Dom>,
+}
+
+impl<'a> BatchTrees<'a> {
+    fn new(html: &'a str) -> Self {
+        Self { html, primary: Dom::parse(html), rewritten_by: None, other: None }
+    }
+
+    fn with<T>(&mut self, tree: Tree, run: impl FnOnce(&mut Dom) -> T) -> T {
+        // Before either analyzer rewrites, both logical trees share the parse and
+        // its stable node IDs. Rebuild the untouched side only if it is accessed.
+        if self.rewritten_by.is_some_and(|owner| owner != tree) {
+            return run(self.other.get_or_insert_with(|| Dom::parse(self.html)));
+        }
+        let result = run(&mut self.primary);
+        if self.rewritten_by.is_none() && self.primary.has_pseudo_text() {
+            self.rewritten_by = Some(tree);
+        }
+        result
+    }
+}
+
+/// Runs an ordered batch of jobs against one HTML input.
 pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
-    let dom = Dom::parse(html);
-    let mut elements: HashMap<String, Vec<NodeId>> = HashMap::new();
+    let mut trees = BatchTrees::new(html);
+    let mut elements: HashMap<String, Vec<ContextNode>> = HashMap::new();
     let mut outcomes = Vec::with_capacity(jobs.len());
     for job in jobs {
-        let context: Vec<NodeId> = if let Some(index) = job.parent_index {
+        let mut context = if let Some(index) = job.parent_index {
             let selected = job.parent.as_ref().and_then(|parent| elements.get(parent))
                 .and_then(|found| usize::try_from(index).ok().and_then(|index| found.get(index)))
                 .copied();
@@ -104,7 +148,7 @@ pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
             }
         } else {
             match &job.parent {
-            None => vec![0],
+            None => vec![ContextNode { tree: Tree::Css, id: 0 }],
             Some(parent) => match elements.get(parent) {
                 Some(found) => found.clone(),
                 None => {
@@ -122,25 +166,50 @@ pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
             },
             }
         };
+        let source = if context.is_empty()
+            || matches!(job.output, JobOutput::CollectionCssSelect | JobOutput::RawAttribute)
+        {
+            None
+        } else {
+            match rule::SourceRule::parse(&job.rule) {
+                Ok(source) => Some(source),
+                Err(error) => {
+                    outcomes.push(JobOutcome {
+                        id: job.id.clone(), count: 0, values: Vec::new(),
+                        failure: Some(failure_of(error)),
+                    });
+                    continue;
+                }
+            }
+        };
+        let raw_html = job.parent.is_none().then_some(html);
+        if raw_html.is_some() && source.as_ref().is_some_and(|rule| rule.mode == rule::Mode::XPath) {
+            context[0].tree = Tree::XPath;
+        }
         let outcome = match job.output {
             JobOutput::Elements => {
-                let mut matched: Vec<NodeId> = Vec::new();
+                let mut matched = Vec::new();
                 let mut failure = None;
-                for node in &context {
-                    match rule::elements(&dom, *node, &job.rule) {
-                        Ok(found) => matched.extend(found),
+                for node in context {
+                    let found = trees.with(node.tree, |dom| {
+                        rule::elements_parsed(dom, node.scope(raw_html), source.as_ref().expect("parsed for nonempty context"))
+                    });
+                    match found {
+                        Ok(found) => matched.extend(found.into_iter().map(|id| ContextNode { tree: node.tree, id })),
                         Err(error) => {
                             failure = Some(failure_of(error));
                             break;
                         }
                     }
                 }
+                let mut count = 0;
                 if failure.is_none() {
-                    elements.insert(job.id.clone(), matched.clone());
+                    count = matched.len();
+                    elements.insert(job.id.clone(), matched);
                 }
                 JobOutcome {
                     id: job.id.clone(),
-                    count: if failure.is_some() { 0 } else { matched.len() },
+                    count,
                     values: Vec::new(),
                     failure,
                 }
@@ -152,8 +221,12 @@ pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
                     Ok(evaluator) => {
                         let mut seen = HashSet::new();
                         let mut matched = Vec::new();
-                        for node in &context {
-                            for found in selector::collect(&dom, *node, &evaluator) {
+                        for node in context {
+                            let found = trees.with(node.tree, |dom| {
+                                selector::collect_scoped(dom, node.scope(raw_html), &evaluator)
+                            });
+                            for id in found {
+                                let found = ContextNode { tree: node.tree, id };
                                 if seen.insert(found) {
                                     matched.push(found);
                                 }
@@ -174,22 +247,25 @@ pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
                 }
             }
             JobOutput::RawAttribute => {
-                let value = context.iter().find_map(|node| dom.attr(*node, &job.rule));
+                let value = context.into_iter().find_map(|node| {
+                    trees.with(node.tree, |dom| dom.attr(node.id, &job.rule).map(str::to_owned))
+                });
                 JobOutcome {
                     id: job.id.clone(), count: usize::from(value.is_some()),
-                    values: value.into_iter().map(str::to_owned).collect(), failure: None,
+                    values: value.into_iter().collect(), failure: None,
                 }
             }
             JobOutput::Text | JobOutput::TextList | JobOutput::TextRaw => {
                 let mut values = Vec::new();
                 let mut count = 0;
                 let mut failure = None;
-                for node in &context {
-                    let extracted = match job.output {
-                        JobOutput::TextList => rule::string_list_with_html(&dom, *node, &job.rule, Some(html)),
-                        _ => rule::string_with_html(&dom, *node, &job.rule, Some(html), job.output != JobOutput::TextRaw)
+                for node in context {
+                    let source = source.as_ref().expect("parsed for nonempty context");
+                    let extracted = trees.with(node.tree, |dom| match job.output {
+                        JobOutput::TextList => rule::string_list_with_html(dom, node.scope(raw_html), source, raw_html),
+                        _ => rule::string_with_html(dom, node.scope(raw_html), source, raw_html, job.output != JobOutput::TextRaw)
                             .map(|(value, matched)| (vec![value], matched)),
-                    };
+                    });
                     match extracted {
                         Ok((found, matched)) => {
                             values.extend(found);

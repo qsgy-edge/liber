@@ -4,7 +4,7 @@
   "corpusVersion": 2,
   "baselineCommit": "14dd24945b2914ce2708b8abaa4ee67ceef892af",
   "entryPoint": "AnalyzeRule.getString/getStringList (default and URL modes)",
-  "expectationSource": "The original 45 cases retain their device-confirmed expectations from the archived corpus. The XPath cases follow AnalyzeByXPath.kt and AnalyzeRule.kt at the pinned commit and JsoupXpath 2.5.3 over jsoup 1.16.2; their frozen APK run is not-run.",
+  "expectationSource": "The original 45 cases retain their device-confirmed expectations from the archived corpus. The XPath cases follow AnalyzeByXPath.kt and AnalyzeRule.kt at the pinned commit and JsoupXpath 2.5.3 over jsoup 1.16.2; their frozen APK run is not-run. The #45 :matchText cases follow AnalyzeByJSoup.kt and AnalyzeRule.kt at 14dd2494 with jsoup 1.16.2; their frozen APK run is not-run.",
   "documents": {
     "chapter": "<div class=\"info\"><span>A</span><span>B</span><span>C</span><span>D</span></div><div class=\"chapter_content\">第一段<br>第二段<span>嵌套广告</span><br>第三段</div><script>var ad = 1;</script><style>.ad{}</style><a href=\"/2\">下一页</a><div id=\"meta\" data-id=\"42\">作者：忘语</div>",
     "toc": "<div id=\"list\"><li><a href=\"/ad\">忽略</a></li><li><a href=\"/1\">第一章</a></li><li><a href=\"/2\">第二章</a></li></div><div id=\"pages\"><a class=\"gr\" href=\"/toc/2\">下一页</a></div>",
@@ -14,7 +14,14 @@
     "json": "{\"name\":\"A\"}",
     "xpath": "<ul><li id='a'> A <b>B</b> C </li><li id='b'>D</li><i>other</i><li id='c'></li></ul><section><li id='d'>E</li></section><script>a > b</script>",
     "xpath-edges": "<a class='cover' id='link' href=' /x '></a><a id='quoted' href='@XPath:'></a><div id=a><div id=b></div></div><div id=c></div><p>&emsp;X&emsp;</p><b>x</b>",
-    "xpath-lines": "<P>x\n&amp;amp;</P>"
+    "xpath-lines": "<P>x\n&amp;amp;</P>",
+    "match-text": "<div id=x data-k='same'> <b>B</b>A  &amp;amp;<!--c--> \n <i>I</i> Z</div><script>S</script><style>T</style>",
+    "match-text-blank": "<div> </div>",
+    "match-text-simple": "<p>A</p>",
+    "match-text-tree": "<div><p>A<br>B<i>I</i>C</p><p>D</p></div>",
+    "match-text-memo": "<div><p>A<i>I</i><b>B</b><i>J</i></p></div>",
+    "match-text-unicode": "<p>&emsp;</p>",
+    "match-text-relative": "<div><p><i>A</i></p></div>"
   },
   "baseUrl": "http://fixture.test",
   "cases": [
@@ -649,6 +656,290 @@
       "method": "getString",
       "path": "rule",
       "expected": "[&amp;]"
+    },
+    {
+      "id": "match-text-text",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A &amp;",
+        "Z"
+      ]
+    },
+    {
+      "id": "match-text-scalar-entity",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@text",
+      "expected": "A &\nZ"
+    },
+    {
+      "id": "match-text-own-text",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@ownText",
+      "method": "getStringList",
+      "expected": [
+        "A &amp;",
+        "Z"
+      ]
+    },
+    {
+      "id": "match-text-text-nodes",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@textNodes",
+      "method": "getStringList",
+      "expected": [
+        "A &amp;",
+        "Z"
+      ]
+    },
+    {
+      "id": "match-text-attribute",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@data-k",
+      "method": "getStringList",
+      "expected": [
+        "same"
+      ]
+    },
+    {
+      "id": "match-text-html",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@html",
+      "method": "getStringList",
+      "expected": [
+        "\n A &amp;amp;\n\n\n Z"
+      ]
+    },
+    {
+      "id": "match-text-all",
+      "document": "match-text",
+      "rule": "@CSS:#x:matchText@all",
+      "method": "getStringList",
+      "expected": [
+        "\n A &amp;amp;\n\n\n Z"
+      ]
+    },
+    {
+      "id": "match-text-raw-data",
+      "document": "match-text",
+      "rule": "@CSS:script:matchText,style:matchText@all",
+      "method": "getStringList",
+      "expected": [
+        ""
+      ]
+    },
+    {
+      "id": "match-text-blank-all",
+      "document": "match-text-blank",
+      "rule": "@CSS:div:matchText@all",
+      "method": "getStringList",
+      "expected": [
+        ""
+      ]
+    },
+    {
+      "id": "match-text-blank-html",
+      "document": "match-text-blank",
+      "rule": "@CSS:div:matchText@html",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "match-text-or-cost",
+      "document": "match-text-simple",
+      "rule": "@CSS:p, :matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "A"
+      ]
+    },
+    {
+      "id": "match-text-or-short-circuit",
+      "document": "match-text-simple",
+      "rule": "@CSS:p, :matchText.missing@text&&body p > p@ownText",
+      "method": "getStringList",
+      "expected": [
+        "A"
+      ]
+    },
+    {
+      "id": "match-text-document-root",
+      "document": "match-text-simple",
+      "rule": "@CSS:*, :matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "A",
+        "A",
+        "A",
+        "A"
+      ]
+    },
+    {
+      "id": "match-text-parent-memo",
+      "document": "match-text-memo",
+      "rule": "@CSS:p:containsOwn(A) i, div > p:matchText > b@text",
+      "method": "getStringList",
+      "expected": [
+        "I",
+        "J"
+      ]
+    },
+    {
+      "id": "match-text-or-rightmost",
+      "document": "match-text-memo",
+      "rule": "@CSS:div > p > :matchText, p > b@text",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "match-text-child-no-match",
+      "document": "match-text-tree",
+      "rule": "@CSS:div > p:matchText@text",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "match-text-two-children",
+      "document": "match-text-tree",
+      "rule": "@CSS:div > p > :matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    },
+    {
+      "id": "match-text-descendant",
+      "document": "match-text-tree",
+      "rule": "@CSS:div p:matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    },
+    {
+      "id": "match-text-adjacent",
+      "document": "match-text-tree",
+      "rule": "@CSS:br + p:matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "B"
+      ]
+    },
+    {
+      "id": "match-text-sibling",
+      "document": "match-text-tree",
+      "rule": "@CSS:br ~ p:matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "match-text-has-first",
+      "document": "match-text-tree",
+      "rule": "@CSS:div:has(:matchText)@text&&div > p@ownText",
+      "method": "getStringList",
+      "expected": [
+        "A B I C D",
+        "D"
+      ]
+    },
+    {
+      "id": "match-text-not-wraps",
+      "document": "match-text-simple",
+      "rule": "@CSS:p:not(:matchText)@ownText",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "match-text-index-chain",
+      "document": "match-text-tree",
+      "rule": "div@p:matchText[3,0,2]@text",
+      "method": "getStringList",
+      "expected": [
+        "D",
+        "A",
+        "C"
+      ]
+    },
+    {
+      "id": "match-text-and-shares",
+      "document": "match-text-tree",
+      "rule": "div@p:matchText@text&&div > p@ownText",
+      "method": "getStringList",
+      "expected": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    },
+    {
+      "id": "match-text-or-no-rollback",
+      "document": "match-text-tree",
+      "rule": "div@p:matchText.missing@text||div > p@ownText",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "match-text-or-stops",
+      "document": "match-text-tree",
+      "rule": "div > p@ownText||div@p:matchText@text",
+      "method": "getStringList",
+      "expected": [
+        "A BC",
+        "D"
+      ]
+    },
+    {
+      "id": "match-text-interleave",
+      "document": "match-text-tree",
+      "rule": "div@p:matchText[2,0]@text%%div@i@text",
+      "method": "getStringList",
+      "expected": [
+        "C",
+        "I",
+        "A",
+        "I"
+      ]
+    },
+    {
+      "id": "match-text-unicode-own-text",
+      "document": "match-text-unicode",
+      "rule": "@CSS:p:matchText@ownText",
+      "method": "getStringList",
+      "expected": [
+        " "
+      ]
+    },
+    {
+      "id": "match-text-relative-child-no-match",
+      "document": "match-text-relative",
+      "rule": "@CSS:div:has(> p > :matchText)@text",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "match-text-relative-child-match",
+      "document": "match-text-relative",
+      "rule": "@CSS:div:has(> p > i > :matchText)@text",
+      "method": "getStringList",
+      "expected": [
+        "A"
+      ]
     }
   ]
 }

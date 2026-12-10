@@ -8,8 +8,9 @@
 //! the subject element as the root. Reproducing those rules is the point of the
 //! adapter, so this file follows the Java source operation by operation.
 
-use crate::dom::{Dom, NodeId, NodeKind, is_blank, normalise_whitespace};
+use crate::dom::{Dom, NodeId, NodeKind, Scope, is_blank, normalise_whitespace};
 use fancy_regex::Regex;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct SelectError {
@@ -67,6 +68,7 @@ pub enum Evaluator {
     MatchesWholeText(Regex),
     MatchesWholeOwnText(Regex),
     StructuralRoot,
+    MatchText,
     Has(Box<Evaluator>),
     Not(Box<Evaluator>),
     Parent(Box<Evaluator>),
@@ -78,8 +80,65 @@ pub enum Evaluator {
     Or(Vec<Evaluator>),
 }
 
+enum SelectionDom<'a> {
+    Read(&'a Dom),
+    Write(&'a mut Dom),
+}
+
+type Orders<'eval> = HashMap<*const Evaluator, Vec<&'eval Evaluator>>;
+
+/// A single collector invocation (including its nested first-finders).
+struct Selection<'dom, 'eval> {
+    tree: SelectionDom<'dom>,
+    orders: Option<&'eval Orders<'eval>>,
+    memo: HashMap<(*const Evaluator, NodeId, NodeId), bool>,
+}
+
+impl<'dom, 'eval> Selection<'dom, 'eval> {
+    fn new(tree: SelectionDom<'dom>, orders: Option<&'eval Orders<'eval>>) -> Self {
+        Self { tree, orders, memo: HashMap::new() }
+    }
+
+    fn dom(&self) -> &Dom {
+        match &self.tree {
+            SelectionDom::Read(dom) => dom,
+            SelectionDom::Write(dom) => dom,
+        }
+    }
+
+    fn is_candidate(&self, node: NodeId) -> bool {
+        self.dom().is_element(node)
+            // jsoup Document is itself an Element. Leave the legacy read-only traversal alone.
+            || (self.orders.is_some() && matches!(self.dom().kind(node), NodeKind::Document))
+    }
+
+    fn memo_matches(
+        &mut self,
+        evaluator: &'eval Evaluator,
+        inner: &'eval Evaluator,
+        root: NodeId,
+        element: NodeId,
+    ) -> bool {
+        if self.orders.is_none() {
+            return inner.matches_in(self, root, element);
+        }
+        let key = (std::ptr::from_ref(evaluator), root, element);
+        if let Some(&matched) = self.memo.get(&key) {
+            return matched;
+        }
+        let matched = inner.matches_in(self, root, element);
+        self.memo.insert(key, matched);
+        matched
+    }
+}
+
 impl Evaluator {
     pub fn matches(&self, dom: &Dom, root: NodeId, element: NodeId) -> bool {
+        self.matches_in(&mut Selection::new(SelectionDom::Read(dom), None), root, element)
+    }
+
+    fn matches_in<'eval>(&'eval self, tree: &mut Selection<'_, 'eval>, root: NodeId, element: NodeId) -> bool {
+        let dom = tree.dom();
         match self {
             Evaluator::All => true,
             Evaluator::Tag(tag) => dom.element_name(element).map(|name| name.eq_ignore_ascii_case(tag)).unwrap_or(false),
@@ -180,28 +239,43 @@ impl Evaluator {
             Evaluator::MatchesWholeText(pattern) => pattern_matches(pattern, &dom.whole_text(element)),
             Evaluator::MatchesWholeOwnText(pattern) => pattern_matches(pattern, &dom.whole_own_text(element)),
             Evaluator::StructuralRoot => root == element,
-            Evaluator::Has(inner) => {
-                for child in dom.element_children(element) {
-                    if find_first(dom, element, child, inner).is_some() {
-                        return true;
-                    }
+            Evaluator::MatchText => {
+                if dom.is_pseudo_text(element) {
+                    return true;
+                }
+                if let SelectionDom::Write(dom) = &mut tree.tree {
+                    dom.wrap_text_children(element);
                 }
                 false
             }
-            Evaluator::Not(inner) => !inner.matches(dom, root, element),
+            Evaluator::Has(inner) => {
+                if tree.orders.is_none() {
+                    return dom.element_children(element).into_iter()
+                        .any(|child| find_first_in(tree, element, child, inner).is_some());
+                }
+                let mut index = 0;
+                while let Some(&child) = tree.dom().children(element).get(index) {
+                    if tree.dom().is_element(child) && find_first_in(tree, element, child, inner).is_some() {
+                        return true;
+                    }
+                    index += 1;
+                }
+                false
+            }
+            Evaluator::Not(inner) => !tree.memo_matches(self, inner, root, element),
             Evaluator::Parent(inner) => {
                 if root == element {
                     return false;
                 }
                 let mut current = dom.parent(element);
                 while let Some(parent) = current {
-                    if inner.matches(dom, root, parent) {
+                    if tree.memo_matches(self, inner, root, parent) {
                         return true;
                     }
                     if parent == root {
                         break;
                     }
-                    current = dom.parent(parent);
+                    current = tree.dom().parent(parent);
                 }
                 false
             }
@@ -209,16 +283,16 @@ impl Evaluator {
                 if root == element {
                     return false;
                 }
-                dom.parent(element).map(|parent| inner.matches(dom, root, parent)).unwrap_or(false)
+                dom.parent(element).is_some_and(|parent| tree.memo_matches(self, inner, root, parent))
             }
             Evaluator::ImmediateParentRun(run) => {
                 let mut current = Some(element);
                 for eval in run.iter().rev() {
                     let Some(node) = current else { return false };
-                    if !eval.matches(dom, root, node) {
+                    if !eval.matches_in(tree, root, node) {
                         return false;
                     }
-                    current = dom.parent(node);
+                    current = tree.dom().parent(node);
                 }
                 true
             }
@@ -231,10 +305,10 @@ impl Evaluator {
                     if current == element {
                         break;
                     }
-                    if inner.matches(dom, root, current) {
+                    if tree.memo_matches(self, inner, root, current) {
                         return true;
                     }
-                    sibling = dom.next_element_sibling(current);
+                    sibling = tree.dom().next_element_sibling(current);
                 }
                 false
             }
@@ -242,10 +316,62 @@ impl Evaluator {
                 if root == element {
                     return false;
                 }
-                dom.previous_element_sibling(element).map(|previous| inner.matches(dom, root, previous)).unwrap_or(false)
+                dom.previous_element_sibling(element)
+                    .is_some_and(|previous| tree.memo_matches(self, inner, root, previous))
             }
-            Evaluator::And(evals) => evals.iter().all(|eval| eval.matches(dom, root, element)),
-            Evaluator::Or(evals) => evals.iter().any(|eval| eval.matches(dom, root, element)),
+            Evaluator::And(evals) => match tree.orders {
+                Some(orders) => orders[&std::ptr::from_ref(self)].iter()
+                    .all(|eval| eval.matches_in(tree, root, element)),
+                None => evals.iter().all(|eval| eval.matches_in(tree, root, element)),
+            },
+            Evaluator::Or(evals) => match tree.orders {
+                Some(orders) => orders[&std::ptr::from_ref(self)].iter()
+                    .any(|eval| eval.matches_in(tree, root, element)),
+                None => evals.iter().any(|eval| eval.matches_in(tree, root, element)),
+            },
+        }
+    }
+
+    fn has_match_text(&self) -> bool {
+        match self {
+            Self::MatchText => true,
+            Self::Has(inner) | Self::Not(inner) | Self::Parent(inner) | Self::ImmediateParent(inner)
+            | Self::PreviousSibling(inner) | Self::ImmediatePreviousSibling(inner) => inner.has_match_text(),
+            Self::And(evals) | Self::Or(evals) | Self::ImmediateParentRun(evals) => {
+                evals.iter().any(Self::has_match_text)
+            }
+            _ => false,
+        }
+    }
+
+    /// Build jsoup's stable cost order without reordering the parser's operands.
+    fn record_order<'eval>(&'eval self, orders: &mut Orders<'eval>) -> i32 {
+        match self {
+            Self::MatchText => -1,
+            Self::Tag(_) | Self::IsRoot | Self::StructuralRoot => 1,
+            Self::Id(_) | Self::Attribute(_) => 2,
+            Self::AttributeWithValue { .. } | Self::AttributeWithValueNot { .. } => 3,
+            Self::AttributeWithValueStarting { .. } | Self::AttributeWithValueEnding { .. } => 4,
+            Self::Class(_) | Self::AttributeStarting(_) | Self::AttributeWithValueContaining { .. } => 6,
+            Self::MatchesOwn(_) | Self::MatchesWholeOwnText(_) => 7,
+            Self::AttributeWithValueMatching { .. } | Self::Matches(_) | Self::MatchesWholeText(_) => 8,
+            Self::All | Self::ContainsText(_) | Self::ContainsWholeText(_) => 10,
+            Self::Has(inner) => inner.record_order(orders).wrapping_mul(10),
+            Self::Not(inner) | Self::ImmediatePreviousSibling(inner) => inner.record_order(orders).wrapping_add(2),
+            Self::Parent(inner) => inner.record_order(orders).wrapping_mul(2),
+            Self::ImmediateParent(inner) => inner.record_order(orders).wrapping_add(1),
+            Self::PreviousSibling(inner) => inner.record_order(orders).wrapping_mul(3),
+            Self::ImmediateParentRun(run) => run.iter()
+                .map(|eval| eval.record_order(orders)).fold(2, i32::wrapping_add),
+            Self::And(evals) | Self::Or(evals) => {
+                let mut costs: Vec<_> = evals.iter()
+                    .map(|eval| (eval, eval.record_order(orders))).collect();
+                let cost = costs.iter().map(|(_, cost)| *cost).fold(0, i32::wrapping_add);
+                costs.sort_by_key(|(_, cost)| *cost);
+                orders.insert(std::ptr::from_ref(self), costs.into_iter().map(|(eval, _)| eval).collect());
+                cost
+            }
+            _ => 5,
         }
     }
 
@@ -330,65 +456,197 @@ fn only_of_type(dom: &Dom, element: NodeId) -> bool {
 }
 
 /// jsoup `Collector.collect`: pre-order traversal; the root itself is tested.
-pub fn collect(dom: &Dom, root: NodeId, evaluator: &Evaluator) -> Vec<NodeId> {
+pub fn collect(dom: &mut Dom, root: NodeId, evaluator: &Evaluator) -> Vec<NodeId> {
+    collect_scoped(dom, Scope::from_id(root), evaluator)
+}
+
+pub(crate) fn collect_scoped(dom: &mut Dom, scope: Scope, evaluator: &Evaluator) -> Vec<NodeId> {
+    let root = scope.id();
     let mut out = Vec::new();
-    dom.traverse(root, &mut |id| {
-        if dom.is_element(id) && evaluator.matches(dom, root, id) {
-            out.push(id);
+    if !evaluator.has_match_text() {
+        let retained_document = matches!(scope, Scope::Element(0));
+        dom.traverse(root, &mut |node| {
+            if (dom.is_element(node) || (retained_document && node == root))
+                && evaluator.matches(dom, root, node)
+            {
+                out.push(node);
+            }
+        });
+        return out;
+    }
+    let mut orders = Orders::new();
+    evaluator.record_order(&mut orders);
+    let mut tree = Selection::new(SelectionDom::Write(dom), Some(&orders));
+    walk(&mut tree, root, |tree, node| {
+        if tree.is_candidate(node) && evaluator.matches_in(tree, root, node) {
+            out.push(node);
         }
+        false
     });
     out
 }
 
-/// jsoup `Collector.FirstFinder`: first match in the subtree, with `root` as the
-/// evaluation root and `start` as the traversal start.
-pub fn find_first(dom: &Dom, root: NodeId, start: NodeId, evaluator: &Evaluator) -> Option<NodeId> {
-    let mut found = None;
-    dom.traverse(start, &mut |id| {
-        if found.is_none() && dom.is_element(id) && evaluator.matches(dom, root, id) {
-            found = Some(id);
+/// jsoup `Collector.FirstFinder`: stop at the first match.
+pub fn find_first(dom: &mut Dom, root: NodeId, start: NodeId, evaluator: &Evaluator) -> Option<NodeId> {
+    if !evaluator.has_match_text() {
+        return find_first_in(&mut Selection::new(SelectionDom::Read(dom), None), root, start, evaluator);
+    }
+    let mut orders = Orders::new();
+    evaluator.record_order(&mut orders);
+    find_first_in(&mut Selection::new(SelectionDom::Write(dom), Some(&orders)), root, start, evaluator)
+}
+
+fn find_first_in<'eval>(
+    tree: &mut Selection<'_, 'eval>,
+    root: NodeId,
+    start: NodeId,
+    evaluator: &'eval Evaluator,
+) -> Option<NodeId> {
+    if tree.orders.is_none() {
+        let dom = tree.dom();
+        let mut found = None;
+        dom.traverse(start, &mut |node| {
+            if found.is_none() && dom.is_element(node) && evaluator.matches(dom, root, node) {
+                found = Some(node);
+            }
+        });
+        return found;
+    }
+    walk(tree, start, |tree, node| {
+        tree.is_candidate(node) && evaluator.matches_in(tree, root, node)
+    })
+}
+
+fn walk<'eval>(
+    tree: &mut Selection<'_, 'eval>,
+    start: NodeId,
+    mut stop: impl FnMut(&mut Selection<'_, 'eval>, NodeId) -> bool,
+) -> Option<NodeId> {
+    if stop(tree, start) {
+        return Some(start);
+    }
+    let mut parents = vec![(start, 0)];
+    while let Some((node, index)) = parents.last_mut() {
+        // Fetch the slot after evaluating the parent or previous sibling.
+        if let Some(&child) = tree.dom().children(*node).get(*index) {
+            *index += 1;
+            if stop(tree, child) {
+                return Some(child);
+            }
+            if !tree.dom().children(child).is_empty() {
+                parents.push((child, 0));
+            }
+        } else {
+            parents.pop();
         }
-    });
-    found
+    }
+    None
 }
 
 /// jsoup `Element.select`.
-pub fn select(dom: &Dom, root: NodeId, query: &str) -> Result<Vec<NodeId>, SelectError> {
+pub fn select(dom: &mut Dom, root: NodeId, query: &str) -> Result<Vec<NodeId>, SelectError> {
+    select_scoped(dom, Scope::from_id(root), query)
+}
+
+pub(crate) fn select_scoped(dom: &mut Dom, scope: Scope, query: &str) -> Result<Vec<NodeId>, SelectError> {
     let evaluator = parse(query)?;
-    Ok(collect(dom, root, &evaluator))
+    Ok(collect_scoped(dom, scope, &evaluator))
 }
 
 pub fn parse(query: &str) -> Result<Evaluator, SelectError> {
+    let mut mode = ParseMode { complete_relative: true, ..ParseMode::default() };
+    let result = parse_with_mode(query, &mut mode);
+    if mode.relative_tail {
+        let has_match_text = match &result {
+            Ok(evaluator) => evaluator.has_match_text(),
+            // A preceding error can hide a later pseudo from the parser.
+            Err(_) => Parser::new(query, &mut mode).contains_match_text_token(),
+        };
+        if !has_match_text {
+            return parse_with_mode(query, &mut ParseMode::default());
+        }
+    }
+    result
+}
+
+fn parse_with_mode(query: &str, mode: &mut ParseMode) -> Result<Evaluator, SelectError> {
     if query.trim().is_empty() {
         return Err(SelectError::new("String must not be empty"));
     }
-    let mut parser = Parser::new(query);
-    parser.parse()
+    Parser::new(query, mode).parse()
 }
 
 const COMBINATORS: [char; 5] = [',', '>', '+', '~', ' '];
 const ATTRIBUTE_EVALS: [&str; 6] = ["=", "!=", "^=", "$=", "*=", "~="];
 
-struct Parser {
+#[derive(Default)]
+struct ParseMode {
+    complete_relative: bool,
+    relative_tail: bool,
+}
+
+struct Parser<'a> {
     chars: Vec<char>,
     pos: usize,
     query: String,
+    mode: &'a mut ParseMode,
 }
 
-impl Parser {
-    fn new(query: &str) -> Parser {
-        Parser { chars: query.trim().chars().collect(), pos: 0, query: query.trim().to_string() }
+impl<'a> Parser<'a> {
+    fn new(query: &str, mode: &'a mut ParseMode) -> Self {
+        let query = query.trim();
+        Self { chars: query.chars().collect(), pos: 0, query: query.to_string(), mode }
+    }
+
+    // Used only to choose an error path, never to activate mutable evaluation.
+    // Reuse the parser's token and quoting rules; only :has and :not accept selectors.
+    fn contains_match_text_token(&mut self) -> bool {
+        while !self.is_empty() {
+            match self.chars[self.pos] {
+                '[' => {
+                    if self.chomp_balanced('[', ']').is_err() {
+                        return false;
+                    }
+                }
+                '(' => {
+                    if self.consume_parens().is_err() {
+                        return false;
+                    }
+                }
+                ':' => {
+                    self.consume();
+                    let pseudo = self.consume_css_identifier();
+                    if pseudo == "matchText" {
+                        return true;
+                    }
+                    if matches!(pseudo.as_str(), "has" | "not") && self.matches_any_chars(&['(']) {
+                        let Ok(nested) = self.consume_parens() else { return false };
+                        if Parser::new(&nested, self.mode).contains_match_text_token() {
+                            return true;
+                        }
+                    }
+                }
+                '\\' if self.pos + 1 < self.chars.len() => self.pos += 2,
+                _ => { self.consume(); }
+            }
+        }
+        false
     }
 
     fn parse(&mut self) -> Result<Evaluator, SelectError> {
         self.consume_whitespace();
         let mut evals: Vec<Evaluator> = Vec::new();
         if self.matches_any_chars(&COMBINATORS) {
-            evals.push(Evaluator::StructuralRoot);
             let combinator = self.consume();
-            return self.combinator(combinator, evals);
+            let first = self.combinator(combinator, vec![Evaluator::StructuralRoot])?;
+            if !self.mode.complete_relative {
+                return Ok(first);
+            }
+            self.mode.relative_tail |= !self.is_empty();
+            evals.push(first);
+        } else {
+            evals.push(self.consume_evaluator()?);
         }
-        evals.push(self.consume_evaluator()?);
 
         while !self.is_empty() {
             let seen_white = self.consume_whitespace();
@@ -411,7 +669,7 @@ impl Parser {
     fn combinator(&mut self, combinator: char, evals: Vec<Evaluator>) -> Result<Evaluator, SelectError> {
         self.consume_whitespace();
         let sub_query = self.consume_sub_query()?;
-        let new_eval = parse(&sub_query)?;
+        let new_eval = parse_with_mode(&sub_query, self.mode)?;
 
         let mut root_eval;
         let mut current_eval;
@@ -538,7 +796,7 @@ impl Parser {
 
     fn by_attribute(&mut self) -> Result<Evaluator, SelectError> {
         let content = self.chomp_balanced('[', ']')?;
-        let mut cq = Parser::new(&content);
+        let mut cq = Parser::new(&content, self.mode);
         let key = cq.consume_to_any(&ATTRIBUTE_EVALS);
         if key.trim().is_empty() {
             return Err(self.unexpected());
@@ -584,7 +842,7 @@ impl Parser {
                 if sub_query.is_empty() {
                     return Err(SelectError::new(":has(selector) sub-select must not be empty"));
                 }
-                Evaluator::Has(Box::new(parse(&sub_query)?))
+                Evaluator::Has(Box::new(parse_with_mode(&sub_query, self.mode)?))
             }
             "contains" => Evaluator::ContainsText(lower_normalised(pseudo_argument(
                 self.consume_parens()?,
@@ -608,7 +866,7 @@ impl Parser {
                 if sub_query.is_empty() {
                     return Err(SelectError::new(":not(selector) subselect must not be empty"));
                 }
-                Evaluator::Not(Box::new(parse(&sub_query)?))
+                Evaluator::Not(Box::new(parse_with_mode(&sub_query, self.mode)?))
             }
             "nth-child" => Evaluator::Nth(nth_from_arg(&self.consume_parens()?, NthKind::Child)?),
             "nth-last-child" => Evaluator::Nth(nth_from_arg(&self.consume_parens()?, NthKind::LastChild)?),
@@ -622,6 +880,7 @@ impl Parser {
             "only-of-type" => Evaluator::IsOnlyOfType,
             "empty" => Evaluator::IsEmpty,
             "root" => Evaluator::IsRoot,
+            "matchText" => Evaluator::MatchText,
             other => {
                 return Err(SelectError::new(format!(
                     "Could not parse query '{}': unsupported pseudo-class :{}, remaining '{}'",
@@ -958,7 +1217,7 @@ pub fn normalise_search_text(value: &str) -> String {
 mod tests {
     use super::*;
 
-    fn ids(dom: &Dom, query: &str) -> Vec<String> {
+    fn ids(dom: &mut Dom, query: &str) -> Vec<String> {
         select(dom, 0, query)
             .expect("selector parses")
             .into_iter()
@@ -974,50 +1233,50 @@ mod tests {
 
     #[test]
     fn basic_selectors_and_case() {
-        let dom = Dom::parse(DOC);
-        assert_eq!(ids(&dom, "#list a"), vec!["a1", "a2"]);
-        assert_eq!(ids(&dom, "div > a"), vec!["a1", "a2"]);
-        assert_eq!(ids(&dom, "DIV#body p"), vec!["p1", "p2", "p3"]);
-        assert_eq!(ids(&dom, "[href^=/c2]"), vec!["a2"]);
-        assert_eq!(ids(&dom, "a[href$='2']"), vec!["a2"]);
-        assert_eq!(ids(&dom, "a[href*=\"c\"]"), vec!["a1", "a2"]);
-        assert_eq!(ids(&dom, ":root").len(), 1);
+        let mut dom = Dom::parse(DOC);
+        assert_eq!(ids(&mut dom, "#list a"), vec!["a1", "a2"]);
+        assert_eq!(ids(&mut dom, "div > a"), vec!["a1", "a2"]);
+        assert_eq!(ids(&mut dom, "DIV#body p"), vec!["p1", "p2", "p3"]);
+        assert_eq!(ids(&mut dom, "[href^=/c2]"), vec!["a2"]);
+        assert_eq!(ids(&mut dom, "a[href$='2']"), vec!["a2"]);
+        assert_eq!(ids(&mut dom, "a[href*=\"c\"]"), vec!["a1", "a2"]);
+        assert_eq!(ids(&mut dom, ":root").len(), 1);
     }
 
     #[test]
     fn jsoup_extensions_match_the_frozen_source() {
-        let dom = Dom::parse(DOC);
-        assert_eq!(ids(&dom, "#u li:eq(1)"), vec!["l2"]);
-        assert_eq!(ids(&dom, "#u li:lt(2)"), vec!["l1", "l2"]);
-        assert_eq!(ids(&dom, "#u li:gt(1)"), vec!["l3"]);
-        assert_eq!(ids(&dom, "#u li:nth-child(2)"), vec!["l2"]);
-        assert_eq!(ids(&dom, "#u li:nth-child(2n+1)"), vec!["l1", "l3"]);
-        assert_eq!(ids(&dom, "#u li:nth-last-child(1)"), vec!["l3"]);
-        assert_eq!(ids(&dom, "#list a:contains(第二)"), vec!["a2"]);
-        assert_eq!(ids(&dom, "#list a:matchesOwn(^第二章$)"), vec!["a2"]);
-        assert_eq!(ids(&dom, "div:has(#p2)"), vec!["body"]);
-        assert_eq!(ids(&dom, "#list a:not(#a1)"), vec!["a2"]);
-        assert_eq!(ids(&dom, "p:empty"), vec!["p3"]);
-        assert_eq!(ids(&dom, "#u > li:first-child"), vec!["l1"]);
-        assert_eq!(ids(&dom, "#u > li:last-child"), vec!["l3"]);
-        assert_eq!(ids(&dom, "#u > li:only-child"), Vec::<String>::new());
+        let mut dom = Dom::parse(DOC);
+        assert_eq!(ids(&mut dom, "#u li:eq(1)"), vec!["l2"]);
+        assert_eq!(ids(&mut dom, "#u li:lt(2)"), vec!["l1", "l2"]);
+        assert_eq!(ids(&mut dom, "#u li:gt(1)"), vec!["l3"]);
+        assert_eq!(ids(&mut dom, "#u li:nth-child(2)"), vec!["l2"]);
+        assert_eq!(ids(&mut dom, "#u li:nth-child(2n+1)"), vec!["l1", "l3"]);
+        assert_eq!(ids(&mut dom, "#u li:nth-last-child(1)"), vec!["l3"]);
+        assert_eq!(ids(&mut dom, "#list a:contains(第二)"), vec!["a2"]);
+        assert_eq!(ids(&mut dom, "#list a:matchesOwn(^第二章$)"), vec!["a2"]);
+        assert_eq!(ids(&mut dom, "div:has(#p2)"), vec!["body"]);
+        assert_eq!(ids(&mut dom, "#list a:not(#a1)"), vec!["a2"]);
+        assert_eq!(ids(&mut dom, "p:empty"), vec!["p3"]);
+        assert_eq!(ids(&mut dom, "#u > li:first-child"), vec!["l1"]);
+        assert_eq!(ids(&mut dom, "#u > li:last-child"), vec!["l3"]);
+        assert_eq!(ids(&mut dom, "#u > li:only-child"), Vec::<String>::new());
     }
 
     #[test]
     fn contains_normalises_and_lower_cases_its_argument() {
-        let dom = Dom::parse(DOC);
-        assert_eq!(ids_from(&dom, 0, "p:contains(A   B)"), vec!["p1"]);
-        assert_eq!(ids_from(&dom, 0, "p:contains(a b)"), vec!["p1"]);
+        let mut dom = Dom::parse(DOC);
+        assert_eq!(ids_from(&mut dom, 0, "p:contains(A   B)"), vec!["p1"]);
+        assert_eq!(ids_from(&mut dom, 0, "p:contains(a b)"), vec!["p1"]);
     }
 
     #[test]
     fn context_element_is_included_like_element_select() {
-        let dom = Dom::parse(DOC);
-        let list = collect(&dom, 0, &parse("#list").unwrap())[0];
-        assert_eq!(ids_from(&dom, list, "div"), vec!["list"]);
+        let mut dom = Dom::parse(DOC);
+        let list = collect(&mut dom, 0, &parse("#list").unwrap())[0];
+        assert_eq!(ids_from(&mut dom, list, "div"), vec!["list"]);
     }
 
-    fn ids_from(dom: &Dom, root: NodeId, query: &str) -> Vec<String> {
+    fn ids_from(dom: &mut Dom, root: NodeId, query: &str) -> Vec<String> {
         select(dom, root, query)
             .expect("selector parses")
             .into_iter()
@@ -1027,8 +1286,8 @@ mod tests {
 
     #[test]
     fn unsupported_pseudo_class_is_rejected() {
-        let dom = Dom::parse(DOC);
-        let error = select(&dom, 0, "a:matchText").unwrap_err();
-        assert!(error.message.contains(":matchText"), "{}", error.message);
+        let mut dom = Dom::parse(DOC);
+        let error = select(&mut dom, 0, "a:unknownPseudo").unwrap_err();
+        assert!(error.message.contains(":unknownPseudo"), "{}", error.message);
     }
 }

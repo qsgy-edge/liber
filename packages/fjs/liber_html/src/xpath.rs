@@ -331,12 +331,41 @@ fn element_step(step: &str) -> Result<(&str, Vec<Predicate<'_>>), RuleError> {
     Ok((tag, predicates))
 }
 
-fn filter_position(dom: &Dom, nodes: &mut Vec<NodeId>, position: Position) {
+fn filter_position(
+    dom: &Dom,
+    nodes: &mut Vec<NodeId>,
+    position: Position,
+    budget: &mut Budget,
+) -> Result<(), RuleError> {
+    let needs_total = matches!(position, Position::Last | Position::Index(i64::MIN..=-1));
+    if needs_total {
+        budget.spend_visits(dom.nodes.len())?;
+    }
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    // A pristine arena is already in preorder. After CSS inserts pseudo elements,
+    // stable IDs no longer describe traversal order or subtree bounds.
+    let live_order = if dom.has_pseudo_text() {
+        budget.spend_visits(dom.nodes.len())?;
+        Some(subtree(dom, 0).collect::<Vec<_>>())
+    } else {
+        None
+    };
+    let node_at = |index| live_order.as_ref().map_or(index, |order| order[index]);
+    let live_rank = live_order.as_ref().map(|order| {
+        let mut rank = vec![0; order.len()];
+        for (index, &node) in order.iter().enumerate() {
+            rank[node] = index;
+        }
+        rank
+    });
+    let preorder = |node| live_rank.as_ref().map_or(node, |rank| rank[node]);
+
     let mut siblings = HashMap::new();
     let mut indexed = nodes.clone();
-    indexed.sort_unstable();
+    indexed.sort_unstable_by_key(|&node| preorder(node));
     let mut ranks = HashMap::new();
-    let needs_total = matches!(position, Position::Last | Position::Index(i64::MIN..=-1));
     let mut by_tag: HashMap<&str, Vec<NodeId>> = HashMap::new();
     for node in indexed {
         let tag = dom.element_name(node).expect("element step");
@@ -344,26 +373,29 @@ fn filter_position(dom: &Dom, nodes: &mut Vec<NodeId>, position: Position) {
         *sibling_count += 1;
         ranks.insert(node, *sibling_count);
         if needs_total {
-            by_tag.entry(tag).or_default().push(node);
+            by_tag.entry(tag).or_default().push(preorder(node));
         }
     }
-    // The arena is in preorder. CommonUtil counts selected, same-tag elements
-    // in the parent's subtree (not just siblings) for last()/negative indices.
-    let ends = needs_total.then(|| {
+    // CommonUtil counts selected, same-tag elements in the parent's subtree
+    // (not just siblings) for last()/negative indices.
+    let ends = if needs_total {
         let mut ends: Vec<_> = (0..dom.nodes.len()).collect();
-        for node in (0..ends.len()).rev() {
-            if let Some(parent) = dom.parent(node) {
-                ends[parent] = ends[parent].max(ends[node]);
+        for index in (0..ends.len()).rev() {
+            if let Some(parent) = dom.parent(node_at(index)) {
+                let parent = preorder(parent);
+                ends[parent] = ends[parent].max(ends[index]);
             }
         }
-        ends
-    });
+        Some(ends)
+    } else {
+        None
+    };
     nodes.retain(|&node| {
         let wanted = if let Some(ends) = &ends {
-            let parent = dom.parent(node).expect("element has a parent");
+            let parent = preorder(dom.parent(node).expect("element has a parent"));
             let tagged = &by_tag[dom.element_name(node).expect("element step")];
-            let before = tagged.partition_point(|&id| id < parent);
-            let after = tagged.partition_point(|&id| id <= ends[parent]);
+            let before = tagged.partition_point(|&rank| rank < parent);
+            let after = tagged.partition_point(|&rank| rank <= ends[parent]);
             let total = (after - before) as i64;
             match position {
                 Position::Last => total,
@@ -377,6 +409,7 @@ fn filter_position(dom: &Dom, nodes: &mut Vec<NodeId>, position: Position) {
         };
         ranks[&node] == wanted
     });
+    Ok(())
 }
 
 fn java_blank(value: &str) -> bool {
@@ -614,10 +647,7 @@ fn select_path(
             budget.spend_visits(nodes.len())?;
             match predicate {
                 Predicate::Position(position) => {
-                    if matches!(position, Position::Last | Position::Index(i64::MIN..=-1)) {
-                        budget.spend_visits(dom.nodes.len())?;
-                    }
-                    filter_position(dom, &mut nodes, position);
+                    filter_position(dom, &mut nodes, position, budget)?;
                 }
                 predicate => {
                     let mut matched = Vec::new();

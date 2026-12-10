@@ -64,7 +64,17 @@ pub fn outer_html_with(dom: &Dom, id: NodeId, skip_scripts: bool) -> String {
 
 /// jsoup `Elements.outerHtml`: elements joined with a newline.
 pub fn elements_outer_html(dom: &Dom, ids: &[NodeId], skip_scripts: bool) -> String {
-    ids.iter().map(|id| outer_html_with(dom, *id, skip_scripts)).collect::<Vec<_>>().join("\n")
+    // Ordinary @html still filters selected script/style roots to empty output,
+    // retaining their existing separator slots.
+    let retain_filtered_slots = skip_scripts && !ids.iter().any(|&id| dom.is_pseudo_text(id));
+    let mut html = String::new();
+    for (index, &id) in ids.iter().enumerate() {
+        if !html.is_empty() || (retain_filtered_slots && index != 0) {
+            html.push('\n');
+        }
+        html.push_str(&outer_html_with(dom, id, skip_scripts));
+    }
+    html
 }
 
 fn outer_html_into(dom: &Dom, id: NodeId, depth: usize, skip_scripts: bool, accum: &mut HtmlBuffer) {
@@ -102,6 +112,11 @@ fn outer_html_into(dom: &Dom, id: NodeId, depth: usize, skip_scripts: bool, accu
         }
         NodeKind::Text { text } => text_html(dom, id, text, depth, accum),
         NodeKind::Data { text } => accum.push_str(text),
+        NodeKind::PseudoTextElement => {
+            for &child in dom.children(id) {
+                outer_html_into(dom, child, depth + 1, skip_scripts, accum);
+            }
+        }
         NodeKind::Element { name, .. } => element_html(dom, id, name, depth, skip_scripts, accum),
     }
 }
@@ -175,7 +190,12 @@ fn text_html(dom: &Dom, id: NodeId, text: &str, depth: usize, accum: &mut HtmlBu
         if (sibling_index == 0 && parent.is_some() && parent_format_as_block && !is_blank)
             || (sibling_index > 0 && previous_is_br)
         {
-            indent(accum, depth);
+            if accum.is_empty() && parent.is_some_and(|parent| dom.is_pseudo_text(parent)) {
+                accum.push('\n');
+                indent_padding(accum, depth);
+            } else {
+                indent(accum, depth);
+            }
         }
     }
     escape_into(accum, text, false, normalise_white, trim_leading, trim_trailing);
@@ -249,6 +269,10 @@ fn indent(accum: &mut HtmlBuffer, depth: usize) {
     if !accum.is_empty() {
         accum.push('\n');
     }
+    indent_padding(accum, depth);
+}
+
+fn indent_padding(accum: &mut HtmlBuffer, depth: usize) {
     for _ in 0..depth.min(30) {
         if accum.overflow {
             break;
@@ -345,8 +369,8 @@ mod tests {
     use crate::dom::Dom;
 
     fn html_of(source: &str, selector: &str) -> String {
-        let dom = Dom::parse(source);
-        let ids = crate::selector::select(&dom, 0, selector).expect("selector parses");
+        let mut dom = Dom::parse(source);
+        let ids = crate::selector::select(&mut dom, 0, selector).expect("selector parses");
         elements_outer_html(&dom, &ids, false)
     }
 
@@ -393,8 +417,8 @@ mod tests {
     #[test]
     fn html_extraction_drops_script_and_style() {
         let source = "<div class=\"con\"><script>var a=1;</script><p>正文</p><style>.a{}</style></div>";
-        let dom = Dom::parse(source);
-        let ids = crate::selector::select(&dom, 0, ".con").expect("selector parses");
+        let mut dom = Dom::parse(source);
+        let ids = crate::selector::select(&mut dom, 0, ".con").expect("selector parses");
         assert_eq!(
             elements_outer_html(&dom, &ids, true),
             "<div class=\"con\">
