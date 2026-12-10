@@ -22,9 +22,14 @@ import 'package:pointycastle/digests/sha256.dart';
 ///   explicitly `not-run`): `--jslib-record <fjs.dll> <new-capture.json>`
 /// - the local jsLib shared-scope comparison against a frozen device golden:
 ///   `--jslib <fjs.dll> <golden.json> <new-report.json>`
+/// - compare a recorded jsLib product without running it:
+///   `--jslib-compare-only` `<recorded-product.json>` `<golden.json>`
+///   `<comparison.json>` `--corpus=<path>` `--product-library=<readback-library>`.
+///   A historical record without a library hash also needs
+///   `--product-library-sha256-file=<separately-verified-run-sidecar>`.
 ///
-/// Both jsLib modes accept `--corpus=<path>`. Without it they read the
-/// historical `JSLIB-01` v2 corpus, so an existing invocation is unchanged;
+/// The live jsLib modes accept `--corpus=<path>` and default to the historical
+/// `JSLIB-01` v2 corpus, so an existing invocation is unchanged;
 /// `tool/nested_oracle/jslib-fixtures-selected.json` is the selected-reference
 /// v3 corpus. The path is a tool-only selector: every identity the comparison
 /// uses is inside the file, so no capture can be relabelled by choosing it.
@@ -35,6 +40,10 @@ Future<void> main(List<String> args) async {
   }
   if (args.isNotEmpty && args.first == '--requests') {
     await _runRequestOracle(args.sublist(1));
+    return;
+  }
+  if (args.isNotEmpty && args.first == '--jslib-compare-only') {
+    _runJsLibCompareOnly(args.sublist(1));
     return;
   }
   if (args.isNotEmpty && args.first == '--jslib-record') {
@@ -395,12 +404,25 @@ Map<String, dynamic> jsLibTargetOf(Map<String, dynamic> corpus) {
 
 /// Decodes and validates the dedicated jsLib corpus, failing closed on a
 /// missing, malformed or empty corpus before anything runs.
-Map<String, dynamic> loadJsLibCorpus([String path = jsLibCorpusPath]) {
+Map<String, dynamic> loadJsLibCorpus([String path = jsLibCorpusPath]) =>
+    _readPinnedJsLibCorpus(path).corpus;
+
+({Map<String, dynamic> corpus, String corpusSha256}) _readPinnedJsLibCorpus(
+  String path,
+) {
   final file = File(path);
   if (!file.existsSync()) {
     throw StateError('jsLib corpus missing: $path');
   }
-  final corpus = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final bytes = file.readAsBytesSync();
+  return (
+    corpus: _decodeJsLibCorpus(utf8.decode(bytes)),
+    corpusSha256: _sha256Bytes(_lfBytes(bytes)),
+  );
+}
+
+Map<String, dynamic> _decodeJsLibCorpus(String text) {
+  final corpus = jsonDecode(text) as Map<String, dynamic>;
   if (corpus['schemaVersion'] != 1) {
     throw const FormatException('jsLib corpus schemaVersion is not 1');
   }
@@ -744,11 +766,13 @@ Future<void> _runJsLibRecord(List<String> args) async {
   }
   final output = File(positional[1]);
   if (output.existsSync()) throw StateError('Refusing to overwrite evidence');
-  final corpus = loadJsLibCorpus(selection.corpusPath);
-  final corpusSha256 = jsLibCorpusSha256(File(selection.corpusPath));
-  final target = jsLibTargetOf(corpus);
-  final observed = await _observeSteps(positional[0], corpus);
+  final (:corpus, :corpusSha256) = _readPinnedJsLibCorpus(selection.corpusPath);
+  final library = File(positional[0]).absolute;
+  final librarySha256 = sha256File(library);
+  final observed = await _observeSteps(library.path, corpus);
   final report = <String, Object?>{
+    'schemaVersion': 1,
+    'captureKind': 'product',
     'mode': 'jslib-record',
     'comparison': 'not-run',
     'fixtureId': corpus['fixtureId'],
@@ -757,13 +781,9 @@ Future<void> _runJsLibRecord(List<String> args) async {
     'entryPoint': corpus['entryPoint'],
     'corpusPath': selection.corpusPath,
     'corpusSha256': corpusSha256,
-    'expectedTarget': {
-      'package': target['package'],
-      'apkSha256': target['apkSha256'],
-      'baselineCommit': target['baselineCommit'],
-      'manifest': target['manifest'],
-    },
+    'expectedTarget': _jsLibExpectedTarget(corpus),
     'library': positional[0],
+    'librarySha256': librarySha256,
     'platform': Platform.operatingSystem,
     'observations': observed.observations,
     'requests': observed.requests,
@@ -778,6 +798,194 @@ Future<void> _runJsLibRecord(List<String> args) async {
     '${const JsonEncoder.withIndent('  ').convert(report)}\n',
   );
   stdout.writeln(jsonEncode(report));
+}
+
+Map<String, Object?> _jsLibExpectedTarget(Map<String, dynamic> corpus) {
+  final target = jsLibTargetOf(corpus);
+  return {
+    'package': target['package'],
+    'apkSha256': target['apkSha256'],
+    'baselineCommit': target['baselineCommit'],
+    'manifest': target['manifest'],
+  };
+}
+
+/// Compares immutable input bytes; the destination is the recorded platform,
+/// not the machine doing the comparison. No library is opened or replay run.
+void _runJsLibCompareOnly(List<String> args) {
+  String? corpusPath;
+  String? readbackPath;
+  String? legacyPinPath;
+  final positional = <String>[];
+  for (final arg in args) {
+    if (arg.startsWith('--corpus=') && corpusPath == null) {
+      corpusPath = arg.substring('--corpus='.length).trim();
+    } else if (arg.startsWith('--product-library=') && readbackPath == null) {
+      readbackPath = arg.substring('--product-library='.length).trim();
+    } else if (arg.startsWith('--product-library-sha256-file=') &&
+        legacyPinPath == null) {
+      legacyPinPath = arg
+          .substring('--product-library-sha256-file='.length)
+          .trim();
+    } else if (arg.startsWith('--')) {
+      throw ArgumentError('Unknown or repeated jsLib comparer argument: $arg');
+    } else {
+      positional.add(arg);
+    }
+  }
+  if (positional.length != 3 ||
+      corpusPath == null ||
+      corpusPath.isEmpty ||
+      readbackPath == null ||
+      readbackPath.isEmpty ||
+      legacyPinPath?.isEmpty == true) {
+    throw ArgumentError(
+      'Usage: --jslib-compare-only <recorded-product.json> <golden.json> '
+      '<comparison.json> --corpus=<path> --product-library=<readback-library> '
+      '[--product-library-sha256-file=<verified-legacy-receipt>]',
+    );
+  }
+  final output = File(positional[2]);
+  if (output.existsSync()) throw StateError('Refusing to overwrite evidence');
+  final (:corpus, :corpusSha256) = _readPinnedJsLibCorpus(corpusPath);
+  final productBytes = File(positional[0]).readAsBytesSync();
+  final product = _requestObject(
+    jsonDecode(utf8.decode(productBytes)),
+    'the jsLib product record',
+  );
+  if (product['mode'] != 'jslib-record' || product['comparison'] != 'not-run') {
+    throw const FormatException('the input is not a product-only jsLib record');
+  }
+  for (final key in [
+    'fixtureId',
+    'corpusVersion',
+    'baselineCommit',
+    'entryPoint',
+  ]) {
+    if (product[key] != corpus[key]) {
+      throw FormatException('the product does not describe this corpus ($key)');
+    }
+  }
+  if (product['corpusVersion'] is! int ||
+      product['corpusSha256'] != corpusSha256 ||
+      !jsonSemanticEquals(
+        product['expectedTarget'],
+        _jsLibExpectedTarget(corpus),
+      )) {
+    throw const FormatException(
+      'the product names another corpus or target pin',
+    );
+  }
+  final platform = _requestText(product['platform'], 'jsLib product platform');
+  final library = _requestText(
+    product['library'],
+    'jsLib product library path',
+  );
+  final legacy =
+      !product.containsKey('schemaVersion') &&
+      !product.containsKey('captureKind') &&
+      !product.containsKey('librarySha256');
+  String librarySha256;
+  String? legacyPinSha256;
+  if (legacy) {
+    if (legacyPinPath == null) {
+      throw const FormatException(
+        'the legacy jsLib product requires a separately verified library pin',
+      );
+    }
+    final pinBytes = File(legacyPinPath).readAsBytesSync();
+    // A controller verifies this terminal/build sidecar against the retained
+    // run receipt before supplying it. Match the receipt's original path, not
+    // the local readback path, and then require the readback bytes below.
+    final pin = RegExp(
+      r'^([0-9a-f]{64}) [ *](.+)$',
+    ).firstMatch(utf8.decode(pinBytes).trimRight());
+    if (pin == null || pin[2] != library) {
+      throw const FormatException(
+        'the legacy library pin does not identify the recorded library path',
+      );
+    }
+    librarySha256 = pin[1]!;
+    legacyPinSha256 = _sha256Bytes(pinBytes);
+  } else {
+    if (product['schemaVersion'] is! int ||
+        product['schemaVersion'] != 1 ||
+        product['captureKind'] != 'product' ||
+        !_isSha256Text(product['librarySha256'])) {
+      throw const FormatException(
+        'the jsLib product schema or library pin is invalid',
+      );
+    }
+    if (legacyPinPath != null) {
+      throw const FormatException(
+        'a legacy sidecar cannot replace a product library pin',
+      );
+    }
+    librarySha256 = product['librarySha256'] as String;
+  }
+  final readbackSha256 = sha256File(File(readbackPath));
+  if (readbackSha256 != librarySha256) {
+    throw const FormatException(
+      'the jsLib library readback differs from its pin',
+    );
+  }
+  final observations = _requestObjectList(
+    product['observations'],
+    'jsLib product observations',
+  );
+  final steps = corpus['steps'] as List;
+  if (observations.length != steps.length) {
+    throw const FormatException(
+      'the jsLib product row count differs from the corpus',
+    );
+  }
+  for (var i = 0; i < steps.length; i++) {
+    final row = observations[i];
+    if (row['id'] != (steps[i] as Map)['id'] ||
+        row.length != 2 ||
+        !(row.containsKey('value') ||
+            (row['error'] is String && (row['error'] as String).isNotEmpty))) {
+      throw FormatException('invalid jsLib product observation at index $i');
+    }
+  }
+  final requests = [
+    for (final request in _requestList(
+      product['requests'],
+      'jsLib product requests',
+    ))
+      _requestText(request, 'jsLib product request'),
+  ];
+  final goldenBytes = File(positional[1]).readAsBytesSync();
+  final golden = _requestObject(
+    jsonDecode(utf8.decode(goldenBytes)),
+    'the jsLib golden',
+  );
+  final report = <String, Object?>{
+    ...compareJsLib(
+      corpus: corpus,
+      corpusSha256: corpusSha256,
+      golden: golden,
+      observations: observations,
+      requests: requests,
+      goldenPath: positional[1],
+      library: library,
+    ),
+    'mode': 'jslib-compare-only',
+    'platform': platform,
+    'comparisonHostPlatform': Platform.operatingSystem,
+    'goldenSha256': _sha256Bytes(goldenBytes),
+    'productReport': positional[0],
+    'productReportSha256': _sha256Bytes(productBytes),
+    'libraryReadback': readbackPath,
+    'librarySha256': readbackSha256,
+    if (legacyPinPath != null)
+      'legacyLibraryPin': {'path': legacyPinPath, 'sha256': legacyPinSha256},
+  };
+  output.writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert(report)}\n',
+  );
+  stdout.writeln(jsonEncode(report));
+  if (report['status'] != 'pass') exitCode = 1;
 }
 
 /// Runs the product against the dedicated corpus and compares it with a frozen

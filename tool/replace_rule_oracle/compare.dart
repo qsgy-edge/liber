@@ -11,6 +11,8 @@ import 'package:liber/source/native_library.dart';
 import 'package:liber/store/database.dart' show ReplaceRule;
 import 'package:pointycastle/digests/sha256.dart';
 
+import '../a3_consolidated_oracle/verify.dart';
+
 const selectedReaderFingerprint =
     'Redmi/myron/myron:17/CP2A.260605.016/OS4.0.6.0.XPMCNXM:user/release-keys';
 
@@ -84,6 +86,27 @@ const selectedReaderSourcePaths = [
   'tool/nested_oracle/HostRuntimeInit.java',
   'tool/nested_oracle/ShortcutStartupGuard.java',
 ];
+
+/// The approved historical reader producer bundled this comparator, not the
+/// currently executing file. Verify both forms against that exact Git blob.
+const _historicalReaderProducer = '675553223e206f5c30130b1958f1aca4215b10cf';
+const _readerComparatorPath = 'tool/replace_rule_oracle/compare.dart';
+
+bool _matchesHistoricalReaderComparator(Object? rawHash, Object? lfHash) {
+  final git = Process.runSync('git', [
+    'show',
+    '$_historicalReaderProducer:$_readerComparatorPath',
+  ], stdoutEncoding: null);
+  if (git.exitCode != 0) return false;
+  final blob = Uint8List.fromList((git.stdout as List).cast<int>());
+  final blobHash = sha256Bytes(blob);
+  return lfHash == blobHash &&
+      (rawHash == blobHash ||
+          rawHash ==
+              sha256Bytes(
+                utf8.encode(utf8.decode(blob).replaceAll('\n', '\r\n')),
+              ));
+}
 
 String sha256Bytes(Uint8List bytes) => SHA256Digest()
     .process(bytes)
@@ -594,6 +617,29 @@ Map<String, Object?> compareRows(
   Map<String, dynamic>? golden, {
   required String fixtureSha256,
   Map<String, dynamic>? timeoutWitness,
+}) => _compareRows(
+  fixture,
+  product,
+  golden,
+  fixtureSha256: fixtureSha256,
+  timeoutWitness: timeoutWitness,
+);
+
+typedef _A3ReaderCapture = ({
+  String captureCommit,
+  String comparatorSha256,
+  String fingerprint,
+  String scratchRoot,
+  String preferencePrefix,
+});
+
+Map<String, Object?> _compareRows(
+  Map<String, dynamic> fixture,
+  List<Map<String, Object?>> product,
+  Map<String, dynamic>? golden, {
+  required String fixtureSha256,
+  Map<String, dynamic>? timeoutWitness,
+  _A3ReaderCapture? a3,
 }) {
   final cases = (fixture['cases'] as List).cast<Map>();
   final ids = cases.map((row) => row['id'] as String).toList();
@@ -605,6 +651,7 @@ Map<String, Object?> compareRows(
   }
 
   checkIds(product, 'product');
+  final missingTimeoutWitness = a3 != null && timeoutWitness == null;
   List<Map>? frozen;
   if (golden != null) {
     // The committed `evidence/comparison.json` is this tool's own report: no
@@ -635,7 +682,8 @@ Map<String, Object?> compareRows(
     }
     if (fixture['corpusVersion'] == 2) {
       final partitionIds = ids.where((id) => id != 'timeout').toList();
-      if (!_equal(timeoutWitness, selectedTimeoutWitness) ||
+      if ((!missingTimeoutWitness &&
+              !_equal(timeoutWitness, selectedTimeoutWitness)) ||
           ids.length != 15 ||
           ids.where((id) => id == 'timeout').length != 1 ||
           partitionIds.length != 14 ||
@@ -663,6 +711,49 @@ Map<String, Object?> compareRows(
           value is Map &&
           value.length == expected.length &&
           expected.every((key) => hashValue(value[key]));
+      final referenceSources = (fixture['frozenSources'] as List).cast<Map>();
+      bool historicalBinding(Map identity, Map provenance) {
+        if (hostCapture is! Map ||
+            hostCapture['existingDataHashesUnchanged'] != true ||
+            hostCapture['harnessRemoved'] != true ||
+            hostCapture['installedHarnessSha256'] !=
+                identity['harnessApkSha256'] ||
+            preflight is! Map ||
+            ![
+              'corpusAssetSha256',
+              'corpusSha256Lf',
+              'harnessApkSha256',
+              'provenanceAssetSha256',
+            ].every((key) => preflight[key] == identity[key]) ||
+            ![
+              'corpusAssetSha256',
+              'corpusSha256Lf',
+              'dexSha256',
+              'sourceHashes',
+              'sourceHashesLf',
+              'referenceHashes',
+            ].every((key) => _equal(preflight[key], provenance[key])) ||
+            !hashMap(provenance['sourceHashes'], selectedReaderSourcePaths) ||
+            !hashMap(provenance['sourceHashesLf'], selectedReaderSourcePaths) ||
+            !hashMap(
+              provenance['referenceHashes'],
+              referenceSources.map((row) => row['path']),
+            )) {
+          return false;
+        }
+        final rawHashes = provenance['sourceHashes'] as Map;
+        final lfHashes = provenance['sourceHashesLf'] as Map;
+        return selectedReaderSourcePaths.every(
+          (path) => path == _readerComparatorPath
+              ? _matchesHistoricalReaderComparator(
+                  rawHashes[path],
+                  lfHashes[path],
+                )
+              : File(path).existsSync() &&
+                    lfHashes[path] == sha256LfFile(File(path)),
+        );
+      }
+
       final requiredWrappers = {
         for (final row
             in (fixture['hostInitialization'] as Map)['registrations'] as List)
@@ -672,21 +763,10 @@ Map<String, Object?> compareRows(
       if (fixture['fixtureId'] != 'REPLACE-17' ||
           fixture['baselineCommit'] !=
               'a7d37f1707a70a459ad708f4fe79341d1e42d716' ||
-          golden['fingerprint'] != selectedReaderFingerprint ||
+          golden['fingerprint'] !=
+              (a3?.fingerprint ?? selectedReaderFingerprint) ||
           golden['paragraphIndent'] != '　　' ||
           identity is! Map ||
-          hostCapture is! Map ||
-          hostCapture['existingDataHashesUnchanged'] != true ||
-          hostCapture['harnessRemoved'] != true ||
-          hostCapture['installedHarnessSha256'] !=
-              identity['harnessApkSha256'] ||
-          preflight is! Map ||
-          ![
-            'corpusAssetSha256',
-            'corpusSha256Lf',
-            'harnessApkSha256',
-            'provenanceAssetSha256',
-          ].every((key) => preflight[key] == identity[key]) ||
           !hashValue(identity['harnessApkSha256']) ||
           !hashValue(identity['corpusAssetSha256']) ||
           !hashValue(identity['provenanceAssetSha256']) ||
@@ -694,28 +774,16 @@ Map<String, Object?> compareRows(
           provenance['baselineCommit'] != fixture['baselineCommit'] ||
           provenance['corpusSha256Lf'] != fixtureSha256 ||
           provenance['corpusAssetSha256'] != identity['corpusAssetSha256'] ||
-          ![
-            'corpusAssetSha256',
-            'corpusSha256Lf',
-            'dexSha256',
-            'sourceHashes',
-            'sourceHashesLf',
-            'referenceHashes',
-          ].every((key) => _equal(preflight[key], provenance[key])) ||
           !hashValue(provenance['dexSha256']) ||
-          !hashMap(provenance['sourceHashes'], selectedReaderSourcePaths) ||
-          !hashMap(provenance['sourceHashesLf'], selectedReaderSourcePaths) ||
-          !selectedReaderSourcePaths.every(
-            (path) =>
-                File(path).existsSync() &&
-                (provenance['sourceHashesLf'] as Map)[path] ==
-                    sha256LfFile(File(path)),
-          ) ||
-          !hashMap(
-            provenance['referenceHashes'],
-            (fixture['frozenSources'] as List).map((row) => row['path']),
-          ) ||
-          !(fixture['frozenSources'] as List).every(
+          (a3 == null
+              ? !historicalBinding(identity, provenance)
+              // A3's signed sources and host receipts are verified over the
+              // full raw batch, not provided by the raw Reader payload.
+              : golden.containsKey('hostCapture') ||
+                    golden['a3'] is! Map ||
+                    golden['firebaseStartupContainment'] is! Map) ||
+          provenance['referenceHashes'] is! Map ||
+          !referenceSources.every(
             (row) =>
                 (provenance['referenceHashes'] as Map)[row['path']] ==
                 row['sha256'],
@@ -723,7 +791,10 @@ Map<String, Object?> compareRows(
           identity['targetPackage'] != 'com.legado.app.debug' ||
           identity['targetApkSha256'] !=
               (fixture['target'] as Map)['apkSha256'] ||
-          identity['harnessPackage'] != 'io.liber.oracle.replace.selected' ||
+          identity['harnessPackage'] !=
+              (a3 == null
+                  ? 'io.liber.oracle.replace.selected'
+                  : 'io.liber.oracle.a3') ||
           identity['corpusSha256Lf'] != fixtureSha256 ||
           initialization is! Map ||
           initialization['verified'] != true ||
@@ -735,6 +806,12 @@ Map<String, Object?> compareRows(
           isolation['verified'] != true ||
           isolation['application'] !=
               'io.liber.oracle.nested.GuardedReaderApplication' ||
+          (a3 != null &&
+              (isolation['preferencesPrefix'] != a3.preferencePrefix ||
+                  isolation['scratchRoot'] is! String ||
+                  !(isolation['scratchRoot'] as String).endsWith(
+                    '/${a3.scratchRoot}',
+                  ))) ||
           probe is! Map ||
           probe['registered'] != true ||
           probe['committed'] != true ||
@@ -794,7 +871,9 @@ Map<String, Object?> compareRows(
                 row is Map &&
                 row['ok'] == true &&
                 row['name'] is String &&
-                (row['name'] as String).startsWith('liber_replace_selected_'),
+                (row['name'] as String).startsWith(
+                  a3?.preferencePrefix ?? 'liber_replace_selected_',
+                ),
           )) {
         return false;
       }
@@ -886,7 +965,10 @@ Map<String, Object?> compareRows(
     final observations = <String, Object?>{};
     final policy = switch (input['id']) {
       'timeout' =>
-        selectedTimeout
+        selectedTimeout && missingTimeoutWitness
+            ? 'ADR 0011: no verified timeout-policy witness; the A3 success '
+                  'partition excludes timeout and comparison is partial.'
+            : selectedTimeout
             ? 'ADR 0011: the archived native crash records timeout; the guarded '
                   'launch attempt was blocked, and final return and terminal state '
                   'are unproved. Product disable/preserve behavior is not compared.'
@@ -926,7 +1008,9 @@ Map<String, Object?> compareRows(
     final status = actual['status'] != 'observed'
         ? 'fail'
         : selectedTimeout
-        ? 'notCompared'
+        ? missingTimeoutWitness
+              ? 'not-run'
+              : 'notCompared'
         : expected == null || expected['status'] != 'observed'
         ? 'not-run'
         : input['id'] == 'timeout'
@@ -940,7 +1024,7 @@ Map<String, Object?> compareRows(
     rows.add({
       'id': input['id'],
       'status': status,
-      'frozenStatus': selectedTimeout
+      'frozenStatus': selectedTimeout && !missingTimeoutWitness
           ? 'failed-timeout-witness'
           : expected?['status'] ?? 'not-run',
       'productStatus': actual['status'],
@@ -959,10 +1043,12 @@ Map<String, Object?> compareRows(
       if (input['id'] == 'timeout') ...{
         'comparison': 'notCompared',
         if (!selectedTimeout) 'timeoutObserved': expected?['timeoutObserved'],
-        'restartObservation': selectedTimeout
+        'restartObservation': selectedTimeout && !missingTimeoutWitness
             ? 'guarded launch attempt blocked; restart not observed'
             : expected?['restartObservation'] ?? 'not-run',
-        'timeoutCoverage': selectedTimeout
+        'timeoutCoverage': selectedTimeout && missingTimeoutWitness
+            ? 'not-run: A3 excludes timeout and no witness was supplied'
+            : selectedTimeout
             ? 'executed timeout: archived native crash; return and terminal unproved'
             : expected?['timeoutObserved'] == true
             ? 'observed'
@@ -985,6 +1071,12 @@ Map<String, Object?> compareRows(
         state: rows.where((row) => row['status'] == state).length,
     },
     'complete': rows.every((row) => row['status'] == 'pass'),
+    if (missingTimeoutWitness) ...{
+      'timeoutWitnessStatus': 'partial-missing-timeout-witness',
+      'status': rows.any((row) => row['status'] == 'fail')
+          ? 'fail'
+          : 'partial-missing-timeout-witness',
+    },
   };
 }
 
@@ -1074,31 +1166,165 @@ Future<List<Map<String, Object?>>> observeProduct(
   return rows;
 }
 
+const _productSourcePaths = [
+  'lib/source/content_processing.dart',
+  'lib/source/content_re_segment.dart',
+  'lib/source/java_regex.dart',
+  'lib/source/js_source_runtime.dart',
+  _readerComparatorPath,
+];
+
+bool _isHash(Object? value) =>
+    value is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(value);
+
+bool _isStringList(Object? value) =>
+    value is List && value.every((v) => v is String);
+
+List<Map<String, Object?>> _readProductRows(
+  Map<String, dynamic> report,
+  Map<String, dynamic> fixture, {
+  required String fixtureSha256,
+  required String librarySha256,
+}) {
+  final productCommit = report['productCommit'];
+  final sourceHashes = report['sourceHashes'];
+  final recordedAt = report['recordedAt'];
+  if (report['productReportSchemaVersion'] is! int ||
+      report['productReportSchemaVersion'] != 1 ||
+      report['platform'] != Platform.operatingSystem ||
+      !report.containsKey('goldenSha256') ||
+      report['goldenSha256'] != null ||
+      report['fixtureId'] != fixture['fixtureId'] ||
+      report['corpusVersion'] is! int ||
+      report['corpusVersion'] != fixture['corpusVersion'] ||
+      report['baselineCommit'] != fixture['baselineCommit'] ||
+      report['comparisonBoundary'] != fixture['comparisonBoundary'] ||
+      report['fixtureSha256'] != fixtureSha256 ||
+      report['librarySha256'] != librarySha256 ||
+      productCommit is! String ||
+      !RegExp(r'^[0-9a-f]{40}$').hasMatch(productCommit) ||
+      sourceHashes is! Map ||
+      sourceHashes.length != _productSourcePaths.length ||
+      !_productSourcePaths.every((path) => _isHash(sourceHashes[path])) ||
+      recordedAt is! String ||
+      DateTime.tryParse(recordedAt) == null) {
+    throw const FormatException(
+      'Product report corpus, platform, library or recording identity differs',
+    );
+  }
+  final rows = report['product'];
+  if (rows is! List) {
+    throw const FormatException('Product report observations missing');
+  }
+  return [
+    for (final row in rows)
+      if (row is Map<String, Object?> && _isProductOutcome(row))
+        row
+      else
+        throw const FormatException('Product report has an invalid outcome'),
+  ];
+}
+
+bool _isProductOutcome(Map<String, Object?> row) {
+  final selection = row['selection'];
+  if (row['id'] is! String ||
+      selection is! Map ||
+      selection.length != 2 ||
+      !_isStringList(selection['title']) ||
+      !_isStringList(selection['content']) ||
+      !_isStringList(row['notices']) ||
+      !_isStringList(row['disabledRules'])) {
+    return false;
+  }
+  return switch (row['status']) {
+    'observed' =>
+      row['title'] is String &&
+          row['content'] is String &&
+          !row.containsKey('error'),
+    'error' =>
+      row['error'] is String &&
+          (row['error'] as String).trim().isNotEmpty &&
+          (!row.containsKey('title') || row['title'] is String) &&
+          !row.containsKey('content'),
+    _ => false,
+  };
+}
+
 Future<void> main(List<String> args) async {
-  final selected =
-      (args.length == 5 || args.length == 7) &&
-      args[0] == '--corpus' &&
-      File(args[1]).absolute.path ==
-          File('tool/replace_rule_oracle/fixtures-selected.json').absolute.path;
-  if ((!selected && args.length != 3) ||
-      (args.length == 3 && args[0] == '--corpus') ||
-      (selected && args.length == 7 && args[2] != '--timeout-witness')) {
+  void usage() {
     stderr.writeln(
       'Usage: dart run tool/replace_rule_oracle/compare.dart '
       '[--corpus tool/replace_rule_oracle/fixtures-selected.json '
       '[--timeout-witness <descriptor.json>]] '
-      '<library> <golden.json|-> <output.json>',
+      '<library> <golden.json|-> <output.json> '
+      '[--product-report=<recorded.json>] [--batch-receipt=<receipt.json> '
+      '--frozen-source=<path> --java-home=<path> --android-sdk=<path>]',
     );
     exitCode = 64;
+  }
+
+  final options = <String, String>{};
+  final positionalArgs = <String>[];
+  for (final arg in args) {
+    final split = arg.indexOf('=');
+    if (!arg.startsWith('--') || split == -1) {
+      positionalArgs.add(arg);
+      continue;
+    }
+    final name = arg.substring(0, split);
+    if (split == arg.length - 1 ||
+        options.containsKey(name) ||
+        !const {
+          '--product-report',
+          '--batch-receipt',
+          '--frozen-source',
+          '--java-home',
+          '--android-sdk',
+        }.contains(name)) {
+      usage();
+      return;
+    }
+    options[name] = arg.substring(split + 1);
+  }
+  final selected =
+      (positionalArgs.length == 5 || positionalArgs.length == 7) &&
+      positionalArgs[0] == '--corpus' &&
+      File(positionalArgs[1]).absolute.path ==
+          File('tool/replace_rule_oracle/fixtures-selected.json').absolute.path;
+  if ((!selected && positionalArgs.length != 3) ||
+      (positionalArgs.length == 3 && positionalArgs[0] == '--corpus') ||
+      (selected &&
+          positionalArgs.length == 7 &&
+          positionalArgs[2] != '--timeout-witness')) {
+    usage();
     return;
   }
-  final witnessFile = selected && args.length == 7 ? File(args[3]) : null;
+  final witnessFile = selected && positionalArgs.length == 7
+      ? File(positionalArgs[3])
+      : null;
+  final positional = selected
+      ? positionalArgs.sublist(witnessFile == null ? 2 : 4)
+      : positionalArgs;
+  final productReportPath = options['--product-report'];
+  final batchReceiptPath = options['--batch-receipt'];
+  final frozenSource = options['--frozen-source'];
+  final javaHome = options['--java-home'];
+  final androidSdk = options['--android-sdk'];
+  if ((productReportPath != null && positional[1] == '-') ||
+      (batchReceiptPath == null &&
+          (frozenSource != null || javaHome != null || androidSdk != null)) ||
+      (batchReceiptPath != null &&
+          (!selected ||
+              positional[1] == '-' ||
+              frozenSource == null ||
+              javaHome == null ||
+              androidSdk == null))) {
+    usage();
+    return;
+  }
   final timeoutWitness = witnessFile == null
       ? null
       : readSelectedTimeoutWitness(witnessFile);
-  final positional = selected
-      ? args.sublist(witnessFile == null ? 2 : 4)
-      : args;
   final file = File(
     selected
         ? 'tool/replace_rule_oracle/fixtures-selected.json'
@@ -1117,55 +1343,132 @@ Future<void> main(List<String> args) async {
               '6d73f51c2a03a93b728075a2d2acb4b8a4c8e31f454961b6a4eb7c3e318a1548')) {
     throw const FormatException('Selected corpus identity differs');
   }
+  // The corpus pin must mean the same corpus on every host and agree with the
+  // historical report; sha256File would record this checkout's line endings.
+  final fixtureSha256 = selected ? sha256LfFile(file) : sha256CrlfFile(file);
   final goldenFile = positional[1] == '-' ? null : File(positional[1]);
-  final golden = goldenFile == null
+  final goldenBytes = goldenFile?.readAsBytesSync();
+  final golden = goldenBytes == null
       ? null
-      : jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
+      : jsonDecode(utf8.decode(goldenBytes)) as Map<String, dynamic>;
+  final goldenSha256 = goldenBytes == null ? null : sha256Bytes(goldenBytes);
+  _A3ReaderCapture? a3;
   if (selected && goldenFile != null && golden != null) {
-    checkSelectedHarnessArtifact(goldenFile, golden);
-    checkSelectedCaptureBundle(goldenFile, golden);
+    if (batchReceiptPath != null) {
+      final receipt = verifyA3Capture(
+        receiptPath: batchReceiptPath,
+        fixturePath: file.path,
+        goldenPath: goldenFile.path,
+        frozenSource: frozenSource!,
+        javaHome: javaHome!,
+        androidSdk: androidSdk!,
+      );
+      final comparatorSha256 = sha256File(File(_readerComparatorPath));
+      final captureCommit = receipt['captureCommit'];
+      final fingerprint = receipt['fingerprint'];
+      final scratchRoot = receipt['scratchRoot'];
+      final preferencePrefix = receipt['preferencePrefix'];
+      if (receipt['status'] != 'admitted' ||
+          receipt['goldenSha256'] != goldenSha256 ||
+          receipt['comparatorSha256'] != comparatorSha256 ||
+          captureCommit is! String ||
+          captureCommit.isEmpty ||
+          fingerprint is! String ||
+          fingerprint.isEmpty ||
+          scratchRoot is! String ||
+          scratchRoot.isEmpty ||
+          preferencePrefix is! String ||
+          preferencePrefix.isEmpty) {
+        throw const FormatException('A3 Reader raw-batch admission differs');
+      }
+      a3 = (
+        captureCommit: captureCommit,
+        comparatorSha256: comparatorSha256,
+        fingerprint: fingerprint,
+        scratchRoot: scratchRoot,
+        preferencePrefix: preferencePrefix,
+      );
+    } else {
+      checkSelectedHarnessArtifact(goldenFile, golden);
+      checkSelectedCaptureBundle(goldenFile, golden);
+      if (timeoutWitness == null) {
+        throw const FormatException(
+          'Selected partition or timeout witness differs',
+        );
+      }
+    }
   }
-  await NativeLibrary.initialize(libraryPath: positional[0]);
+  final output = File(positional[2]);
+  final libraryPath = positional[0];
+  final librarySha256 = sha256File(File(libraryPath));
+  final productBytes = productReportPath == null
+      ? null
+      : File(productReportPath).readAsBytesSync();
+  if (productBytes != null && output.existsSync()) {
+    throw StateError('Refusing to overwrite evidence: ${output.path}');
+  }
   try {
-    final product = await observeProduct(fixture);
-    final report = compareRows(
+    final Map<String, dynamic> recording;
+    final List<Map<String, Object?>> product;
+    if (productBytes == null) {
+      await NativeLibrary.initialize(libraryPath: libraryPath);
+      product = await observeProduct(fixture);
+      recording = {
+        'productCommit': (await Process.run('git', [
+          'rev-parse',
+          'HEAD',
+        ])).stdout.toString().trim(),
+        'recordedAt': DateTime.now().toUtc().toIso8601String(),
+        'sourceHashes': {
+          for (final path in _productSourcePaths) path: sha256File(File(path)),
+        },
+      };
+    } else {
+      recording = jsonDecode(utf8.decode(productBytes)) as Map<String, dynamic>;
+      product = _readProductRows(
+        recording,
+        fixture,
+        fixtureSha256: fixtureSha256,
+        librarySha256: librarySha256,
+      );
+    }
+    final report = _compareRows(
       fixture,
       product,
       golden,
-      // The corpus pin must mean the same corpus on every host, and must agree
-      // with the committed report's own `fixtureSha256`; `sha256File` would
-      // record this checkout's line endings instead.
-      fixtureSha256: selected ? sha256LfFile(file) : sha256CrlfFile(file),
+      fixtureSha256: fixtureSha256,
       timeoutWitness: timeoutWitness,
+      a3: a3,
     );
     report.addAll({
+      'productReportSchemaVersion': 1,
+      'platform': Platform.operatingSystem,
+      'corpusVersion': fixture['corpusVersion'],
+      'baselineCommit': fixture['baselineCommit'],
       'product': product,
-      'librarySha256': sha256File(File(positional[0])),
-      'goldenSha256': goldenFile == null ? null : sha256File(goldenFile),
+      'librarySha256': librarySha256,
+      'goldenSha256': goldenSha256,
+      if (productBytes != null)
+        'productReportSha256': sha256Bytes(productBytes),
       if (witnessFile != null)
         'timeoutWitnessDescriptorSha256': sha256File(witnessFile),
-      'productCommit': (await Process.run('git', [
-        'rev-parse',
-        'HEAD',
-      ])).stdout.toString().trim(),
-      'recordedAt': DateTime.now().toUtc().toIso8601String(),
-      'sourceHashes': {
-        for (final path in [
-          'lib/source/content_processing.dart',
-          'lib/source/content_re_segment.dart',
-          'lib/source/java_regex.dart',
-          'lib/source/js_source_runtime.dart',
-          'tool/replace_rule_oracle/compare.dart',
-        ])
-          path: sha256File(File(path)),
+      if (a3 != null) ...{
+        'captureCommit': a3.captureCommit,
+        'comparatorSha256': a3.comparatorSha256,
+        'batchReceiptSha256': sha256File(File(batchReceiptPath!)),
       },
+      for (final key in ['productCommit', 'recordedAt', 'sourceHashes'])
+        key: recording[key],
     });
-    File(positional[2])
+    output
       ..parent.createSync(recursive: true)
       ..writeAsStringSync(
         '${const JsonEncoder.withIndent('  ').convert(report)}\n',
       );
     stdout.writeln(jsonEncode(report['counts']));
+    if (report['timeoutWitnessStatus'] case final String status) {
+      stdout.writeln(status);
+    }
     // A blocked run must not become a green gate merely because product ran.
     final counts = report['counts'] as Map;
     exitCode = (counts['fail'] as int) > 0
@@ -1174,6 +1477,6 @@ Future<void> main(List<String> args) async {
         ? 2
         : 0;
   } finally {
-    await InProcessSourceScriptRuntime.dispose();
+    if (productBytes == null) await InProcessSourceScriptRuntime.dispose();
   }
 }

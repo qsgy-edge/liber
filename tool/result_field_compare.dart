@@ -6,6 +6,8 @@ import 'package:archive/archive.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:pointycastle/export.dart';
 
+import 'a3_consolidated_oracle/verify.dart';
+
 const _selectedCorpusHashes = {
   '049b46bbd98b9367516f923fc052d9d454057d99bd6875a89b88ce6fae09d500',
   '0cfa3b2ddb4a43ec8e62c0b9f5396e638c6c2dde40033a27be316ee5b74055c8',
@@ -44,11 +46,16 @@ const _titleLifecycleChapters = 2;
 ///
 /// Usage:
 ///   `dart run tool/result_field_compare.dart <golden.json> <liber.json> <report.json>`
+///
+/// Selected FIELDS-02 comparisons require `--frozen-source=<path>`. For A3,
+/// supply `--batch-receipt=<receipt.json>` with explicit fixture, JDK and SDK
+/// paths; the verifier measures the collector from the batch.
 void main(List<String> args) {
   String? selectedCorpus;
   String? selectedLibrary;
   String? selectedHarnessApk;
   var productSourceRoot = '.';
+  final verificationOptions = <String, String>{};
   final positional = <String>[];
   for (var index = 0; index < args.length; index++) {
     final arg = args[index];
@@ -74,6 +81,20 @@ void main(List<String> args) {
         throw ArgumentError('--product-source-root needs a value');
       }
       productSourceRoot = args[index];
+    } else if (arg.startsWith('--') && arg.contains('=')) {
+      final split = arg.indexOf('=');
+      final option = arg.substring(0, split);
+      if (!const {
+            '--batch-receipt',
+            '--frozen-source',
+            '--java-home',
+            '--android-sdk',
+          }.contains(option) ||
+          split == arg.length - 1 ||
+          verificationOptions.containsKey(option)) {
+        throw ArgumentError('Invalid verification option: $arg');
+      }
+      verificationOptions[option] = arg.substring(split + 1);
     } else {
       positional.add(arg);
     }
@@ -82,74 +103,131 @@ void main(List<String> args) {
     throw ArgumentError(
       'Usage: [--fixture <corpus.json>] [--library <fjs.dll>] '
       '[--harness-apk <apk>] [--product-source-root <repo>] '
+      '[--batch-receipt=<receipt.json>] [--frozen-source=<path>] '
+      '[--java-home=<path>] [--android-sdk=<path>] '
       '<golden.json> <liber.json> <report.json>',
     );
   }
-  final golden =
-      jsonDecode(File(positional[0]).readAsStringSync())
-          as Map<String, dynamic>;
+  final batchReceipt = verificationOptions['--batch-receipt'];
+  final frozenSource = verificationOptions['--frozen-source'];
+  final javaHome = verificationOptions['--java-home'];
+  final androidSdk = verificationOptions['--android-sdk'];
+  if (batchReceipt != null &&
+      (selectedCorpus == null ||
+          frozenSource == null ||
+          javaHome == null ||
+          androidSdk == null)) {
+    throw ArgumentError(
+      '--batch-receipt requires --fixture, --frozen-source, --java-home, '
+      'and --android-sdk',
+    );
+  }
+  final goldenPath = positional[0];
+  final liberPath = positional[1];
+  final goldenBytes = File(goldenPath).readAsBytesSync();
+  final golden = jsonDecode(utf8.decode(goldenBytes)) as Map<String, dynamic>;
   final liber =
-      jsonDecode(File(positional[1]).readAsStringSync())
-          as Map<String, dynamic>;
+      jsonDecode(File(liberPath).readAsStringSync()) as Map<String, dynamic>;
   final corpusBytes = File(selectedCorpus ?? corpusPath).readAsBytesSync();
   final corpus = jsonDecode(utf8.decode(corpusBytes)) as Map<String, dynamic>;
-  // The manifest beside the golden pins the corpus bytes this run compared; a
-  // checkout that rewrote them (a CRLF conversion, a corpus edit) has to fail
-  // here rather than compare against a different corpus than the one recorded.
-  final manifestFile = File('${File(positional[0]).parent.path}/manifest.json');
-  final manifest = manifestFile.existsSync()
-      ? (jsonDecode(manifestFile.readAsStringSync()) as Map)
-            .cast<String, dynamic>()
-      : <String, dynamic>{};
-  final manifestCorpusSha256 =
-      (manifest['corpus'] as Map?)?['sha256'] as String?;
-  Map<String, dynamic>? harnessProvenance;
-  String? harnessProvenanceSha256;
-  String? harnessAssetSha256;
-  if (corpus['fixtureId'] == 'FIELDS-02') {
-    if (selectedHarnessApk == null) {
-      throw ArgumentError('--harness-apk is required for FIELDS-02');
-    }
-    final inspected = _inspectHarnessApk(selectedHarnessApk);
-    harnessProvenance = inspected['provenance'] as Map<String, dynamic>;
-    harnessProvenanceSha256 = inspected['provenanceSha256'] as String;
-    harnessAssetSha256 = inspected['selectedAssetSha256'] as String;
-  }
-  final report = corpus['fixtureId'] == 'FIELDS-02'
-      ? compareBookUrlMarkers(
-          golden: golden,
-          liber: liber,
-          goldenPath: positional[0],
-          liberPath: positional[1],
-          corpus: corpus,
-          corpusSha256: _sha256(corpusBytes),
-          corpusSha256Lf: _sha256(_lf(corpusBytes)),
+  final corpusSha256 = _sha256(corpusBytes);
+  final Map<String, Object?> report;
+  if (corpus['fixtureId'] == bookUrlMarkersFixtureId) {
+    final corpusSha256Lf = _sha256(_lf(corpusBytes));
+    final expectedLibrarySha256 = _requiredMeasuredPath(
+      selectedLibrary,
+      '--library',
+    );
+    final expectedProductSources = _measureProductSources(productSourceRoot);
+    if (batchReceipt != null) {
+      final capture = verifyA3Capture(
+        receiptPath: batchReceipt,
+        fixturePath: selectedCorpus!,
+        goldenPath: goldenPath,
+        frozenSource: frozenSource!,
+        javaHome: javaHome!,
+        androidSdk: androidSdk!,
+      );
+      final collectorSha256 = _requiredString(
+        capture,
+        'apkSha256',
+        'A3 capture',
+      );
+      if (selectedHarnessApk != null &&
+          _requiredMeasuredPath(selectedHarnessApk, '--harness-apk') !=
+              collectorSha256) {
+        throw StateError('selected harness APK differs from the A3 collector');
+      }
+      report = _compareBookUrlMarkers(
+        golden: golden,
+        liber: liber,
+        goldenPath: goldenPath,
+        liberPath: liberPath,
+        corpus: corpus,
+        corpusSha256: corpusSha256,
+        corpusSha256Lf: corpusSha256Lf,
+        corpusByteCount: corpusBytes.length,
+        expectedHarnessApkSha256: collectorSha256,
+        expectedLibrarySha256: expectedLibrarySha256,
+        expectedProductSources: expectedProductSources,
+        admitGolden: (target) => _admitA3Golden(
+          golden,
+          corpus,
+          capture,
+          target: target,
+          goldenSha256: _sha256(goldenBytes),
+          corpusSha256: corpusSha256,
+          corpusSha256Lf: corpusSha256Lf,
           corpusByteCount: corpusBytes.length,
-          expectedHarnessApkSha256: _requiredMeasuredPath(
-            selectedHarnessApk,
-            '--harness-apk',
-          ),
-          expectedHarnessAssetSha256: harnessAssetSha256!,
-          expectedProvenanceSha256: harnessProvenanceSha256!,
-          expectedProvenance: harnessProvenance!,
-          expectedLibrarySha256: _requiredMeasuredPath(
-            selectedLibrary,
-            '--library',
-          ),
-          expectedProductSources: _measureProductSources(productSourceRoot),
-          externalManifest: manifest,
-          selectedFixturePath: selectedCorpus,
-          selectedHarnessApkPath: selectedHarnessApk,
-        )
-      : compareResultFields(
-          golden: golden,
-          liber: liber,
-          goldenPath: positional[0],
-          liberPath: positional[1],
-          corpus: corpus,
-          corpusSha256: _sha256(corpusBytes),
-          manifestCorpusSha256: manifestCorpusSha256,
-        );
+          collectorSha256: collectorSha256,
+        ),
+      );
+    } else {
+      if (selectedHarnessApk == null) {
+        throw ArgumentError('--harness-apk is required for FIELDS-02');
+      }
+      final inspected = _inspectHarnessApk(selectedHarnessApk);
+      report = compareBookUrlMarkers(
+        golden: golden,
+        liber: liber,
+        goldenPath: goldenPath,
+        liberPath: liberPath,
+        corpus: corpus,
+        corpusSha256: corpusSha256,
+        corpusSha256Lf: corpusSha256Lf,
+        corpusByteCount: corpusBytes.length,
+        expectedHarnessApkSha256: _requiredMeasuredPath(
+          selectedHarnessApk,
+          '--harness-apk',
+        ),
+        expectedHarnessAssetSha256: inspected['selectedAssetSha256'] as String,
+        expectedProvenanceSha256: inspected['provenanceSha256'] as String,
+        expectedProvenance: inspected['provenance'] as Map<String, dynamic>,
+        expectedLibrarySha256: expectedLibrarySha256,
+        expectedProductSources: expectedProductSources,
+        externalManifest: _readGoldenManifest(goldenPath),
+        selectedFixturePath: selectedCorpus,
+        selectedHarnessApkPath: selectedHarnessApk,
+        frozenSource: frozenSource,
+        javaHome: javaHome,
+        androidSdk: androidSdk,
+      );
+    }
+  } else {
+    if (verificationOptions.isNotEmpty) {
+      throw ArgumentError('Verification options require FIELDS-02');
+    }
+    final manifest = _readGoldenManifest(goldenPath);
+    report = compareResultFields(
+      golden: golden,
+      liber: liber,
+      goldenPath: goldenPath,
+      liberPath: liberPath,
+      corpus: corpus,
+      corpusSha256: corpusSha256,
+      manifestCorpusSha256: (manifest['corpus'] as Map?)?['sha256'] as String?,
+    );
+  }
   final output = File(positional[2]);
   if (output.existsSync()) {
     throw StateError('Refusing to overwrite a report: ${positional[2]}');
@@ -166,6 +244,14 @@ void main(List<String> args) {
     stderr.writeln('rows that did not pass: ${failures.join(', ')}');
     exitCode = 1;
   }
+}
+
+Map<String, dynamic> _readGoldenManifest(String goldenPath) {
+  // The manifest beside a legacy golden pins the corpus bytes of that run.
+  final manifest = File('${File(goldenPath).parent.path}/manifest.json');
+  return manifest.existsSync()
+      ? (jsonDecode(manifest.readAsStringSync()) as Map).cast<String, dynamic>()
+      : <String, dynamic>{};
 }
 
 const corpusPath = 'tool/result_field_oracle/fixtures.json';
@@ -651,6 +737,81 @@ Map<String, Object?> compareBookUrlMarkers({
   String? manifestCorpusSha256,
   String? selectedFixturePath,
   String? selectedHarnessApkPath,
+  String? frozenSource,
+  String? javaHome,
+  String? androidSdk,
+}) => _compareBookUrlMarkers(
+  golden: golden,
+  liber: liber,
+  goldenPath: goldenPath,
+  liberPath: liberPath,
+  corpus: corpus,
+  corpusSha256: corpusSha256,
+  corpusSha256Lf: corpusSha256Lf,
+  corpusByteCount: corpusByteCount,
+  expectedHarnessApkSha256: expectedHarnessApkSha256,
+  expectedLibrarySha256: expectedLibrarySha256,
+  expectedProductSources: expectedProductSources,
+  admitGolden: (target) {
+    if (manifestCorpusSha256 != null && manifestCorpusSha256 != corpusSha256) {
+      throw StateError('golden manifest corpus pin does not match the corpus');
+    }
+    _admitLegacyGoldenIdentity(
+      golden,
+      corpus,
+      target: target,
+      corpusSha256: corpusSha256,
+      corpusSha256Lf: corpusSha256Lf,
+      corpusByteCount: corpusByteCount,
+      expectedHarnessApkSha256: expectedHarnessApkSha256,
+    );
+    if (corpus['baselineCommit'] ==
+        'a7d37f1707a70a459ad708f4fe79341d1e42d716') {
+      _verifySelectedBundle(
+        goldenPath: goldenPath,
+        golden: golden,
+        manifest: externalManifest,
+        corpus: corpus,
+        fixturePath: selectedFixturePath,
+        harnessApkPath: selectedHarnessApkPath,
+        corpusSha256: corpusSha256,
+        harnessApkSha256: expectedHarnessApkSha256,
+        provenanceSha256: expectedProvenanceSha256,
+        provenance: expectedProvenance,
+        frozenSource: frozenSource,
+        javaHome: javaHome,
+        androidSdk: androidSdk,
+      );
+    }
+    _admitExternalArtifact(
+      externalManifest,
+      golden,
+      corpus,
+      target,
+      corpusSha256: corpusSha256,
+      corpusSha256Lf: corpusSha256Lf,
+      corpusByteCount: corpusByteCount,
+      expectedHarnessApkSha256: expectedHarnessApkSha256,
+      expectedHarnessAssetSha256: expectedHarnessAssetSha256,
+      expectedProvenanceSha256: expectedProvenanceSha256,
+      expectedProvenance: expectedProvenance,
+    );
+  },
+);
+
+Map<String, Object?> _compareBookUrlMarkers({
+  required Map<String, dynamic> golden,
+  required Map<String, dynamic> liber,
+  required String goldenPath,
+  required String liberPath,
+  required Map<String, dynamic> corpus,
+  required String corpusSha256,
+  required String corpusSha256Lf,
+  required int corpusByteCount,
+  required String expectedHarnessApkSha256,
+  required String expectedLibrarySha256,
+  required Map<String, String> expectedProductSources,
+  required void Function(Map<String, dynamic> target) admitGolden,
 }) {
   final corpusCases = _admitCorpus(
     corpus,
@@ -664,19 +825,7 @@ Map<String, Object?> compareBookUrlMarkers({
   if (expectedRequests.length != expectedResponses.length) {
     throw StateError('corpus expectedRequests/responses are not aligned');
   }
-  if (manifestCorpusSha256 != null && manifestCorpusSha256 != corpusSha256) {
-    throw StateError('golden manifest corpus pin does not match the corpus');
-  }
-  final target = _map(corpus['target'], 'corpus.target');
-  _admitGoldenIdentity(
-    golden,
-    corpus,
-    target: target,
-    corpusSha256: corpusSha256,
-    corpusSha256Lf: corpusSha256Lf,
-    corpusByteCount: corpusByteCount,
-    expectedHarnessApkSha256: expectedHarnessApkSha256,
-  );
+  admitGolden(_map(corpus['target'], 'corpus.target'));
   _admitProductIdentity(
     liber,
     corpus,
@@ -685,33 +834,6 @@ Map<String, Object?> compareBookUrlMarkers({
     corpusByteCount: corpusByteCount,
     expectedLibrarySha256: expectedLibrarySha256,
     expectedProductSources: expectedProductSources,
-  );
-  if (corpus['baselineCommit'] == 'a7d37f1707a70a459ad708f4fe79341d1e42d716') {
-    _verifySelectedBundle(
-      goldenPath: goldenPath,
-      golden: golden,
-      manifest: externalManifest,
-      corpus: corpus,
-      fixturePath: selectedFixturePath,
-      harnessApkPath: selectedHarnessApkPath,
-      corpusSha256: corpusSha256,
-      harnessApkSha256: expectedHarnessApkSha256,
-      provenanceSha256: expectedProvenanceSha256,
-      provenance: expectedProvenance,
-    );
-  }
-  _admitExternalArtifact(
-    externalManifest,
-    golden,
-    corpus,
-    target,
-    corpusSha256: corpusSha256,
-    corpusSha256Lf: corpusSha256Lf,
-    corpusByteCount: corpusByteCount,
-    expectedHarnessApkSha256: expectedHarnessApkSha256,
-    expectedHarnessAssetSha256: expectedHarnessAssetSha256,
-    expectedProvenanceSha256: expectedProvenanceSha256,
-    expectedProvenance: expectedProvenance,
   );
 
   final goldenCases = _records(golden['cases'], 'golden.cases');
@@ -1322,7 +1444,13 @@ void _verifySelectedBundle({
   required String harnessApkSha256,
   required String provenanceSha256,
   required Map<String, dynamic> provenance,
+  required String? frozenSource,
+  required String? javaHome,
+  required String? androidSdk,
 }) {
+  if (frozenSource == null || frozenSource.isEmpty) {
+    throw ArgumentError('--frozen-source is required for selected FIELDS-02');
+  }
   if (fixturePath == null || harnessApkPath == null) {
     throw StateError(
       'selected raw-bundle requires fixture and harness APK paths',
@@ -1360,7 +1488,7 @@ void _verifySelectedBundle({
     throw StateError('selected raw-bundle passed inputs differ from files');
   }
   final local = Platform.environment['LOCALAPPDATA'];
-  if (local == null || local.isEmpty) {
+  if (androidSdk == null && (local == null || local.isEmpty)) {
     throw StateError('selected raw-bundle Android SDK location unavailable');
   }
   final temporary = Directory.systemTemp.createTempSync('liber-fields-verify-');
@@ -1378,13 +1506,11 @@ void _verifySelectedBundle({
       '--target-apk',
       targetApk.absolute.path,
       '--frozen-source',
-      'C:/Users/17945/AppData/Local/liber-evidence/spec133/'
-          'phone-resume-20261020-01a15796/controller/team-baseline-migration-01/'
-          'reference-stage/source',
+      Directory(frozenSource).absolute.path,
       '--java-home',
-      'C:/Users/17945/.cache/wayfinder/temurin-17/jdk-17.0.20+8',
+      javaHome ?? 'C:/Users/17945/.cache/wayfinder/temurin-17/jdk-17.0.20+8',
       '--android-sdk',
-      '$local/Android/Sdk',
+      androidSdk ?? '$local/Android/Sdk',
       '--output',
       output,
     ]);
@@ -1414,7 +1540,59 @@ void _verifySelectedBundle({
   }
 }
 
-void _admitGoldenIdentity(
+void _admitA3Golden(
+  Map<String, dynamic> golden,
+  Map<String, dynamic> corpus,
+  Map<String, dynamic> capture, {
+  required Map<String, dynamic> target,
+  required String goldenSha256,
+  required String corpusSha256,
+  required String corpusSha256Lf,
+  required int corpusByteCount,
+  required String collectorSha256,
+}) {
+  // Bind the verifier's measurements to the bytes this comparator decoded.
+  if (capture['status'] != 'admitted' ||
+      capture['fixtureSha256'] != corpusSha256 ||
+      capture['goldenSha256'] != goldenSha256) {
+    throw StateError('A3 batch verification does not bind the inputs read');
+  }
+  final isolation = _admitGoldenInput(
+    golden,
+    corpus,
+    target: target,
+    corpusSha256: corpusSha256,
+    corpusSha256Lf: corpusSha256Lf,
+    corpusByteCount: corpusByteCount,
+    expectedHarnessApkSha256: collectorSha256,
+    expectedFingerprint: _requiredString(capture, 'fingerprint', 'A3 capture'),
+    expectedAsset: _requiredString(capture, 'asset', 'A3 capture'),
+  );
+  final relativeRoot = _requiredString(capture, 'scratchRoot', 'A3 capture');
+  final scratchRoot = '/data/user/0/${target['package']}/$relativeRoot';
+  final prefix = _requiredString(capture, 'preferencePrefix', 'A3 capture');
+  final cleanup = _map(golden['cleanup'], 'golden.cleanup');
+  final probe = _map(
+    isolation['preferenceProbe'],
+    'golden.isolation.preferenceProbe',
+  );
+  final a3 = _map(golden['a3'], 'golden.a3');
+  if (a3['collectorSha256'] != collectorSha256 ||
+      isolation['harnessPackage'] != 'io.liber.oracle.a3' ||
+      isolation['scratchRoot'] != scratchRoot ||
+      isolation['preferencesPrefix'] != prefix ||
+      probe['name'] != '${prefix}probe' ||
+      cleanup['scratchRoot'] != scratchRoot ||
+      cleanup['reportPath'] != '$scratchRoot/field-oracle.json' ||
+      cleanup['serverClosed'] != true) {
+    throw StateError(
+      'golden isolation and cleanup do not bind to the A3 capture',
+    );
+  }
+  _admitErrorFacts(golden, 'golden');
+}
+
+Map<String, dynamic> _admitGoldenInput(
   Map<String, dynamic> golden,
   Map<String, dynamic> corpus, {
   required Map<String, dynamic> target,
@@ -1422,14 +1600,16 @@ void _admitGoldenIdentity(
   required String corpusSha256Lf,
   required int corpusByteCount,
   required String expectedHarnessApkSha256,
+  required String expectedFingerprint,
+  required String expectedAsset,
 }) {
   _admitIdentityFields(golden, corpus, 'golden');
   final fingerprint = _requiredString(golden, 'fingerprint', 'golden');
-  if (fingerprint != target['deviceFingerprint']) {
+  if (fingerprint != expectedFingerprint) {
     throw StateError('golden fingerprint does not match the approved target');
   }
   final corpusBlock = _map(golden['corpus'], 'golden.corpus');
-  if (corpusBlock['asset'] != 'field-fixtures.json' ||
+  if (corpusBlock['asset'] != expectedAsset ||
       corpusBlock['fixtureId'] != bookUrlMarkersFixtureId ||
       _requiredInt(corpusBlock, 'corpusVersion', 'golden.corpus') !=
           bookUrlMarkersCorpusVersion) {
@@ -1463,6 +1643,33 @@ void _admitGoldenIdentity(
   _requiredString(isolation, 'harnessPackage', 'golden.isolation');
   _requiredString(isolation, 'preferencesPrefix', 'golden.isolation');
   _requiredString(isolation, 'scratchRoot', 'golden.isolation');
+  return isolation;
+}
+
+void _admitLegacyGoldenIdentity(
+  Map<String, dynamic> golden,
+  Map<String, dynamic> corpus, {
+  required Map<String, dynamic> target,
+  required String corpusSha256,
+  required String corpusSha256Lf,
+  required int corpusByteCount,
+  required String expectedHarnessApkSha256,
+}) {
+  final isolation = _admitGoldenInput(
+    golden,
+    corpus,
+    target: target,
+    corpusSha256: corpusSha256,
+    corpusSha256Lf: corpusSha256Lf,
+    corpusByteCount: corpusByteCount,
+    expectedHarnessApkSha256: expectedHarnessApkSha256,
+    expectedFingerprint: _requiredString(
+      target,
+      'deviceFingerprint',
+      'corpus.target',
+    ),
+    expectedAsset: 'field-fixtures.json',
+  );
   if (corpus['baselineCommit'] == 'a7d37f1707a70a459ad708f4fe79341d1e42d716') {
     _admitErrorFacts(golden, 'golden');
     return;

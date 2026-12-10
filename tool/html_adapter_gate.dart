@@ -12,12 +12,16 @@ import 'package:liber/source/source_host_state.dart';
 import 'package:liber/source/source_url_rules.dart';
 import 'package:pointycastle/export.dart';
 
+import 'a3_consolidated_oracle/verify.dart';
+
 /// Runs the extraction corpus against the Rust adapter and, when a frozen
 /// golden is supplied, compares it with the values the frozen APK produced.
 ///
 /// Usage:
 ///   dart run tool/html_adapter_gate.dart `<fjs library>` `[<frozen golden>]`
 ///                                       `[<observations>]` `[<corpus>]`
+///     `[--product-report=<recorded.json>]` `[--batch-receipt=<receipt.json>]`
+///     `[--frozen-source=<path>]` `[--java-home=<path>]` `[--android-sdk=<path>]`
 ///
 /// The first three positional arguments keep their meaning: `-` as the golden
 /// means destination-only, and the third argument is the report path the run
@@ -107,54 +111,15 @@ class _HtmlCorpus {
   };
 }
 
-/// Runs one corpus and returns its report. The caller owns [NativeLibrary]:
-/// this function initializes it when needed but never disposes it.
-Future<Map<String, Object?>> runHtmlAdapterGate({
-  required String libraryPath,
-  String? goldenPath,
-  File? output,
-  String? corpusPath,
-}) async {
-  if (output != null && output.existsSync()) {
-    throw StateError('Refusing to overwrite evidence: ${output.path}');
-  }
-  final corpus = _readHtmlCorpus(
-    corpusPath ??
-        (goldenPath == null ? currentHtmlCorpusPath : legacyHtmlCorpusPath),
-  );
-  if (goldenPath != null && corpus.family?.fixtureId == currentHtmlFixtureId) {
-    throw StateError('The current HTML corpus has no frozen golden');
-  }
-  final selected =
-      corpus.family?.fixtureId == selectedHtmlFixtureId ||
-      corpus.family?.fixtureId == selectedHtmlListFixtureId;
-  final caseMethods = corpus.caseMethods;
-  final declaredIds = [for (final entry in corpus.cases) entry['id'] as String];
-  final golden = goldenPath == null
-      ? null
-      : jsonDecode(File(goldenPath).readAsStringSync()) as Map<String, dynamic>;
-  final selectedCapture = golden != null && selected
-      ? _validateSelectedCapture(File(goldenPath!), corpus)
-      : null;
-  if (golden != null) {
-    _validateGoldenIdentity(golden, corpus);
-    final goldenObservations = golden['observations'];
-    if (goldenObservations is! List) {
-      throw StateError('Frozen golden observations missing');
-    }
-    _validateFrozenObservations(
-      goldenObservations.cast<Map>(),
-      caseMethods,
-      declaredIds,
-    );
-  }
-
+Future<List<Map<String, Object?>>> _observeProduct(
+  _HtmlCorpus corpus,
+  String libraryPath,
+) async {
   await NativeLibrary.initialize(libraryPath: libraryPath);
   final baseUrl = corpus.json['baseUrl'] as String? ?? '';
   final documents = corpus.documents;
   final cases = corpus.cases;
   final observations = <Map<String, Object?>>[];
-  var failed = false;
   for (final entry in cases) {
     final id = entry['id'] as String;
     final rule = entry['rule'] as String;
@@ -194,7 +159,11 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
           } else {
             observation['value'] = job.hasMatch
                 ? job.value
-                : applyRuleReplacement('', splitRuleFields(rule), label: 'HTML');
+                : applyRuleReplacement(
+                    '',
+                    splitRuleFields(rule),
+                    label: 'HTML',
+                  );
           }
         } else if (method == 'getString') {
           final job = batch.documentText(id, rule);
@@ -209,21 +178,142 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
     }
     observations.add(observation);
   }
+  _validateObservationRows(observations, corpus, side: 'Product');
+  return observations;
+}
 
-  final family = corpus.family;
-  if (family != null) {
-    final observedIds = [for (final item in observations) item['id'] as String];
-    if (declaredIds.toSet().length != declaredIds.length ||
-        observedIds.length != declaredIds.length ||
-        observedIds.toSet().length != observedIds.length ||
-        !observedIds.toSet().containsAll(declaredIds)) {
-      throw StateError(
-        'Observation ids differ from the declared corpus ids: '
-        'expected ${declaredIds.length} unique ids',
+/// Runs one corpus and returns its report. With [productReportPath], reads
+/// typed destination-only observations instead of executing product rules.
+/// The caller owns [NativeLibrary]; this function never disposes it.
+Future<Map<String, Object?>> runHtmlAdapterGate({
+  required String libraryPath,
+  String? goldenPath,
+  File? output,
+  String? corpusPath,
+  String? productReportPath,
+  String? batchReceiptPath,
+  String? frozenSource,
+  String? javaHome,
+  String? androidSdk,
+}) async {
+  if (output != null && output.existsSync()) {
+    throw StateError('Refusing to overwrite evidence: ${output.path}');
+  }
+  final corpus = _readHtmlCorpus(
+    corpusPath ??
+        (goldenPath == null ? currentHtmlCorpusPath : legacyHtmlCorpusPath),
+  );
+  if (goldenPath != null && corpus.family?.fixtureId == currentHtmlFixtureId) {
+    throw StateError('The current HTML corpus has no frozen golden');
+  }
+  final selected =
+      corpus.family?.fixtureId == selectedHtmlFixtureId ||
+      corpus.family?.fixtureId == selectedHtmlListFixtureId;
+  if (productReportPath != null && goldenPath == null) {
+    throw ArgumentError('--product-report requires a frozen golden');
+  }
+  if ((batchReceiptPath != null ||
+          frozenSource != null ||
+          javaHome != null ||
+          androidSdk != null) &&
+      (!selected || goldenPath == null)) {
+    throw ArgumentError(
+      'Verification options require a selected frozen golden',
+    );
+  }
+  final goldenBytes = goldenPath == null
+      ? null
+      : File(goldenPath).readAsBytesSync();
+  final golden = goldenBytes == null
+      ? null
+      : jsonDecode(utf8.decode(goldenBytes)) as Map<String, dynamic>;
+  final goldenSha256 = goldenBytes == null ? null : _sha256(goldenBytes);
+  ({String captureCommit, String comparatorSha256})? selectedCapture;
+  String? a3Asset;
+  String? a3Fingerprint;
+  if (selected && goldenPath != null) {
+    if (batchReceiptPath != null) {
+      if (frozenSource == null || javaHome == null || androidSdk == null) {
+        throw ArgumentError(
+          '--batch-receipt requires --frozen-source, --java-home, --android-sdk',
+        );
+      }
+      final receipt = verifyA3Capture(
+        receiptPath: batchReceiptPath,
+        fixturePath: corpus.path,
+        goldenPath: goldenPath,
+        frozenSource: frozenSource,
+        javaHome: javaHome,
+        androidSdk: androidSdk,
+      );
+      final comparator = _sha256(
+        File('tool/html_adapter_gate.dart').readAsBytesSync(),
+      );
+      final captureCommit = receipt['captureCommit'];
+      final asset = receipt['asset'];
+      final fingerprint = receipt['fingerprint'];
+      if (receipt['status'] != 'admitted' ||
+          receipt['goldenSha256'] != goldenSha256 ||
+          receipt['comparatorSha256'] != comparator ||
+          captureCommit is! String ||
+          captureCommit.isEmpty ||
+          asset is! String ||
+          asset.isEmpty ||
+          fingerprint is! String ||
+          fingerprint.isEmpty) {
+        throw const FormatException('A3 HTML raw-batch admission differs');
+      }
+      selectedCapture = (
+        captureCommit: captureCommit,
+        comparatorSha256: comparator,
+      );
+      a3Asset = asset;
+      a3Fingerprint = fingerprint;
+    } else {
+      selectedCapture = _validateSelectedCapture(
+        File(goldenPath),
+        corpus,
+        frozenSource: frozenSource,
+        javaHome: javaHome,
+        androidSdk: androidSdk,
       );
     }
   }
+  Map<String, Map<String, Object?>>? frozenRows;
+  if (golden != null) {
+    _validateGoldenIdentity(
+      golden,
+      corpus,
+      asset: a3Asset ?? htmlOracleCorpusAsset,
+      a3Fingerprint: a3Fingerprint,
+    );
+    frozenRows = _validateObservationRows(
+      golden['observations'],
+      corpus,
+      side: 'Frozen golden',
+    );
+  }
 
+  final library = File(libraryPath);
+  final corpusSha256 = _sha256(corpus.bytes);
+  final productBytes = productReportPath == null
+      ? null
+      : File(productReportPath).readAsBytesSync();
+  final librarySha256 = library.existsSync()
+      ? _sha256(library.readAsBytesSync())
+      : null;
+  final observations = productBytes == null
+      ? await _observeProduct(corpus, libraryPath)
+      : _readProductRows(
+          productBytes,
+          corpus,
+          corpusSha256: corpusSha256,
+          librarySha256: librarySha256,
+        );
+
+  var failed = false;
+  final cases = corpus.cases;
+  final family = corpus.family;
   final expectedFailures = <String>[];
   for (final entry in cases) {
     if (!entry.containsKey('expected')) continue;
@@ -248,26 +338,20 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
   }
 
   final mismatches = <String>[];
-  if (golden != null) {
-    final goldenRows = <String, Map>{
-      for (final item in (golden['observations'] as List).cast<Map>())
-        item['id'] as String: item,
-    };
+  if (frozenRows != null) {
     for (final item in observations) {
       final id = item['id'] as String;
-      final frozenRow = goldenRows[id];
-      if (frozenRow == null) {
-        mismatches.add('$id: no frozen observation');
-        continue;
-      }
-      final frozenOutcome = _outcomeOf(frozenRow, 'Frozen observation $id');
+      final frozenOutcome = _outcomeOf(
+        frozenRows[id]!,
+        'Frozen observation $id',
+      );
       final observedOutcome = _outcomeOf(item, 'Observation $id');
       if (frozenOutcome.kind != observedOutcome.kind ||
           jsonEncode(frozenOutcome.payload) !=
               jsonEncode(observedOutcome.payload)) {
         mismatches.add(
           '$id: frozen=${jsonEncode(frozenOutcome.payload)} '
-          '(${frozenOutcome.kind}) windows='
+          '(${frozenOutcome.kind}) ${Platform.operatingSystem}='
           '${jsonEncode(observedOutcome.payload)} '
           '(${observedOutcome.kind})',
         );
@@ -276,8 +360,6 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
     if (mismatches.isNotEmpty) failed = true;
   }
 
-  final library = File(libraryPath);
-  final corpusSha256 = _sha256(corpus.bytes);
   final report = <String, Object?>{
     'platform': Platform.operatingSystem,
     'corpusPath': corpus.path,
@@ -290,13 +372,15 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
         ? 'not-run'
         : (failed ? 'fail' : 'pass'),
     'frozenGolden': goldenPath ?? 'not-run',
+    'goldenSha256': ?goldenSha256,
     if (selectedCapture != null) ...{
       'captureCommit': selectedCapture.captureCommit,
       'comparatorSha256': selectedCapture.comparatorSha256,
     },
-    'librarySha256': library.existsSync()
-        ? _sha256(library.readAsBytesSync())
-        : 'unknown',
+    if (batchReceiptPath != null)
+      'batchReceiptSha256': _sha256(File(batchReceiptPath).readAsBytesSync()),
+    if (productBytes != null) 'productReportSha256': _sha256(productBytes),
+    'librarySha256': librarySha256 ?? 'unknown',
     // The selected corpus' raw bytes, not a hash copied from the corpus.
     'fixturesSha256': corpusSha256,
     'cases': cases.length,
@@ -314,23 +398,51 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
 }
 
 Future<void> main(List<String> args) async {
-  if (args.isEmpty || args.length > 4) {
+  final options = <String, String>{};
+  final positional = <String>[];
+  for (final arg in args) {
+    if (!arg.startsWith('--')) {
+      positional.add(arg);
+      continue;
+    }
+    final split = arg.indexOf('=');
+    final name = split == -1 ? arg : arg.substring(0, split);
+    if (split == -1 ||
+        split == arg.length - 1 ||
+        options.containsKey(name) ||
+        !const {
+          '--product-report',
+          '--batch-receipt',
+          '--frozen-source',
+          '--java-home',
+          '--android-sdk',
+        }.contains(name)) {
+      throw ArgumentError('Invalid option: $arg');
+    }
+    options[name] = arg.substring(split + 1);
+  }
+  if (positional.isEmpty || positional.length > 4) {
     throw ArgumentError(
       'Usage: <library> [<frozen golden.json>] [<observations.json>] '
-      '[<corpus.json>]',
+      '[<corpus.json>] [--product-report=<recorded.json>] '
+      '[--batch-receipt=<receipt.json>] [--frozen-source=<path>] '
+      '[--java-home=<path>] [--android-sdk=<path>]',
     );
   }
-  final output = args.length > 2 ? File(args[2]) : null;
-  if (output != null && output.existsSync()) {
-    throw StateError('Refusing to overwrite evidence: ${output.path}');
-  }
-  await NativeLibrary.initialize(libraryPath: args[0]);
+  final output = positional.length > 2 ? File(positional[2]) : null;
   try {
     final report = await runHtmlAdapterGate(
-      libraryPath: args[0],
-      goldenPath: args.length > 1 && args[1] != '-' ? args[1] : null,
+      libraryPath: positional[0],
+      goldenPath: positional.length > 1 && positional[1] != '-'
+          ? positional[1]
+          : null,
       output: output,
-      corpusPath: args.length > 3 ? args[3] : null,
+      corpusPath: positional.length > 3 ? positional[3] : null,
+      productReportPath: options['--product-report'],
+      batchReceiptPath: options['--batch-receipt'],
+      frozenSource: options['--frozen-source'],
+      javaHome: options['--java-home'],
+      androidSdk: options['--android-sdk'],
     );
     if (output == null) {
       stdout.writeln(const JsonEncoder.withIndent('  ').convert(report));
@@ -345,7 +457,7 @@ Future<void> main(List<String> args) async {
     if (failed) exitCode = 1;
     if (notRun) exitCode = 2;
   } finally {
-    NativeLibrary.dispose();
+    if (!options.containsKey('--product-report')) NativeLibrary.dispose();
   }
 }
 
@@ -501,8 +613,11 @@ void _validateCorpusRows(
 /// accessing a handset. The legacy 45-row golden never invokes it.
 ({String captureCommit, String comparatorSha256}) _validateSelectedCapture(
   File goldenFile,
-  _HtmlCorpus corpus,
-) {
+  _HtmlCorpus corpus, {
+  String? frozenSource,
+  String? javaHome,
+  String? androidSdk,
+}) {
   final directory = goldenFile.parent;
   File artifact(String name) {
     final file = File('${directory.path}/$name');
@@ -519,7 +634,6 @@ void _validateCorpusRows(
   if (!FileSystemEntity.identicalSync(goldenFile.path, observation.path)) {
     throw const FormatException('Selected golden must be raw observation.json');
   }
-  final frozenSource = _selectedFrozenSourcePath();
   final temporary = Directory.systemTemp.createTempSync('liber-html-verify-');
   try {
     final result = Process.runSync('python', [
@@ -531,11 +645,11 @@ void _validateCorpusRows(
       '--corpus',
       File(corpus.path).absolute.path,
       '--frozen-source',
-      frozenSource,
+      frozenSource ?? _selectedFrozenSourcePath(),
       '--java-home',
-      'C:/Users/17945/.cache/wayfinder/temurin-17/jdk-17.0.20+8',
+      javaHome ?? 'C:/Users/17945/.cache/wayfinder/temurin-17/jdk-17.0.20+8',
       '--android-sdk',
-      'C:/Users/17945/AppData/Local/Android/Sdk',
+      androidSdk ?? 'C:/Users/17945/AppData/Local/Android/Sdk',
       '--output',
       '${temporary.path}/verification',
     ]);
@@ -585,7 +699,12 @@ String _selectedFrozenSourcePath() {
 /// SHA-256, typed fixture/version/schema identity and a nonempty device
 /// fingerprint. Legacy keeps its original top-level baseline/entryPoint
 /// admission and its committed golden with no fabricated nested fields.
-void _validateGoldenIdentity(Map<String, dynamic> golden, _HtmlCorpus corpus) {
+void _validateGoldenIdentity(
+  Map<String, dynamic> golden,
+  _HtmlCorpus corpus, {
+  required String asset,
+  String? a3Fingerprint,
+}) {
   if (golden['baselineCommit'] != corpus.json['baselineCommit'] ||
       golden['entryPoint'] != corpus.json['entryPoint']) {
     throw StateError('Oracle identity mismatch');
@@ -597,7 +716,7 @@ void _validateGoldenIdentity(Map<String, dynamic> golden, _HtmlCorpus corpus) {
     throw StateError('Oracle corpus identity mismatch');
   }
   final measured = _sha256(corpus.bytes);
-  if (identity['asset'] != htmlOracleCorpusAsset) {
+  if (identity['asset'] != asset) {
     throw StateError('Oracle corpus identity mismatch');
   }
   final bytes = identity['bytes'];
@@ -618,65 +737,104 @@ void _validateGoldenIdentity(Map<String, dynamic> golden, _HtmlCorpus corpus) {
     throw StateError('Oracle corpus identity mismatch');
   }
   final fingerprint = golden['fingerprint'];
-  if (fingerprint is! String || fingerprint.trim().isEmpty) {
-    throw StateError('Frozen golden device fingerprint missing');
+  if (fingerprint is! String ||
+      fingerprint.trim().isEmpty ||
+      (a3Fingerprint != null && fingerprint != a3Fingerprint)) {
+    throw StateError('Frozen golden device fingerprint missing or different');
   }
 }
 
-/// One frozen row: exactly one actual outcome, a declared id, and a value typed
-/// by that case's own method. An explicit null is a value; a missing or
-/// contradictory outcome is not backfilled. Row order is not a fact.
-void _validateFrozenObservations(
-  List<Map> observations,
-  Map<String, String> methods,
-  List<String> declaredIds,
-) {
-  final ids = <String>{};
+List<Map<String, Object?>> _readProductRows(
+  List<int> bytes,
+  _HtmlCorpus corpus, {
+  required String corpusSha256,
+  required String? librarySha256,
+}) {
+  final report = jsonDecode(utf8.decode(bytes));
+  if (report is! Map ||
+      report['frozenGolden'] != 'not-run' ||
+      report['platform'] != Platform.operatingSystem ||
+      !report.containsKey('corpusFixtureId') ||
+      report['corpusFixtureId'] != corpus.family?.fixtureId ||
+      !report.containsKey('corpusVersion') ||
+      report['corpusVersion'] != corpus.family?.corpusVersion ||
+      (corpus.family != null && report['corpusVersion'] is! int) ||
+      report['corpusSha256'] != corpusSha256 ||
+      report['fixturesSha256'] != corpusSha256 ||
+      report['baselineCommit'] != corpus.json['baselineCommit'] ||
+      report['entryPoint'] != corpus.json['entryPoint'] ||
+      report['cases'] is! int ||
+      report['cases'] != corpus.cases.length ||
+      librarySha256 == null ||
+      report['librarySha256'] != librarySha256) {
+    throw const FormatException(
+      'Product report corpus, platform or library binding differs',
+    );
+  }
+  final rows = _validateObservationRows(
+    report['observations'],
+    corpus,
+    side: 'Product report',
+  );
+  for (final entry in corpus.cases) {
+    final id = entry['id'] as String;
+    if (rows[id]!['rule'] != entry['rule']) {
+      throw FormatException('Product report observation $id rule differs');
+    }
+  }
+  return rows.values.toList();
+}
+
+/// Both sides must carry exactly one typed outcome per declared case. An
+/// explicit null is a value; row order is not a fact.
+Map<String, Map<String, Object?>> _validateObservationRows(
+  Object? observations,
+  _HtmlCorpus corpus, {
+  required String side,
+}) {
+  if (observations is! List) {
+    throw StateError('$side observations missing');
+  }
+  final methods = corpus.caseMethods;
+  final rows = <String, Map<String, Object?>>{};
   for (final item in observations) {
+    if (item is! Map<String, Object?>) {
+      throw StateError('$side observation must be an object');
+    }
     final id = item['id'];
     if (id is! String || id.isEmpty) {
-      throw StateError('Frozen golden observation id must be nonempty');
+      throw StateError('$side observation id must be nonempty');
     }
-    if (!ids.add(id)) {
-      throw StateError('Duplicate frozen golden observation id: $id');
+    if (rows.containsKey(id)) {
+      throw StateError('Duplicate $side observation id: $id');
     }
     final method = methods[id];
     if (method == null) {
-      throw StateError('Frozen golden observation id is not declared: $id');
+      throw StateError('$side observation id is not declared: $id');
     }
-    final outcome = _outcomeOf(item, 'Frozen observation $id');
+    final context = '$side observation $id';
+    final outcome = _outcomeOf(item, context);
+    final value = outcome.payload;
     if (outcome.kind == 'error') {
-      final error = outcome.payload;
-      if (error is! String || error.trim().isEmpty) {
-        throw StateError(
-          'Frozen observation $id error must be a nonempty string',
-        );
+      if (value is! String || value.trim().isEmpty) {
+        throw StateError('$context error must be a nonempty string');
       }
-    } else {
-      _validateFrozenValue(id, method, outcome.payload);
+    } else if (method == 'getStringList' || method == 'getStringListUrl') {
+      if (value != null &&
+          (value is! List || value.any((item) => item is! String))) {
+        throw StateError('$context value must be a string list or null');
+      }
+    } else if (value != null && value is! String) {
+      throw StateError('$context value must be a string or null');
     }
+    rows[id] = item;
   }
-  final declared = declaredIds.toSet();
-  if (ids.length != declared.length || !ids.containsAll(declared)) {
+  if (rows.length != corpus.cases.length) {
     throw StateError(
-      'Frozen golden observation ids differ from the declared corpus ids',
+      '$side observation ids differ from the declared corpus ids',
     );
   }
-}
-
-void _validateFrozenValue(String id, String method, Object? value) {
-  if (method == 'getStringList' || method == 'getStringListUrl') {
-    if (value != null &&
-        (value is! List || value.any((item) => item is! String))) {
-      throw StateError(
-        'Frozen list observation $id value must be a string list or null',
-      );
-    }
-  } else if (value != null && value is! String) {
-    throw StateError(
-      'Frozen scalar observation $id value must be a string or null',
-    );
-  }
+  return rows;
 }
 
 /// The actual outcome kind and payload. Exactly one of `value`/`error` must be

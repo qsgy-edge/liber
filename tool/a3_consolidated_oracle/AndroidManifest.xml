@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.liber.oracle.a3">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+  <application android:label="Liber A3 consolidated oracle" android:debuggable="true" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$BookUrlMarkers" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ChapterIdentity" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ChapterLifecycle" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ChapterRelative" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ReaderFollowthrough" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ReaderJsonReplace" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ReaderTitleLifecycle" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$HtmlScalar" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$HtmlList" android:targetPackage="com.legado.app.debug" />
+  <instrumentation android:name="io.liber.oracle.nested.A3Entries$ReaderReplace" android:targetPackage="com.legado.app.debug" />
+</manifest>

@@ -19,6 +19,7 @@ import 'runner.dart'
         httpBoundaryStructuralOf,
         httpBoundaryTargetOf,
         loadHttpBoundaryCorpus,
+        sha256Bytes,
         sha256File,
         sha256Text,
         validateHttpBoundaryScriptProbeEnvelope;
@@ -28,7 +29,8 @@ import 'runner.dart'
 ///
 /// Usage:
 ///   `dart run tool/http_boundary/compare.dart --handoff=&lt;json&gt; \
-///     --product=&lt;report.json&gt; --evidence=&lt;dir&gt;`
+///     --product=&lt;report.json&gt; --evidence=&lt;dir&gt;
+///     [--product-library=&lt;local-readback-library&gt;]`
 ///
 /// The comparison is strict over the corpus' portable surface: observations and
 /// their values with presence, the causal request trace with its owners, raw
@@ -165,12 +167,19 @@ class HttpBoundaryComparison {
   };
 }
 
-Map<String, dynamic> loadHttpBoundaryReport(String path) {
+Map<String, dynamic> loadHttpBoundaryReport(String path) =>
+    _decodeHttpBoundaryReport(path, _readHttpBoundaryReport(path));
+
+List<int> _readHttpBoundaryReport(String path) {
   final file = File(path);
   if (!file.existsSync()) {
     throw HttpBoundaryRefusal('the report does not exist: $path');
   }
-  final decoded = jsonDecode(file.readAsStringSync());
+  return file.readAsBytesSync();
+}
+
+Map<String, dynamic> _decodeHttpBoundaryReport(String path, List<int> bytes) {
+  final decoded = jsonDecode(utf8.decode(bytes));
   if (decoded is! Map) {
     throw HttpBoundaryRefusal('the report is not a JSON object: $path');
   }
@@ -1706,6 +1715,7 @@ void validateProductReport(
   required String corpusLf,
   required String productPath,
   Directory? workingDirectory,
+  String? productLibraryPath,
 }) {
   final gate = _ProductGate(corpus);
   final cwd = workingDirectory ?? Directory.current;
@@ -1829,12 +1839,21 @@ void validateProductReport(
   if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(librarySha)) {
     gate.fail('identity.library.sha256 is not a SHA-256');
   }
-  final libraryFile = File(libraryPath);
+  if (productLibraryPath != null && libraryPath.trim().isEmpty) {
+    gate.fail('identity.library.path is empty');
+  }
+  // A cross-host readback changes only where the recorded bytes are checked.
+  final localLibraryPath = productLibraryPath ?? libraryPath;
+  final libraryFile = File(localLibraryPath);
   final resolvedLibrary = libraryFile.isAbsolute
       ? libraryFile
-      : File('${cwd.path}${Platform.pathSeparator}$libraryPath');
+      : File('${cwd.path}${Platform.pathSeparator}$localLibraryPath');
   if (!resolvedLibrary.existsSync()) {
-    gate.fail('identity.library.path does not name a loadable file');
+    gate.fail(
+      productLibraryPath == null
+          ? 'identity.library.path does not name a loadable file'
+          : '--product-library does not name a readback file',
+    );
   } else if (sha256File(resolvedLibrary) != librarySha) {
     gate.fail('identity.library.sha256 is not that file');
   }
@@ -6100,6 +6119,7 @@ Map<String, dynamic> _deepCopy(Map<String, dynamic> value) =>
 Future<void> main(List<String> args) async {
   String? handoffPath;
   String? productPath;
+  String? productLibraryPath;
   String? evidencePath;
   var corpusPath = httpBoundaryCorpusPath;
   for (final arg in args) {
@@ -6107,6 +6127,13 @@ Future<void> main(List<String> args) async {
       handoffPath = arg.substring('--handoff='.length);
     } else if (arg.startsWith('--product=')) {
       productPath = arg.substring('--product='.length);
+    } else if (arg.startsWith('--product-library=')) {
+      productLibraryPath = arg.substring('--product-library='.length);
+      if (productLibraryPath.trim().isEmpty) {
+        stderr.writeln('--product-library is empty');
+        exitCode = 64;
+        return;
+      }
     } else if (arg.startsWith('--evidence=')) {
       evidencePath = arg.substring('--evidence='.length);
     } else if (arg.startsWith('--corpus=')) {
@@ -6126,7 +6153,8 @@ Future<void> main(List<String> args) async {
   if (handoffPath == null || productPath == null || evidencePath == null) {
     stderr.writeln(
       'Usage: dart run tool/http_boundary/compare.dart --handoff=<json> '
-      '--product=<report.json> --evidence=<dir> [--corpus=<path>]',
+      '--product=<report.json> --evidence=<dir> [--corpus=<path>] '
+      '[--product-library=<local-readback-library>]',
     );
     exitCode = 64;
     return;
@@ -6178,13 +6206,26 @@ Future<void> main(List<String> args) async {
         'the working corpus is neither the captured asset nor its LF form',
       );
     }
-    final product = loadHttpBoundaryReport(productPath);
+    final productBytes = _readHttpBoundaryReport(productPath);
+    final product = _decodeHttpBoundaryReport(productPath, productBytes);
+    if (productLibraryPath != null) {
+      result['productReportSha256'] = sha256Bytes(productBytes);
+    }
     validateProductReport(
       product,
       corpus: corpus,
       corpusLf: corpusLf,
       productPath: productPath,
+      productLibraryPath: productLibraryPath,
     );
+    if (productLibraryPath != null) {
+      final library = (product['identity'] as Map)['library'] as Map;
+      result['productLibraryReadback'] = {
+        'recordedPath': library['path'],
+        'readbackPath': productLibraryPath,
+        'sha256': library['sha256'],
+      };
+    }
     final captures = _array(handoff['captures'], 'handoff captures');
     if (captures.length != 2) {
       throw HttpBoundaryRefusal(
