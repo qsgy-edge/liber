@@ -96,11 +96,11 @@ impl SourceRule {
             mode = Mode::Default;
             body = trimmed.to_string();
         }
-        reject_unsupported_rule_body(&body)?;
+        reject_unsupported_rule_body(&body, mode)?;
         let (rule, replace) = split_replace(&body);
         let rule = if mode == Mode::XPath {
             let trimmed = rule.trim();
-            if trimmed.is_empty() {
+            if trimmed.is_empty() && replace.is_none() {
                 return Err(RuleError::parse("XPath 规则缺少表达式"));
             }
             trimmed.to_owned()
@@ -111,17 +111,26 @@ impl SourceRule {
     }
 }
 
-fn reject_unsupported_rule_body(body: &str) -> Result<(), RuleError> {
+fn reject_unsupported_rule_body(body: &str, mode: Mode) -> Result<(), RuleError> {
     let lower = body.to_lowercase();
-    if lower.contains("@js:") || lower.contains("<js>") {
-        return Err(RuleError::unsupported("暂不支持该元素规则"));
-    }
-    if body.contains("{{") || lower.contains("@get:") {
-        return Err(RuleError::unsupported("暂不支持该元素规则"));
-    }
-    if lower.contains("@xpath:") || lower.contains("@json:") {
-        return Err(RuleError::unsupported("暂不支持该元素规则"));
-    }
+    let markers = ["@js:", "<js>", "{{", "@get:", "@xpath:", "@json:"];
+    let rejected = if mode == Mode::XPath {
+        let mut quote = None;
+        lower.char_indices().any(|(index, ch)| {
+            if let Some(active) = quote {
+                if active == ch { quote = None; }
+                false
+            } else if matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+                false
+            } else {
+                markers.iter().any(|marker| lower[index..].starts_with(marker))
+            }
+        })
+    } else {
+        markers.iter().any(|marker| lower.contains(marker))
+    };
+    if rejected { return Err(RuleError::unsupported("暂不支持该元素规则")); }
     // `$1` in the rule part is the frozen regex-capture family (#3); in a `##`
     // replacement it is a capture group of the replacement regex, which works.
     if has_regex_capture(body.split("##").next().unwrap_or("")) {
@@ -213,6 +222,9 @@ fn java_replacement(replacement: &str) -> String {
 
 /// Frozen `AnalyzeRule.replaceRegex`.
 pub fn apply_replace(value: &str, replace: &Replace) -> String {
+    if replace.regex.is_empty() {
+        return value.to_owned();
+    }
     let compiled = Regex::new(&replace.regex).ok();
     // Java throws on a reference to a group that does not exist and the frozen
     // `runCatching` swallows it, falling back to a literal replacement (or to
@@ -288,33 +300,40 @@ fn trim_leading(rule: &str) -> String {
 fn split_rule(rule: &str, separators: &[&str]) -> Vec<String> {
     let mut parts = Vec::new();
     let mut start = 0;
-    let mut depth = 0i32;
-    let mut quote = None;
-    for (index, c) in rule.char_indices() {
-        if index < start {
-            continue;
-        }
-        if let Some(active) = quote {
-            if c == active {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '\'' | '"' if depth > 0 => quote = Some(c),
-            '[' | '(' | '{' => depth += 1,
-            ']' | ')' | '}' => depth -= 1,
-            _ if depth == 0 => {
-                if let Some(separator) = separators.iter().find(|&&sep| rule[index..].starts_with(sep)) {
-                    parts.push(rule[start..index].trim().to_owned());
-                    start = index + separator.len();
-                }
-            }
-            _ => {}
+    for (index, separator) in top_level_separators(rule, separators) {
+        if index >= start {
+            parts.push(rule[start..index].trim().to_owned());
+            start = index + separator.len();
         }
     }
     parts.push(rule[start..].trim().to_owned());
     parts
+}
+
+fn top_level_separators<'a>(
+    rule: &'a str,
+    separators: &'a [&'a str],
+) -> impl Iterator<Item = (usize, &'a str)> + 'a {
+    let mut depth = 0i32;
+    let mut quote = None;
+    rule.char_indices().filter_map(move |(index, ch)| {
+        if let Some(active) = quote {
+            if ch == active { quote = None; }
+            return None;
+        }
+        match ch {
+            '\'' | '"' if depth > 0 => quote = Some(ch),
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
+            _ if depth == 0 => {
+                return separators.iter()
+                    .find(|&&separator| rule[index..].starts_with(separator))
+                    .map(|&separator| (index, separator));
+            }
+            _ => {}
+        }
+        None
+    })
 }
 
 /// Frozen `RuleAnalyzer.splitRule("&&", "||", "%%")`: the found separator is
@@ -324,31 +343,7 @@ fn split_merge(rule: &str) -> (Vec<String>, Option<String>) {
 }
 
 fn split_merge_using(rule: &str, separators: &[&str]) -> (Vec<String>, Option<String>) {
-    let mut depth = 0i32;
-    let mut quote: Option<char> = None;
-    let mut operator: Option<&str> = None;
-    'outer: for (index, c) in rule.char_indices() {
-        if let Some(active) = quote {
-            if c == active {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '\'' | '"' if depth > 0 => quote = Some(c),
-            '[' | '(' | '{' => depth += 1,
-            ']' | ')' | '}' => depth -= 1,
-            _ if depth == 0 => {
-                for &separator in separators {
-                    if rule[index..].starts_with(separator) {
-                        operator = Some(separator);
-                        break 'outer;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let operator = top_level_separators(rule, separators).next().map(|(_, separator)| separator);
     match operator {
         Some(separator) => {
             let parts = split_rule(rule, &[separator]);
@@ -379,7 +374,7 @@ fn xpath_string(dom: &Dom, context: NodeId, rule: &str, budget: &mut crate::xpat
     Ok((values.join("\n"), count))
 }
 
-fn xpath_merge<T: Clone>(
+fn xpath_merge<T>(
     rule: &str,
     leaf: &mut impl FnMut(&str) -> Result<Vec<T>, RuleError>,
 ) -> Result<Vec<T>, RuleError> {
@@ -397,47 +392,24 @@ fn xpath_merge<T: Clone>(
             }
         }
     }
-    Ok(merge_values(&results, merge.as_deref()))
+    Ok(merge_values(results, merge.as_deref()))
 }
 
-fn merge_values<T: Clone>(results: &[Vec<T>], merge: Option<&str>) -> Vec<T> {
-    if results.is_empty() {
-        return Vec::new();
+fn merge_values<T>(results: Vec<Vec<T>>, merge: Option<&str>) -> Vec<T> {
+    if merge != Some("%%") {
+        return results.into_iter().flatten().collect();
     }
-    match merge {
-        Some("%%") => {
-            let mut out = Vec::new();
-            for index in 0..results[0].len() {
-                for result in results {
-                    if index < result.len() {
-                        out.push(result[index].clone());
-                    }
-                }
-            }
-            out
-        }
-        _ => results.iter().flatten().cloned().collect(),
+    let rounds = results.first().map_or(0, Vec::len);
+    let mut active: Vec<_> = results.into_iter().filter(|result| !result.is_empty())
+        .map(Vec::into_iter).collect();
+    let mut out = Vec::new();
+    for _ in 0..rounds {
+        active.retain_mut(|branch| {
+            out.extend(branch.next());
+            branch.len() > 0
+        });
     }
-}
-
-fn merge_elements(results: &[Vec<NodeId>], merge: Option<&str>) -> Vec<NodeId> {
-    if results.is_empty() {
-        return Vec::new();
-    }
-    match merge {
-        Some("%%") => {
-            let mut out = Vec::new();
-            for index in 0..results[0].len() {
-                for result in results {
-                    if index < result.len() {
-                        out.push(result[index]);
-                    }
-                }
-            }
-            out
-        }
-        _ => results.iter().flatten().copied().collect(),
-    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -721,6 +693,9 @@ pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, R
     }
     let source = SourceRule::parse(rule)?;
     if source.mode == Mode::XPath {
+        if source.rule.is_empty() {
+            return Err(RuleError::parse("XPath 规则缺少表达式"));
+        }
         let mut budget = crate::xpath::Budget::default();
         return xpath_merge(&source.rule, &mut |part| {
             match crate::xpath::select(dom, context, part, &mut budget)? {
@@ -764,7 +739,7 @@ pub fn elements(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<NodeId>, R
             }
         }
     }
-    Ok(merge_elements(&results, merge.as_deref()))
+    Ok(merge_values(results, merge.as_deref()))
 }
 
 /// Frozen `AnalyzeByJSoup.getResultLast`.
@@ -881,21 +856,36 @@ pub fn string_list(dom: &Dom, context: NodeId, rule: &str) -> Result<Vec<String>
             }
         }
     }
-    Ok(merge_values(&results, merge.as_deref()))
+    Ok(merge_values(results, merge.as_deref()))
 }
 
-/// Frozen `AnalyzeByJSoup.getString` with the entity pass removed: the joined
-/// extraction and the `##` replacement of [`string_with_count`], with no
-/// `unescape_html` step. The frozen content stage reads `ruleContent.content`
-/// with `AnalyzeRule.getString(contentRule.content, unescape = false)`
-/// (`BookContent.kt:177`) and runs the one unescape after the formatter.
+/// The frozen wrapper receives the original response string, not a reprinted document.
+fn current_html(dom: &Dom, context: NodeId, html: Option<&str>) -> String {
+    if context == 0 {
+        if let Some(html) = html {
+            return html.to_owned();
+        }
+    }
+    serialize::outer_html(dom, context)
+}
+
+/// Joined scalar extraction and replacement, before the caller's entity pass.
 fn string_joined(
     dom: &Dom,
     context: NodeId,
     rule: &str,
+    html: Option<&str>,
 ) -> Result<(String, usize), RuleError> {
     let source = SourceRule::parse(rule)?;
     if source.mode == Mode::XPath {
+        if source.rule.is_empty() {
+            let replace = source.replace.as_ref().expect("replacement fields required");
+            if replace.regex.is_empty() {
+                return Err(RuleError::parse("XPath 规则缺少表达式"));
+            }
+            let current = current_html(dom, context, html);
+            return Ok((apply_replace(&current, replace), 1));
+        }
         let mut budget = crate::xpath::Budget::default();
         let (value, count) = xpath_string(dom, context, &source.rule, &mut budget)?;
         // XPath joins an empty match list to "", so replacement still runs.
@@ -927,9 +917,18 @@ fn string_joined(
 /// the joined extraction. The count distinguishes a missing pagination list
 /// from a value-rule fallback without changing the bridge job shape.
 pub fn string_with_count(dom: &Dom, context: NodeId, rule: &str) -> Result<(String, usize), RuleError> {
-    let (joined, count) = string_joined(dom, context, rule)?;
-    // Frozen `AnalyzeRule.getString` unescapes the result last.
-    Ok((unescape_html(&joined), count))
+    string_with_html(dom, context, rule, None, true)
+}
+
+pub(crate) fn string_with_html(
+    dom: &Dom,
+    context: NodeId,
+    rule: &str,
+    html: Option<&str>,
+    unescape: bool,
+) -> Result<(String, usize), RuleError> {
+    let (joined, count) = string_joined(dom, context, rule, html)?;
+    Ok((if unescape { unescape_html(&joined) } else { joined }, count))
 }
 
 /// Frozen `AnalyzeRule.getString(rule, unescape = false)`: the same joined
@@ -941,7 +940,7 @@ pub fn string_raw_with_count(
     context: NodeId,
     rule: &str,
 ) -> Result<(String, usize), RuleError> {
-    string_joined(dom, context, rule)
+    string_with_html(dom, context, rule, None, false)
 }
 
 /// Frozen `AnalyzeRule.getStringList` (`AnalyzeRule.kt:159-235`): the per-item
@@ -960,7 +959,23 @@ pub fn string_list_with_count(
     context: NodeId,
     rule: &str,
 ) -> Result<(Vec<String>, usize), RuleError> {
+    string_list_with_html(dom, context, rule, None)
+}
+
+pub(crate) fn string_list_with_html(
+    dom: &Dom,
+    context: NodeId,
+    rule: &str,
+    html: Option<&str>,
+) -> Result<(Vec<String>, usize), RuleError> {
     let source = SourceRule::parse(rule)?;
+    if source.mode == Mode::XPath && source.rule.is_empty() {
+        let current = current_html(dom, context, html);
+        let replaced = apply_replace(&current, source.replace.as_ref().expect("replacement required"));
+        let values: Vec<_> = replaced.split('\n').map(str::to_owned).collect();
+        let count = values.len();
+        return Ok((values, count));
+    }
     let values = string_list(dom, context, rule)?;
     let values = match &source.replace {
         Some(replace) => values

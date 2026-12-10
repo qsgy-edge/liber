@@ -950,9 +950,10 @@ class HtmlSourcePipeline implements BookSourcePipeline {
   ) async {
     var step = _ListStep.raw(content);
     for (final segment in parseRuleFieldSegments(raw)) {
+      final rule = await _elementPuts(segment.text, content, label, evaluateScript);
       if (step.elements == null && step.value == null) continue;
       if (segment.isScript) {
-        final value = await evaluateScript(segment.text, step.content);
+        final value = await evaluateScript(rule, step.content);
         step =
             value is Map &&
                 value['__elements'] == true &&
@@ -963,10 +964,31 @@ class HtmlSourcePipeline implements BookSourcePipeline {
               )
             : _ListStep.raw(value);
       } else {
-        step = await _listExtract(step, segment.text, label);
+        step = await _listExtract(step, rule, label);
       }
     }
     return step;
+  }
+
+  Future<String> _elementPuts(
+    String rule,
+    Object? analysisContent,
+    String label, [
+    SourceRuleScript? evaluateScript,
+  ]) => RuleField.applyPuts(
+    rule,
+    analysisContent,
+    _ruleContext(label, analysisContent, evaluator: evaluateScript),
+  );
+
+  Future<String> _staticElementRule(
+    String rule,
+    String content,
+    String label,
+  ) async {
+    if (isXPathRule(rule)) return _elementPuts(rule, content, label);
+    final field = await _field(rule, content: content, label: label);
+    return field.extractionRule!;
   }
 
   /// One extraction segment of a scripted element-list rule: the frozen
@@ -1108,26 +1130,15 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     // match before the field's own `##` replacement (`BookList.kt:272`); a
     // scripted field already reads its raw matches that way ([deferTail]).
     final urlScalar =
-        urlMode && field.hasValueExtraction && !deferTail && !_isXPath(field);
+        urlMode &&
+        field.hasValueExtraction &&
+        !deferTail &&
+        !isXPathRule(field.extractionRule);
     Object? extracted = content;
     if (field.hasValueExtraction) {
       final batch = HtmlRuleBatch(item.isElement ? item.dom! : contentText);
-      if (deferTail && _isXPath(field)) {
-        if (item.isElement) {
-          final selection = batch.selection('item', item.selection!);
-          final job = batch.elementsTextRaw(
-            'value',
-            field.extractionRule!,
-            selection,
-          );
-          await batch.run();
-          extracted = job.values.firstOrNull ?? '';
-        } else {
-          final job = batch.documentTextRaw('value', field.extractionRule!);
-          await batch.run();
-          extracted = job.value;
-        }
-      } else if (deferTail || urlScalar) {
+      final xpathRaw = deferTail && isXPathRule(field.extractionRule);
+      if ((deferTail && !xpathRaw) || urlScalar) {
         final rule = splitRuleFields(field.extractionRule!).rule;
         final values = item.isElement
             ? batch.elementsTextList(
@@ -1153,11 +1164,9 @@ class HtmlSourcePipeline implements BookSourcePipeline {
           await batch.run();
           extracted = values.values;
         } else {
-          final values = batch.elementsText(
-            'value',
-            field.extractionRule!,
-            selection,
-          );
+          final values = xpathRaw
+              ? batch.elementsTextRaw('value', field.extractionRule!, selection)
+              : batch.elementsText('value', field.extractionRule!, selection);
           await batch.run();
           extracted = values.values.firstOrNull ?? '';
         }
@@ -1166,7 +1175,9 @@ class HtmlSourcePipeline implements BookSourcePipeline {
         await batch.run();
         extracted = values.values;
       } else {
-        final value = batch.documentText('value', field.extractionRule!);
+        final value = xpathRaw
+            ? batch.documentTextRaw('value', field.extractionRule!)
+            : batch.documentText('value', field.extractionRule!);
         await batch.run();
         extracted = value.value;
       }
@@ -1209,13 +1220,6 @@ class HtmlSourcePipeline implements BookSourcePipeline {
       ? [for (final item in value) '$item']
       : const [];
 
-  bool _isXPathRule(String? extractionRule) {
-    final rule = extractionRule?.trimLeft() ?? '';
-    return rule.startsWith('/') || rule.toLowerCase().startsWith('@xpath:');
-  }
-
-  bool _isXPath(RuleField field) => _isXPathRule(field.extractionRule);
-
   bool _deferScriptScalarTail(RuleField field, {bool unescape = true}) =>
       unescape &&
       field.hasValueExtraction &&
@@ -1256,7 +1260,10 @@ class HtmlSourcePipeline implements BookSourcePipeline {
   /// The URL mode's replacement when the extraction found nothing, as
   /// [_perElement] applies it.
   String _urlFallback(RuleField field, String value, bool url) =>
-      url && value.isEmpty && field.hasValueExtraction && !_isXPath(field)
+      url &&
+          value.isEmpty &&
+          field.hasValueExtraction &&
+          !isXPathRule(field.extractionRule)
       ? applyRuleReplacement(
           '',
           splitRuleFields(field.extractionRule!),
@@ -1287,7 +1294,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
   }) {
     if (!field.hasValueExtraction) return (text: null, raw: null);
     final deferTail = _deferScriptScalarTail(field, unescape: unescape);
-    final xpath = _isXPath(field);
+    final xpath = isXPathRule(field.extractionRule);
     if (!xpath && (urlMode || deferTail)) {
       // Both reads take the matches before the `##` field: the scripted path
       // applies the field itself after its raw matches, and a URL-mode read
@@ -1342,7 +1349,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     final urlScalar =
         urlMode &&
         field.hasValueExtraction &&
-        !_isXPath(field) &&
+        !isXPathRule(field.extractionRule) &&
         !_deferScriptScalarTail(field, unescape: unescape);
     final raw = job?.raw;
     final Object? value = !field.hasValueExtraction
@@ -1372,20 +1379,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     String rule, {
     bool deferTail = false,
   }) async {
-    if (deferTail && _isXPathRule(rule)) {
-      if (value is Map && value['__dom'] is String) {
-        final batch = HtmlRuleBatch(value['__dom'] as String);
-        final selection = batch.selection('item', sourceDomSelectionOf(value));
-        final job = batch.elementsTextRaw('value', rule, selection);
-        await batch.run();
-        return job.values.firstOrNull;
-      }
-      final batch = HtmlRuleBatch('$value');
-      final job = batch.documentTextRaw('value', rule);
-      await batch.run();
-      return job.value;
-    }
-    if (deferTail) {
+    if (deferTail && !isXPathRule(rule)) {
       final fields = splitRuleFields(rule);
       final descriptor = value is Map && value['__dom'] is String
           ? value
@@ -1412,15 +1406,19 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     if (value is Map && value['__dom'] is String) {
       final batch = HtmlRuleBatch(value['__dom'] as String);
       final selection = batch.selection('item', sourceDomSelectionOf(value));
-      final job = batch.elementsText('value', rule, selection);
+      final job = deferTail
+          ? batch.elementsTextRaw('value', rule, selection)
+          : batch.elementsText('value', rule, selection);
       await batch.run();
       return job.values.firstOrNull;
     }
     final batch = HtmlRuleBatch('$value');
-    final job = batch.documentText('value', rule);
+    final job = deferTail
+        ? batch.documentTextRaw('value', rule)
+        : batch.documentText('value', rule);
     await batch.run();
     final result = job.value;
-    return result.isEmpty ? null : result;
+    return !deferTail && result.isEmpty ? null : result;
   }
 
   /// The script segments of one rule field applied to each value the field's
@@ -1442,12 +1440,12 @@ class HtmlSourcePipeline implements BookSourcePipeline {
     String id,
     RuleField field,
     HtmlElementSet context,
-  ) => _isXPath(field) && _deferScriptScalarTail(field)
+  ) => isXPathRule(field.extractionRule) && _deferScriptScalarTail(field)
       ? batch.elementsTextRaw(id, field.extractionRule!, context)
       : batch.elementsText(id, field.extractionRule!, context);
 
   String _perElementTail(RuleField field, Object? value) =>
-      _isXPath(field) && _deferScriptScalarTail(field)
+      isXPathRule(field.extractionRule) && _deferScriptScalarTail(field)
       ? _scalarTail(field, value)
       : '${value ?? ''}';
 
@@ -1849,21 +1847,18 @@ class HtmlSourcePipeline implements BookSourcePipeline {
       );
     }
     final rawList = _rule('ruleSearch', 'bookList');
-    final listRule = await _field(
-      rawList,
-      content: html,
-      label: 'ruleSearch.bookList',
-    );
-    // A scripted element-list rule reads its own item list (the frozen
-    // `AnalyzeRule.getElements`); the extraction-only shape keeps the one
-    // batch over the page.
-    final scriptedItems = listRule.scripts.isEmpty
-        ? null
-        : await _listItems(rawList, html, 'ruleSearch.bookList');
-    final batch = HtmlRuleBatch(scriptedItems == null ? html : '');
-    final items = scriptedItems == null
-        ? batch.elements('items', listRule.extractionRule!)
+    const listLabel = 'ruleSearch.bookList';
+    // Scripted lists walk their segments in order; static lists stay in the
+    // page batch. Resolve puts just once in the path that selects elements.
+    final scriptedItems =
+        parseRuleFieldSegments(rawList).any((segment) => segment.isScript)
+        ? await _listItems(rawList, html, listLabel)
         : null;
+    final batch = HtmlRuleBatch(scriptedItems == null ? html : '');
+    final listRule = scriptedItems == null
+        ? await _staticElementRule(rawList, html, listLabel)
+        : null;
+    final items = listRule == null ? null : batch.elements('items', listRule);
     final name = await _elementField(
       _rule('ruleSearch', 'name'),
       content: html,
@@ -1917,7 +1912,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
         scriptedItems == null &&
         bookUrl != null &&
         bookUrl.hasValueExtraction &&
-        !_isXPath(bookUrl) &&
+        !isXPathRule(bookUrl.extractionRule) &&
         !_deferScriptScalarTail(bookUrl);
     final jobs = <String, HtmlStringList?>{
       for (final entry in searchFields.entries)
@@ -1949,7 +1944,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
         _rule('ruleSearch', 'kind', optional: true).isNotEmpty) {
       // TextList flattens contexts. A second batch uses explicit per-item jobs.
       final kindBatch = HtmlRuleBatch(html);
-      final root = kindBatch.elements('items', listRule.extractionRule!);
+      final root = kindBatch.elements('items', listRule!);
       for (var index = 0; index < count; index++) {
         final focus = kindBatch.elements(
           'kind-item:$index',
@@ -1973,7 +1968,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
       // `getString0` answers the first match, and the `##` field runs on that
       // value afterwards, so the job reads each hit's matches alone.
       final bookUrlBatch = HtmlRuleBatch(html);
-      final root = bookUrlBatch.elements('items', listRule.extractionRule!);
+      final root = bookUrlBatch.elements('items', listRule!);
       final rule = splitRuleFields(bookUrl.extractionRule!).rule;
       for (var index = 0; index < count; index++) {
         final focus = bookUrlBatch.elements(
@@ -2022,11 +2017,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
         final item = scriptedItems != null
             ? scriptedItems[index]
             : _ListItem.element(html, [
-                (
-                  rule: listRule.extractionRule!,
-                  parentIndex: null,
-                  cssSelect: false,
-                ),
+                (rule: listRule!, parentIndex: null, cssSelect: false),
                 (rule: ':root', parentIndex: index, cssSelect: false),
               ]);
         return _itemFieldValue(
@@ -2479,18 +2470,18 @@ class HtmlSourcePipeline implements BookSourcePipeline {
           final pageUrl = fetched.url;
           tocPages++;
           final rawList = _rule('ruleToc', 'chapterList');
-          final listRule = await _field(
-            rawList,
-            content: page,
-            label: 'ruleToc.chapterList',
-          );
-          final scriptedItems = listRule.scripts.isEmpty
-              ? null
-              : await _listItems(rawList, page, 'ruleToc.chapterList');
-          final batch = HtmlRuleBatch(scriptedItems == null ? page : '');
-          final items = scriptedItems == null
-              ? batch.elements('items', listRule.extractionRule!)
+          const listLabel = 'ruleToc.chapterList';
+          final scriptedItems =
+              parseRuleFieldSegments(rawList).any((segment) => segment.isScript)
+              ? await _listItems(rawList, page, listLabel)
               : null;
+          final batch = HtmlRuleBatch(scriptedItems == null ? page : '');
+          final listRule = scriptedItems == null
+              ? await _staticElementRule(rawList, page, listLabel)
+              : null;
+          final items = listRule == null
+              ? null
+              : batch.elements('items', listRule);
           final nameField = await _elementField(
             _rule('ruleToc', 'chapterName'),
             content: page,
@@ -2600,11 +2591,7 @@ class HtmlSourcePipeline implements BookSourcePipeline {
               final item = scriptedItems != null
                   ? scriptedItems[index]
                   : _ListItem.element(page, [
-                      (
-                        rule: listRule.extractionRule!,
-                        parentIndex: null,
-                        cssSelect: false,
-                      ),
+                      (rule: listRule!, parentIndex: null, cssSelect: false),
                       (rule: ':root', parentIndex: index, cssSelect: false),
                     ]);
               return _itemFieldValue(

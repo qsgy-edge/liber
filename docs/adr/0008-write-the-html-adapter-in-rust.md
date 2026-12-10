@@ -66,15 +66,26 @@ Scope: child and descendant paths, `.` and `*`, attribute steps and predicates, 
 and `last()` element predicates, integer `text()` predicates, `contains`/`starts-with`
 on attributes, element `|`, `count()` on element expressions, `text()`, `allText()`,
 `html()` and `outerHtml()`. Recursive name tests use the jsoup CSS interpretation,
-including dotted names; child steps use literal tag names. The HTML list context
+including dotted names; child steps use literal tag names. `//text()` visits descendant
+text nodes, but `//allText()`, `//html()` and `//outerHtml()` use the current selection
+as in 2.5.3. Successive integer `text()` predicates retain the text nodes' original
+positions and totals. A direct attribute read trims a single result with Java `trim()`;
+attribute lists and equality retain their original strings. String function arguments
+and text output follow the reference's Java trim and whitespace rules. The HTML list context
 carries real elements only; non-element XPath results can be extracted as strings but
 cannot be used as a list of HTML element contexts. Unported axes, functions and
 expressions refuse by name. The port uses the shared HTML parser; the frozen XPath-only
 XML and standalone table-fragment parsing branches are outside this coverage.
 `AnalyzeByXPath` has no `getObject`; the frozen `AnalyzeRule` element paths call
-`getElements` instead. Blank XPath bodies are parse errors. Each XPath rule context
-shares a one-million-unit evaluation budget and an 8 MiB accumulated extraction budget
-across its branches. HTML serialization checks the remaining budget as it writes.
+`getElements` instead. A bare blank XPath body is a parse error. A replacement-only
+string read with a nonempty pattern uses the original response or serialized nested
+element. The list form splits the result on newlines and keeps the original content
+when the pattern is empty. An empty regex on a nonempty expression is a no-op.
+Element-list segments apply `@put:` to the analysis content before selection,
+without scalar substitution. Each XPath rule context shares a
+one-million-unit evaluation budget (including attribute and text scans) and an 8 MiB
+accumulated extraction budget across branches. HTML serialization checks the
+remaining budget as it writes.
 Exhaustion returns a runtime failure without partial values. The budgets apply to XPath
 selection and raw values; the shared HTML parse and existing replacement engine are unchanged.
 

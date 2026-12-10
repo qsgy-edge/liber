@@ -1,7 +1,6 @@
 # HTML rule oracle corpus
 
-`fixtures.json` (`HTML-ADAPTER-02`) is the current destination corpus: six
-HTML documents and one JSON document, with rows for
+`fixtures.json` (`HTML-ADAPTER-02`) is the current destination corpus, with rows for
 ordered and bracket indices, `&&`/`||`/`%%` merges, the legacy
 `class.`/`tag.`/`text.` sub-syntax, every
 extraction operation, the Jsoup CSS extensions, and (ticket #11) the rule-field
@@ -9,7 +8,9 @@ forms `@js:`, `<js>` and `{{...}}`. Ticket #65 adds six no-match `##` cases:
 ordinary and URL-mode scalar extraction, plus URL-mode list extraction, for
 both HTML and JSON. The XPath cases cover both rule prefixes, child/descendant
 selection, elements, attributes, positions, text/HTML extraction, count, and
-scalar/list merge and replacement. Their expectations follow the historical
+scalar/list merge and replacement. They include scalar URL and scripted reads,
+with the same joined XPath result and entity-decode order as the pipeline. Their
+expectations follow the historical
 `14dd2494` Legado wrapper and the published JsoupXpath 2.5.3 over jsoup 1.16.2;
 they are source-derived with Windows JVM spot checks. XPath device comparison
 is `not-run` (see [ADR 0008](../../docs/adr/0008-write-the-html-adapter-in-rust.md#xpath-engine-22)).
@@ -18,9 +19,8 @@ A case may carry `"path": "rule"`: its frozen entry point is
 `AnalyzeRule.getString` over a rule that carries a script, so the destination
 side runs the product's rule-field path (`lib/source/rule_field.dart` in front of
 the Rust adapter) instead of the bare adapter, which deliberately refuses those.
-The four `rule` cases are the ones ticket #11 added; their expectations are
-source reads like every other row here, and ticket #51 recorded their device
-golden with the rest of the corpus. `baseUrl` is the value the device entry
+Ticket #51 recorded the four original `rule` cases (#11) on device. The XPath
+`rule` case is destination-only like the other #22 rows. `baseUrl` is the value the device entry
 passes to `setContent(html, baseUrl)` - the `{{baseUrl}}` row and the always-null
 `{{title}}` row are only meaningful with it. The six #65 rows select the frozen
 `getString` or `getStringList` overload with their optional `method` field;
@@ -245,7 +245,12 @@ To compare a controller-produced **successful** bundle, pass that bundle's
 `observation.json` as the golden and the matching selected corpus as argument four.
 The existing gate invokes the collector's `--verify-bundle` path off-device to
 revalidate the actual signed installed APK and its assets/provenance and the full
-ordered raw bundle, then strictly compares each typed outcome. The verifier uses
-the fixed approved Windows source/JDK/SDK paths and the already installed Python;
-legacy invocations do not require it. No selected observation, even a synthetic
-test envelope, is a platform or compatibility claim by itself.
+ordered raw bundle, then strictly compares each typed outcome. Live capture and
+`--preflight-only` require every signed producer hash to match the current worktree.
+Off-device `--verify-bundle` allows a historical producer source set: every
+normalized and raw hash must match a single reachable Git revision and its exact
+LF or CRLF bytes. It still validates the original signed bundle and does not
+modify it. The verification and comparison receipts record `captureCommit` (the
+matched source revision, which need not be unique) and `comparatorSha256` for
+the comparator in use. The gate uses the pinned Windows source/JDK/SDK paths and
+installed Python; legacy invocations do not require them.

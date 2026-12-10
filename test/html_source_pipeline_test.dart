@@ -115,6 +115,31 @@ void main() {
     expect(transport.requests, ['/search', '/book/1', '/toc/1', '/chapter/1']);
   });
 
+  test('XPath element lists write rule variables before selecting', () async {
+    final transport = SitePages({
+      '/search': '<ul><li><a href="/book/1">Book</a></li></ul>',
+    });
+    final pipeline = HtmlSourcePipeline({
+      'bookSourceUrl': 'https://a.test',
+      'searchUrl': '/search?keyword={{key}}',
+      'ruleSearch': {
+        'bookList': '<js>/*@put:{"script":"//li/a/text()"}*/ src</js>'
+            '@XPath://li@put:{"stage":"//li[@id! = \'x\']"}'
+            '@put:{"stage":"//li/a/text()"}',
+        'name': '''@js:
+          var rule = '@XPath://li' + '@' + 'put:{"helper":"//li/a/text()"}';
+          var rows = java.getElements(rule);
+          [java.get('script'), java.get('stage'), java.get('helper'), rows.length].join(':');
+        ''',
+        'bookUrl': '@XPath:./a/@href',
+      },
+    }, transport);
+
+    final hit = (await pipeline.search('Book')).single;
+    expect(hit.title, 'Book:Book:Book:1');
+    expect(hit.url.path, '/book/1');
+  });
+
   test(
     'reader regression: HTML body script precedes next rule substitution',
     () async {

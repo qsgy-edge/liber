@@ -6,7 +6,7 @@ fn empty_xpath_body_is_not_a_legacy_data_read() {
         "<script>secret</script>",
         &[
             job("scalar", "@XPath:", JobOutput::Text),
-            job("list", "@XPath: ##x##y", JobOutput::TextList),
+            job("list", "@XPath: ", JobOutput::TextList),
             job("elements", "@XPath: ", JobOutput::Elements),
         ],
     );
@@ -14,6 +14,198 @@ fn empty_xpath_body_is_not_a_legacy_data_read() {
         assert!(outcome.values.is_empty());
         assert_eq!(outcome.failure.unwrap().kind, "parse");
     }
+}
+
+#[test]
+fn xpath_replacement_without_an_expression_uses_current_content() {
+    let mut nested = job("nested", "@XPath:##x##Y", JobOutput::TextList);
+    nested.parent = Some("element".into());
+    nested.parent_index = Some(0);
+    let analysis = analyze(
+        "<P>x\n&amp;amp;</P>",
+        &[
+            job("scalar", "@XPath:##x##Y", JobOutput::TextRaw),
+            job("list", "@XPath:##x##Y", JobOutput::TextList),
+            job("element", "//p", JobOutput::Elements),
+            nested,
+            job("empty-pattern", "//p/text()####Y", JobOutput::TextList),
+            job("empty-pattern-scalar", "//p/text()####Y", JobOutput::Text),
+            job("list-empty-pattern", "@XPath:####Y", JobOutput::TextList),
+            job("elements-replacement", "@XPath:##x##Y", JobOutput::Elements),
+            job("scalar-empty-pattern", "@XPath:####Y", JobOutput::Text),
+        ],
+    );
+    assert_eq!(analysis.jobs[0].values, ["<P>Y\n&amp;amp;</P>"]);
+    assert_eq!(analysis.jobs[1].values, ["<P>Y", "&amp;amp;</P>"]);
+    assert_eq!(analysis.jobs[3].values, ["<p>Y &amp;amp;</p>"]);
+    assert_eq!(analysis.jobs[4].values, ["x &amp;"]);
+    assert_eq!(analysis.jobs[5].values, ["x &"]);
+    assert_eq!(analysis.jobs[6].values, ["<P>x", "&amp;amp;</P>"]);
+    assert_eq!(analysis.jobs[7].failure.as_ref().unwrap().kind, "parse");
+    assert_eq!(analysis.jobs[8].failure.as_ref().unwrap().kind, "parse");
+}
+
+#[test]
+fn xpath_trims_scalar_values_and_function_arguments_but_not_attribute_lists() {
+    let analysis = analyze(
+        "<a id='a' href=' /x '></a><a id='b' href='@XPath:'></a><p>&emsp;X&emsp;</p>",
+        &[
+            job("scalar", "//a[@id='a']/@href", JobOutput::TextList),
+            job("list", "//a/@href", JobOutput::TextList),
+            job(
+                "starts",
+                "//a[starts-with(@href,' / ')]/@id",
+                JobOutput::TextList,
+            ),
+            job(
+                "contains",
+                "//a[contains(@href,' /x  ')]/@id",
+                JobOutput::TextList,
+            ),
+            job("equal", "//a[@href=' /x ']/@id", JobOutput::TextList),
+            job("not-equal", "//a[@href!='/x']/@id", JobOutput::TextList),
+            job(
+                "quoted-mode",
+                "//a[@href='@XPath:']/@id",
+                JobOutput::TextList,
+            ),
+            job("text", "//p/text()", JobOutput::TextList),
+            job("all", "//p/allText()", JobOutput::TextList),
+        ],
+    );
+    let expected: &[&[&str]] = &[
+        &["/x"],
+        &[" /x ", "@XPath:"],
+        &["a"],
+        &["a"],
+        &["a"],
+        &["a", "b"],
+        &["b"],
+        &["\u{2003}X\u{2003}"],
+        &["\u{2003}X\u{2003}"],
+    ];
+    for (outcome, expected) in analysis.jobs.iter().zip(expected) {
+        assert!(outcome.failure.is_none(), "{outcome:?}");
+        assert_eq!(outcome.values, *expected, "{outcome:?}");
+    }
+}
+
+#[test]
+fn xpath_tokens_preserve_reference_positions_and_classify_errors() {
+    let analysis = analyze(
+        "<p>A<i>B</i>C</p><div id=a><div id=b></div></div><div id=c></div>",
+        &[
+            job("spacing", "//p/text( )[2][ - 1 ]", JobOutput::TextList),
+            job("fixed-text-index", "//p/text()[2][1]", JobOutput::TextList),
+            job("nested-negative", "//div[-1]/@id", JobOutput::TextList),
+            job("nested-last", "//div[last ()]/@id", JobOutput::TextList),
+            job("nested-penultimate", "//div[- 2]/@id", JobOutput::TextList),
+            job("count", "@XPath:count (//div)", JobOutput::TextList),
+            job("parse", "//p[+1]", JobOutput::TextList),
+            job(
+                "unsupported",
+                "@XPath:count(//div)+count(//p)",
+                JobOutput::TextList,
+            ),
+            job("split-inequality", "//p[@id! = 'x']", JobOutput::TextList),
+        ],
+    );
+    let expected: &[&[&str]] = &[&["C"], &[], &[], &[], &["b", "c"], &["3"]];
+    for (outcome, expected) in analysis.jobs.iter().zip(expected) {
+        assert!(outcome.failure.is_none(), "{outcome:?}");
+        assert_eq!(outcome.values, *expected, "{outcome:?}");
+    }
+    assert_eq!(analysis.jobs[6].failure.as_ref().unwrap().kind, "parse");
+    assert_eq!(
+        analysis.jobs[7].failure.as_ref().unwrap().kind,
+        "unsupported"
+    );
+    assert_eq!(analysis.jobs[8].failure.as_ref().unwrap().kind, "parse");
+}
+
+#[test]
+fn xpath_recursive_html_and_all_text_terminals_use_only_the_current_selection() {
+    let analysis = analyze(
+        "<li>A<b>B</b>C</li>",
+        &[
+            job("inner", "//li//html()", JobOutput::TextList),
+            job("outer", "//li//outerHtml()", JobOutput::TextList),
+            job("all", "//li//allText()", JobOutput::TextList),
+        ],
+    );
+    assert_eq!(analysis.jobs[0].values, ["A<b>B</b>C"]);
+    assert_eq!(analysis.jobs[1].values, ["<li>A<b>B</b>C</li>"]);
+    assert_eq!(analysis.jobs[2].values, ["ABC"]);
+}
+
+#[test]
+fn xpath_limits_input_scans_even_when_the_output_is_small() {
+    let html = format!(
+        "<p class='{0}' data-value='{0}'>{1}X</p>",
+        "a".repeat(1_000_000),
+        " ".repeat(1_000_000)
+    );
+    let analysis = analyze(
+        &html,
+        &[
+            job(
+                "compare",
+                "//p[contains(@data-value,'z')]/text()",
+                JobOutput::TextList,
+            ),
+            job("text", "//p/text()", JobOutput::TextList),
+            job("all", "//p/allText()", JobOutput::TextList),
+            job("dotted", "//p.missing", JobOutput::TextList),
+            job("count", "@XPath:count(//p)", JobOutput::TextList),
+        ],
+    );
+    for outcome in &analysis.jobs[..4] {
+        assert_eq!(
+            outcome.failure.as_ref().map(|f| f.kind.as_str()),
+            Some("runtime"),
+            "{outcome:?}"
+        );
+        assert!(outcome.values.is_empty());
+    }
+    assert_eq!(analysis.jobs[4].values, ["1"]);
+}
+
+#[test]
+fn xpath_budget_counts_repeated_attribute_lookups_even_when_class_is_missing() {
+    let attrs = (0..1_100).map(|i| format!(" a{i}=''")).collect::<String>();
+    let html = format!("<p{attrs}>X</p>");
+    let rule = ["//p.missing"; 950].join("||");
+    let analysis = analyze(&html, &[job("class-lookups", &rule, JobOutput::TextList)]);
+    let outcome = &analysis.jobs[0];
+    assert_eq!(
+        outcome.failure.as_ref().map(|f| f.kind.as_str()),
+        Some("runtime"),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn xpath_html_indent_caps_padding_at_thirty_spaces() {
+    let html = format!("{}x{}", "<div>".repeat(35), "</div>".repeat(35));
+    let analysis = analyze(
+        &html,
+        &[job(
+            "outer",
+            "@XPath:/body/div/outerHtml()",
+            JobOutput::TextList,
+        )],
+    );
+    let serialized = &analysis.jobs[0].values[0];
+    assert!(
+        serialized
+            .lines()
+            .any(|line| line.starts_with(&" ".repeat(30)))
+    );
+    assert!(
+        !serialized
+            .lines()
+            .any(|line| line.starts_with(&" ".repeat(31)))
+    );
 }
 
 const PAGE: &str = "<ul><li id='a'> A <b>B</b> C </li><li id='b'>D</li><i>other</i>\

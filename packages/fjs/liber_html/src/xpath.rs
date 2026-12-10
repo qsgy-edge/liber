@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::dom::{Dom, NodeId, NodeKind, normalise_whitespace};
+use crate::dom::{Dom, NodeId, NodeKind, is_block, java_trim, normalise_whitespace};
 use crate::{rule::RuleError, selector, serialize};
 
 pub(crate) enum Matches {
@@ -79,8 +79,20 @@ impl Budget {
         node: NodeId,
         render: impl FnOnce() -> String,
     ) -> Result<String, RuleError> {
-        for _ in subtree(dom, node) {
-            self.spend_visits(1)?;
+        for child in subtree(dom, node) {
+            let bytes = match dom.kind(child) {
+                NodeKind::Text { text } | NodeKind::Data { text } | NodeKind::Comment { text } => {
+                    text.len()
+                }
+                _ => 0,
+            };
+            self.spend_visits(bytes.saturating_add(1))?;
+            if dom.element_name(child).is_some_and(is_block) {
+                // Element.text() checks the next sibling of each block.
+                if let Some(parent) = dom.parent(child) {
+                    self.spend_visits(dom.children(parent).len())?;
+                }
+            }
         }
         self.spend_bytes(0)?;
         let value = render();
@@ -101,7 +113,7 @@ fn malformed(expression: &str) -> RuleError {
     RuleError::parse(format!("无效的 XPath 表达式：{expression}"))
 }
 
-fn name(text: &str) -> bool {
+fn is_xpath_name(text: &str) -> bool {
     let mut chars = text.chars();
     matches!(chars.next(), Some(c) if c == '_' || c.is_alphabetic())
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
@@ -126,7 +138,7 @@ fn split_top(expression: &str, separator: char) -> Result<Vec<&str>, RuleError> 
             '(' => delimiters.push(')'),
             ']' | ')' if delimiters.pop() != Some(c) => return Err(malformed(expression)),
             c if c == separator && delimiters.is_empty() => {
-                parts.push(expression[start..index].trim());
+                parts.push(&expression[start..index]);
                 start = index + c.len_utf8();
             }
             _ => {}
@@ -135,7 +147,7 @@ fn split_top(expression: &str, separator: char) -> Result<Vec<&str>, RuleError> 
     if quote.is_some() || !delimiters.is_empty() {
         return Err(malformed(expression));
     }
-    parts.push(expression[start..].trim());
+    parts.push(&expression[start..]);
     Ok(parts)
 }
 
@@ -167,7 +179,8 @@ enum Position {
 enum Predicate<'a> {
     Position(Position),
     Attribute(&'a str),
-    Equal(&'a str, &'a str, bool),
+    Equal(&'a str, &'a str),
+    NotEqual(&'a str, &'a str),
     Contains(&'a str, &'a str),
     StartsWith(&'a str, &'a str),
 }
@@ -177,7 +190,7 @@ fn attribute(expression: &str) -> Option<&str> {
         .trim()
         .strip_prefix('@')
         .map(str::trim)
-        .filter(|key| name(key))
+        .filter(|key| is_xpath_name(key))
 }
 
 fn literal(expression: &str) -> Option<&str> {
@@ -190,23 +203,61 @@ fn literal(expression: &str) -> Option<&str> {
     (!value.contains(quote)).then_some(value)
 }
 
+fn call_tail<'a>(expression: &'a str, name: &str) -> Option<&'a str> {
+    expression
+        .strip_prefix(name)?
+        .trim_start()
+        .strip_prefix('(')
+}
+
+fn empty_call_tail<'a>(expression: &'a str, name: &str) -> Option<&'a str> {
+    call_tail(expression, name)?.trim_start().strip_prefix(')')
+}
+
+fn integer_index(expression: &str) -> Result<Option<i64>, RuleError> {
+    let expression = expression.trim();
+    if expression.is_empty() || expression.starts_with('+') {
+        return Err(malformed(expression));
+    }
+    let (digits, negative) = match expression.strip_prefix('-') {
+        Some(digits) => (digits.trim_start(), true),
+        None => (expression, false),
+    };
+    if digits.is_empty() {
+        return Err(malformed(expression));
+    }
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let value = if negative {
+        format!("-{digits}").parse()
+    } else {
+        digits.parse()
+    };
+    value
+        .map(Some)
+        .map_err(|_| RuleError::runtime("XPath 位置超出整数范围"))
+}
+
 fn predicate(expression: &str) -> Result<Predicate<'_>, RuleError> {
     let expression = expression.trim();
-    if let Ok(index) = expression.parse::<i64>() {
+    if let Some(index) = integer_index(expression)? {
         return Ok(Predicate::Position(Position::Index(index)));
     }
-    if expression == "last()" {
+    if empty_call_tail(expression, "last").is_some_and(str::is_empty) {
         return Ok(Predicate::Position(Position::Last));
     }
     if let Some(key) = attribute(expression) {
         return Ok(Predicate::Attribute(key));
     }
     for function in ["contains", "starts-with"] {
-        if let Some(args) = expression
-            .strip_prefix(function)
-            .and_then(|rest| rest.trim_start().strip_prefix('(')?.strip_suffix(')'))
+        if let Some(args) = call_tail(expression, function).and_then(|rest| rest.strip_suffix(')'))
         {
-            if let [key, value] = split_top(args, ',')?.as_slice() {
+            let args = split_top(args, ',').map_err(|_| unsupported(expression))?;
+            if args.len() > 1 && args.iter().any(|arg| arg.trim().is_empty()) {
+                return Err(malformed(expression));
+            }
+            if let [key, value] = args.as_slice() {
                 if let (Some(key), Some(value)) = (attribute(key), literal(value)) {
                     return Ok(if function == "contains" {
                         Predicate::Contains(key, value)
@@ -220,9 +271,19 @@ fn predicate(expression: &str) -> Result<Predicate<'_>, RuleError> {
     }
     if let [left, right] = split_top(expression, '=')?.as_slice() {
         let unequal = left.ends_with('!');
+        if !unequal && left.trim_end().ends_with('!') {
+            return Err(malformed(expression));
+        }
         let left = left.strip_suffix('!').unwrap_or(left);
+        if left.trim().is_empty() || right.trim().is_empty() {
+            return Err(malformed(expression));
+        }
         if let (Some(key), Some(value)) = (attribute(left), literal(right)) {
-            return Ok(Predicate::Equal(key, value, unequal));
+            return Ok(if unequal {
+                Predicate::NotEqual(key, value)
+            } else {
+                Predicate::Equal(key, value)
+            });
         }
     }
     Err(unsupported(expression))
@@ -234,10 +295,10 @@ fn element_step(step: &str) -> Result<(&str, Vec<Predicate<'_>>), RuleError> {
         .map_or((step, ""), |i| (&step[..i], &step[i..]));
     let tag = tag.trim();
     // JsoupXpath's lexer reserves the lowercase `html` token for html().
-    if tag == "html" {
+    if tag.is_empty() || tag == "html" {
         return Err(malformed(step));
     }
-    if tag != "*" && tag != "." && !name(tag) {
+    if tag != "*" && tag != "." && !is_xpath_name(tag) {
         return Err(unsupported(step));
     }
     let mut predicates = Vec::new();
@@ -306,10 +367,7 @@ fn filter_position(dom: &Dom, nodes: &mut Vec<NodeId>, position: Position) {
             let total = (after - before) as i64;
             match position {
                 Position::Last => total,
-                Position::Index(index) => {
-                    let index = total + index + 1;
-                    if index < 0 { 1 } else { index }
-                }
+                Position::Index(index) => resolve_index(index, total),
             }
         } else {
             match position {
@@ -329,14 +387,39 @@ fn java_blank(value: &str) -> bool {
     })
 }
 
-fn matches_text_index(index: i64, ordinal: i64, total: i64) -> bool {
-    let index = if index < 0 {
-        let from_end = total + index + 1;
-        if from_end < 0 { 1 } else { from_end }
-    } else {
-        index
+fn resolve_index(index: i64, total: i64) -> i64 {
+    if index >= 0 {
+        return index;
+    }
+    let from_end = total + index + 1;
+    if from_end < 0 { 1 } else { from_end }
+}
+
+fn matches_attribute(
+    dom: &Dom,
+    node: NodeId,
+    predicate: &Predicate<'_>,
+    budget: &mut Budget,
+) -> Result<bool, RuleError> {
+    let (key, expected) = match *predicate {
+        Predicate::Attribute(key) => (key, ""),
+        Predicate::Equal(key, expected)
+        | Predicate::NotEqual(key, expected)
+        | Predicate::Contains(key, expected)
+        | Predicate::StartsWith(key, expected) => (key, expected),
+        Predicate::Position(_) => unreachable!(),
     };
-    index == ordinal
+    budget.spend_visits(dom.attributes(node).len())?;
+    let actual = dom.attr(node, key).unwrap_or("");
+    budget.spend_visits(actual.len().saturating_add(expected.len()))?;
+    Ok(match predicate {
+        Predicate::Attribute(_) => !java_blank(actual),
+        Predicate::Equal(..) => actual == expected,
+        Predicate::NotEqual(..) => actual != expected,
+        Predicate::Contains(..) => java_trim(actual).contains(java_trim(expected)),
+        Predicate::StartsWith(..) => java_trim(actual).starts_with(java_trim(expected)),
+        Predicate::Position(_) => unreachable!(),
+    })
 }
 
 fn text_values(
@@ -349,12 +432,9 @@ fn text_values(
     let mut values = Vec::new();
     for node in nodes {
         if !recursive && dom.is_tag(node, "script") {
-            if predicates
-                .iter()
-                .all(|&index| matches_text_index(index, 1, 1))
-            {
+            if predicates.iter().all(|&index| resolve_index(index, 1) == 1) {
                 values.push(budget.render(dom, node, || {
-                    normalise_whitespace(&dom.data(node)).trim().to_owned()
+                    java_trim(&normalise_whitespace(&dom.data(node))).to_owned()
                 })?);
             }
             continue;
@@ -376,13 +456,15 @@ fn text_values(
             }
         }
         budget.spend_visits(texts.len().saturating_mul(predicates.len()))?;
+        // Filtering pseudo text elements keeps their original index and total.
         for (parent, ordinal, text) in texts {
             if predicates
                 .iter()
-                .all(|&index| matches_text_index(index, ordinal, lengths[&parent]))
+                .all(|&index| resolve_index(index, lengths[&parent]) == ordinal)
             {
+                budget.spend_visits(text.len())?;
                 let value = normalise_whitespace(text);
-                values.push(budget.copy(value.trim())?);
+                values.push(budget.copy(java_trim(&value))?);
             }
         }
     }
@@ -396,9 +478,10 @@ fn select_path(
     budget: &mut Budget,
 ) -> Result<Matches, RuleError> {
     let mut nodes = roots(dom, context);
+    let path = path.trim();
     let path = path.strip_prefix('/').unwrap_or(path);
     let steps = split_top(path, '/')?;
-    let mut steps = steps.iter().copied().peekable();
+    let mut steps = steps.iter().map(|step| step.trim()).peekable();
     while let Some(mut step) = steps.next() {
         let recursive = step.is_empty();
         if recursive {
@@ -409,6 +492,9 @@ fn select_path(
         }
         let terminal = steps.peek().is_none();
         budget.spend_visits(nodes.len())?;
+        if step == "@" {
+            return Err(malformed(step));
+        }
         if let Some(key) = attribute(step) {
             if !terminal {
                 return Err(unsupported(path));
@@ -421,6 +507,11 @@ fn select_path(
                         values.push(budget.copy(value)?);
                     }
                 }
+            } else if let [node] = nodes.as_slice() {
+                // XpathProcessor emits a scalar only for one direct context.
+                let value = dom.attr(*node, key).unwrap_or("");
+                budget.spend_visits(value.len())?;
+                values.push(budget.copy(java_trim(value))?);
             } else {
                 for node in nodes {
                     values.push(budget.copy(dom.attr(node, key).unwrap_or(""))?);
@@ -428,14 +519,14 @@ fn select_path(
             }
             return Ok(Matches::Values(values));
         }
-        if let Some(mut tail) = step.strip_prefix("text()") {
+        if let Some(mut tail) = empty_call_tail(step, "text") {
             if !terminal {
                 return Err(unsupported(path));
             }
             let mut predicates = Vec::new();
             while let Some(body) = tail.trim_start().strip_prefix('[') {
                 let (index, rest) = body.split_once(']').ok_or_else(|| malformed(step))?;
-                predicates.push(index.trim().parse().map_err(|_| unsupported(step))?);
+                predicates.push(integer_index(index)?.ok_or_else(|| unsupported(step))?);
                 tail = rest;
             }
             if !tail.trim().is_empty() {
@@ -449,21 +540,25 @@ fn select_path(
                 budget,
             )?));
         }
-        if matches!(step, "allText()" | "html()" | "outerHtml()") {
+        if let Some(terminal_name) = ["allText", "html", "outerHtml"]
+            .into_iter()
+            .find(|name| empty_call_tail(step, name).is_some_and(str::is_empty))
+        {
+            // These 2.5.3 node tests use Scope.context() even after `//`.
             if !terminal {
                 return Err(unsupported(path));
             }
             let values = nodes
                 .into_iter()
-                .map(|node| match step {
-                    "allText()" => budget.render(dom, node, || {
+                .map(|node| match terminal_name {
+                    "allText" => budget.render(dom, node, || {
                         if dom.is_tag(node, "script") {
                             dom.data(node)
                         } else {
                             dom.text(node)
                         }
                     }),
-                    _ => budget.render_html(dom, node, step == "html()"),
+                    _ => budget.render_html(dom, node, terminal_name == "html"),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Matches::Values(values));
@@ -477,6 +572,7 @@ fn select_path(
             // JsoupXpath sends recursive name tests to Elements.select(tag),
             // so a dotted name is a CSS class test here, but literal for `/`.
             let evaluator = selector::parse(tag).map_err(|_| unsupported(step))?;
+            let class_tests = tag.bytes().filter(|&byte| byte == b'.').count();
             let mut seen = HashSet::new();
             let mut pending: Vec<_> = nodes.into_iter().rev().collect();
             nodes = Vec::new();
@@ -484,6 +580,12 @@ fn select_path(
                 budget.spend_visits(1)?;
                 if !seen.insert(node) {
                     continue;
+                }
+                if class_tests != 0 {
+                    let attrs = dom.attributes(node).len();
+                    // One lookup here, then up to one lookup per CSS class test.
+                    budget.spend_visits(attrs.saturating_mul(class_tests + 1))?;
+                    budget.spend_visits(dom.class_attr(node).len().saturating_mul(class_tests))?;
                 }
                 if evaluator.matches(dom, node, node) {
                     nodes.push(node);
@@ -510,7 +612,6 @@ fn select_path(
         }
         for predicate in predicates {
             budget.spend_visits(nodes.len())?;
-            let value = |node, key| dom.attr(node, key).unwrap_or("");
             match predicate {
                 Predicate::Position(position) => {
                     if matches!(position, Position::Last | Position::Index(i64::MIN..=-1)) {
@@ -518,15 +619,14 @@ fn select_path(
                     }
                     filter_position(dom, &mut nodes, position);
                 }
-                Predicate::Attribute(key) => nodes.retain(|&node| !java_blank(value(node, key))),
-                Predicate::Equal(key, expected, unequal) => {
-                    nodes.retain(|&node| (value(node, key) == expected) != unequal);
-                }
-                Predicate::Contains(key, expected) => {
-                    nodes.retain(|&node| value(node, key).contains(expected))
-                }
-                Predicate::StartsWith(key, expected) => {
-                    nodes.retain(|&node| value(node, key).starts_with(expected))
+                predicate => {
+                    let mut matched = Vec::new();
+                    for node in nodes {
+                        if matches_attribute(dom, node, &predicate, budget)? {
+                            matched.push(node);
+                        }
+                    }
+                    nodes = matched;
                 }
             }
         }
@@ -542,11 +642,21 @@ pub(crate) fn select(
 ) -> Result<Matches, RuleError> {
     budget.spend_visits(expression.len())?;
     let expression = expression.trim();
-    if let Some(path) = expression
-        .strip_prefix("count(")
-        .and_then(|body| body.strip_suffix(')'))
+    if expression.ends_with(['+', '='])
+        || expression
+            .strip_suffix('-')
+            .is_some_and(|left| left.trim_end().ends_with(')'))
     {
+        return Err(malformed(expression));
+    }
+    if let Some(path) = call_tail(expression, "count").and_then(|body| body.strip_suffix(')')) {
         if split_top(expression, '|')?.len() == 1 {
+            // If removing the outer parens unbalances the argument, this is
+            // a compound expression (e.g. count(...)+count(...)).
+            split_top(path, '|').map_err(|_| unsupported(expression))?;
+            if path.trim().is_empty() {
+                return Err(unsupported(expression));
+            }
             let Matches::Elements(nodes) = select_union(dom, context, path.trim(), budget)? else {
                 return Err(unsupported(expression));
             };

@@ -454,7 +454,7 @@ class RuleField {
       if (!allowPut) {
         throw UnsupportedError('@put: 不能嵌套在另一个 @put: 里：$text');
       }
-      value = await _applyPuts(value, result, context);
+      value = await applyPuts(value, result, context);
     }
     if (!_evalPattern.hasMatch(value)) return value;
     final matches = _evalPattern.allMatches(value).toList();
@@ -514,13 +514,13 @@ class RuleField {
   /// The frozen `splitPutRule` (`AnalyzeRule.kt:404-416`) plus `putRule`
   /// (`:400-404`): each `@put:{json}` entry is a rule evaluated against the
   /// current value and stored as a rule variable.
-  static Future<String> _applyPuts(
+  static Future<String> applyPuts(
     String text,
     Object? result,
     RuleFieldContext context,
   ) async {
     var value = text;
-    final puts = <(String, String)>[];
+    final puts = <String, String>{};
     for (final match in _putPattern.allMatches(text)) {
       value = value.replaceAll(match[0]!, '');
       final Object? decoded;
@@ -534,10 +534,10 @@ class RuleField {
         if (entry.value is! String) {
           throw FormatException('@put: 的值必须是规则字符串：${entry.key}');
         }
-        puts.add(('${entry.key}', entry.value as String));
+        puts['${entry.key}'] = entry.value as String;
       }
     }
-    for (final (key, rule) in puts) {
+    for (final MapEntry(key: key, value: rule) in puts.entries) {
       // Preserve the existing ban on a nested put in the extraction segment,
       // without resolving/evaluating that rule twice. Script segments retain
       // their own existing substitution boundary.

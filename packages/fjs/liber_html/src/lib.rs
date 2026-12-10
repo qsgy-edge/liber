@@ -186,10 +186,8 @@ pub fn analyze(html: &str, jobs: &[JobSpec]) -> Analysis {
                 let mut failure = None;
                 for node in &context {
                     let extracted = match job.output {
-                        JobOutput::TextList => rule::string_list_with_count(&dom, *node, &job.rule),
-                        JobOutput::TextRaw => rule::string_raw_with_count(&dom, *node, &job.rule)
-                            .map(|(value, matched)| (vec![value], matched)),
-                        _ => rule::string_with_count(&dom, *node, &job.rule)
+                        JobOutput::TextList => rule::string_list_with_html(&dom, *node, &job.rule, Some(html)),
+                        _ => rule::string_with_html(&dom, *node, &job.rule, Some(html), job.output != JobOutput::TextRaw)
                             .map(|(value, matched)| (vec![value], matched)),
                     };
                     match extracted {

@@ -249,7 +249,7 @@ fn indent(accum: &mut HtmlBuffer, depth: usize) {
     if !accum.is_empty() {
         accum.push('\n');
     }
-    for _ in 0..depth {
+    for _ in 0..depth.min(30) {
         if accum.overflow {
             break;
         }

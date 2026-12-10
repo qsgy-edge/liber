@@ -9,6 +9,7 @@ import 'package:liber/source/js_source_runtime.dart';
 import 'package:liber/source/native_library.dart';
 import 'package:liber/source/rule_field.dart';
 import 'package:liber/source/source_host_state.dart';
+import 'package:liber/source/source_url_rules.dart';
 import 'package:pointycastle/export.dart';
 
 /// Runs the extraction corpus against the Rust adapter and, when a frozen
@@ -132,10 +133,10 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
   final golden = goldenPath == null
       ? null
       : jsonDecode(File(goldenPath).readAsStringSync()) as Map<String, dynamic>;
+  final selectedCapture = golden != null && selected
+      ? _validateSelectedCapture(File(goldenPath!), corpus)
+      : null;
   if (golden != null) {
-    if (selected) {
-      _validateSelectedCapture(File(goldenPath!), corpus);
-    }
     _validateGoldenIdentity(golden, corpus);
     final goldenObservations = golden['observations'];
     if (goldenObservations is! List) {
@@ -162,11 +163,14 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
     final observation = <String, Object?>{'id': id, 'rule': rule};
     try {
       if (entry['path'] == 'rule') {
-        observation['value'] = await htmlAdapterRuleFieldValue(
+        final value = await htmlAdapterRuleFieldValue(
           document,
           rule,
           baseUrl: baseUrl,
         );
+        observation['value'] = method == 'getStringUrl'
+            ? _htmlScalarUrl(value, baseUrl)
+            : value;
       } else if (entry['path'] == 'json') {
         final jsonDocument = jsonDecode(document);
         if (method == 'getStringList' || method == 'getStringListUrl') {
@@ -185,9 +189,13 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
         } else if (method == 'getStringUrl') {
           final job = batch.documentText(id, rule);
           await batch.run();
-          observation['value'] = job.hasMatch
-              ? job.value
-              : applyRuleReplacement('', splitRuleFields(rule), label: 'HTML');
+          if (isXPathRule(rule)) {
+            observation['value'] = _htmlScalarUrl(job.value, baseUrl);
+          } else {
+            observation['value'] = job.hasMatch
+                ? job.value
+                : applyRuleReplacement('', splitRuleFields(rule), label: 'HTML');
+          }
         } else if (method == 'getString') {
           final job = batch.documentText(id, rule);
           await batch.run();
@@ -282,6 +290,10 @@ Future<Map<String, Object?>> runHtmlAdapterGate({
         ? 'not-run'
         : (failed ? 'fail' : 'pass'),
     'frozenGolden': goldenPath ?? 'not-run',
+    if (selectedCapture != null) ...{
+      'captureCommit': selectedCapture.captureCommit,
+      'comparatorSha256': selectedCapture.comparatorSha256,
+    },
     'librarySha256': library.existsSync()
         ? _sha256(library.readAsBytesSync())
         : 'unknown',
@@ -485,9 +497,12 @@ void _validateCorpusRows(
 
 /// Admit selected native observations only through the collector's real raw-bundle
 /// verifier. The verifier rechecks the signed installed APK, packaged assets,
-/// current source/reference bindings and every ordered command receipt without
-/// accessing a handset. Historical corpus admission never invokes it.
-void _validateSelectedCapture(File goldenFile, _HtmlCorpus corpus) {
+/// producer/reference bindings and every ordered command receipt without
+/// accessing a handset. The legacy 45-row golden never invokes it.
+({String captureCommit, String comparatorSha256}) _validateSelectedCapture(
+  File goldenFile,
+  _HtmlCorpus corpus,
+) {
   final directory = goldenFile.parent;
   File artifact(String name) {
     final file = File('${directory.path}/$name');
@@ -504,6 +519,7 @@ void _validateSelectedCapture(File goldenFile, _HtmlCorpus corpus) {
   if (!FileSystemEntity.identicalSync(goldenFile.path, observation.path)) {
     throw const FormatException('Selected golden must be raw observation.json');
   }
+  final frozenSource = _selectedFrozenSourcePath();
   final temporary = Directory.systemTemp.createTempSync('liber-html-verify-');
   try {
     final result = Process.runSync('python', [
@@ -515,9 +531,7 @@ void _validateSelectedCapture(File goldenFile, _HtmlCorpus corpus) {
       '--corpus',
       File(corpus.path).absolute.path,
       '--frozen-source',
-      'C:/Users/17945/AppData/Local/liber-evidence/spec133/'
-          'phone-resume-20261020-01a15796/controller/team-baseline-migration-01/'
-          'reference-stage/source',
+      frozenSource,
       '--java-home',
       'C:/Users/17945/.cache/wayfinder/temurin-17/jdk-17.0.20+8',
       '--android-sdk',
@@ -533,12 +547,37 @@ void _validateSelectedCapture(File goldenFile, _HtmlCorpus corpus) {
     final receipt = jsonDecode(
       File('${temporary.path}/verification/manifest.json').readAsStringSync(),
     );
-    if (receipt is! Map || receipt['status'] != 'verified-bundle') {
+    final comparator = _sha256(
+      File('tool/html_adapter_gate.dart').readAsBytesSync(),
+    );
+    if (receipt is! Map ||
+        receipt['status'] != 'verified-bundle' ||
+        receipt['captureCommit'] is! String ||
+        receipt['comparatorSha256'] != comparator) {
       throw const FormatException('Selected raw-bundle verification missing');
     }
+    return (
+      captureCommit: receipt['captureCommit'] as String,
+      comparatorSha256: comparator,
+    );
   } finally {
     temporary.deleteSync(recursive: true);
   }
+}
+
+String _selectedFrozenSourcePath() {
+  final override = Platform.environment['LIBER_SELECTED_REFERENCE_SOURCE'];
+  if (override != null && override.isNotEmpty) return override;
+  const candidates = [
+    'C:/Users/17945/AppData/Local/liber-evidence/spec133/'
+        'phone-resume-20261020-01a15796/controller/team-baseline-migration-01/'
+        'reference-stage/source',
+    'D:/GithubRepositories/Android/legado-a7d37f17',
+  ];
+  for (final path in candidates) {
+    if (Directory(path).existsSync()) return path;
+  }
+  return candidates.first;
 }
 
 /// The new family's frozen record must carry the actual nested `corpus` block
@@ -659,6 +698,12 @@ _Outcome _outcomeOf(Map item, String context) {
 /// The HTML list value: the adapter's per-match `getStringList` answer. The
 /// nonempty URL form is a named product refusal, so only its empty result is
 /// measurable through this product path.
+// The frozen oracle sets baseUrl, but not redirectUrl.
+String _htmlScalarUrl(String value, String baseUrl) {
+  final trimmed = sourceKotlinTrim(value);
+  return trimmed.isEmpty ? baseUrl : trimmed;
+}
+
 List<String> _htmlListValues(List<String> values, String method) {
   if (method == 'getStringListUrl') {
     if (values.isNotEmpty) {
@@ -737,6 +782,7 @@ Future<String> htmlAdapterRuleFieldValue(
       ),
     );
     final field = await RuleField.resolve(valueRule, context, content: value);
+    final xpath = isXPathRule(field.extractionRule);
     final deferTail =
         field.hasValueExtraction &&
         field.scripts.isNotEmpty &&
@@ -744,7 +790,11 @@ Future<String> htmlAdapterRuleFieldValue(
     Object? extracted = value;
     if (field.hasValueExtraction) {
       final batch = HtmlRuleBatch('$value');
-      if (deferTail) {
+      if (deferTail && xpath) {
+        final job = batch.documentTextRaw('value', field.extractionRule!);
+        await batch.run();
+        extracted = job.value;
+      } else if (deferTail) {
         final fields = splitRuleFields(field.extractionRule!);
         final job = batch.documentTextList('value', fields.rule);
         await batch.run();

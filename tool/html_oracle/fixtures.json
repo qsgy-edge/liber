@@ -12,7 +12,9 @@
     "entity": "<div id=\"code\">A&amp;amp;B</div>",
     "search": "<div class=\"container\"><div class=\"item\"><div class=\"itemtxt\"><h3><a href=\"/book/1\">书一</a></h3><p class=\"author\">作者：甲</p><span class=\"kind\">玄幻</span></div></div><div class=\"item\"><div class=\"itemtxt\"><h3><a href=\"/book/2\">书二</a></h3><p class=\"author\">作者：乙</p><span class=\"kind\">都市</span></div></div></div>",
     "json": "{\"name\":\"A\"}",
-    "xpath": "<ul><li id='a'> A <b>B</b> C </li><li id='b'>D</li><i>other</i><li id='c'></li></ul><section><li id='d'>E</li></section><script>a > b</script>"
+    "xpath": "<ul><li id='a'> A <b>B</b> C </li><li id='b'>D</li><i>other</i><li id='c'></li></ul><section><li id='d'>E</li></section><script>a > b</script>",
+    "xpath-edges": "<a class='cover' id='link' href=' /x '></a><a id='quoted' href='@XPath:'></a><div id=a><div id=b></div></div><div id=c></div><p>&emsp;X&emsp;</p><b>x</b>",
+    "xpath-lines": "<P>x\n&amp;amp;</P>"
   },
   "baseUrl": "http://fixture.test",
   "cases": [
@@ -394,6 +396,259 @@
       "document": "xpath",
       "rule": "@XPath:count(//li)",
       "expected": "4"
+    },
+    {
+      "id": "xpath-wildcard",
+      "document": "xpath",
+      "rule": "//*[@id]/@id",
+      "method": "getStringList",
+      "expected": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "xpath-self",
+      "document": "xpath",
+      "rule": "//li[@id='a']/./@id",
+      "expected": "a"
+    },
+    {
+      "id": "xpath-recursive-attribute",
+      "document": "xpath",
+      "rule": "//@id",
+      "method": "getStringList",
+      "expected": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "xpath-attribute-not-equal",
+      "document": "xpath",
+      "rule": "//li[@id!='a']/@id",
+      "method": "getStringList",
+      "expected": [
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "xpath-last",
+      "document": "xpath",
+      "rule": "//li[last ()]/@id",
+      "method": "getStringList",
+      "expected": [
+        "c",
+        "d"
+      ]
+    },
+    {
+      "id": "xpath-text-index",
+      "document": "xpath",
+      "rule": "//li/text( )[2]",
+      "method": "getStringList",
+      "expected": [
+        "C"
+      ]
+    },
+    {
+      "id": "xpath-text-index-chain",
+      "document": "xpath",
+      "rule": "//li/text()[2][1]",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "xpath-script-data",
+      "document": "xpath",
+      "rule": "//script/text()",
+      "expected": "a > b"
+    },
+    {
+      "id": "xpath-recursive-html",
+      "document": "xpath",
+      "rule": "//li[@id='a']//html()",
+      "expected": "A <b>B</b> C"
+    },
+    {
+      "id": "xpath-recursive-outer",
+      "document": "xpath",
+      "rule": "//li[@id='a']//outerHtml()",
+      "expected": "<li id=\"a\">A <b>B</b> C</li>"
+    },
+    {
+      "id": "xpath-recursive-all",
+      "document": "xpath",
+      "rule": "//li[@id='a']//allText()",
+      "expected": "A B C"
+    },
+    {
+      "id": "xpath-and",
+      "document": "xpath",
+      "rule": "//li[@id='b']/@id&&//li[@id='a']/@id",
+      "expected": "b\na"
+    },
+    {
+      "id": "xpath-interleave",
+      "document": "xpath",
+      "rule": "//ul/li/@id%%//section/li/@id",
+      "method": "getStringList",
+      "expected": [
+        "a",
+        "d",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "id": "xpath-starts-with",
+      "document": "xpath-edges",
+      "rule": "//a[starts-with(@href,' /x ')]/@id",
+      "expected": "link"
+    },
+    {
+      "id": "xpath-contains",
+      "document": "xpath-edges",
+      "rule": "//a[contains(@href,' /x ')]/@id",
+      "expected": "link"
+    },
+    {
+      "id": "xpath-scalar-attr-trim",
+      "document": "xpath-edges",
+      "rule": "//a[@id='link']/@href",
+      "expected": "/x"
+    },
+    {
+      "id": "xpath-attr-list-raw",
+      "document": "xpath-edges",
+      "rule": "//a/@href",
+      "method": "getStringList",
+      "expected": [
+        " /x ",
+        "@XPath:"
+      ]
+    },
+    {
+      "id": "xpath-quoted-mode",
+      "document": "xpath-edges",
+      "rule": "//a[@href='@XPath:']/@id",
+      "expected": "quoted"
+    },
+    {
+      "id": "xpath-dotted-name",
+      "document": "xpath-edges",
+      "rule": "//a.cover/@id",
+      "expected": "link"
+    },
+    {
+      "id": "xpath-nested-last",
+      "document": "xpath-edges",
+      "rule": "//div[last()]/@id",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "xpath-nested-negative",
+      "document": "xpath-edges",
+      "rule": "//div[-1]/@id",
+      "method": "getStringList",
+      "expected": []
+    },
+    {
+      "id": "xpath-nested-penultimate",
+      "document": "xpath-edges",
+      "rule": "//div[- 2]/@id",
+      "method": "getStringList",
+      "expected": [
+        "b",
+        "c"
+      ]
+    },
+    {
+      "id": "xpath-text-java-trim",
+      "document": "xpath-edges",
+      "rule": "//p/text()",
+      "expected": " X "
+    },
+    {
+      "id": "xpath-all-text-java-trim",
+      "document": "xpath-edges",
+      "rule": "//p/allText()",
+      "expected": " X "
+    },
+    {
+      "id": "xpath-empty-pattern-scalar",
+      "document": "xpath-edges",
+      "rule": "//b/text()####Y",
+      "expected": "x"
+    },
+    {
+      "id": "xpath-empty-pattern-list",
+      "document": "xpath-edges",
+      "rule": "//b/text()####Y",
+      "method": "getStringList",
+      "expected": [
+        "x"
+      ]
+    },
+    {
+      "id": "xpath-replacement-only",
+      "document": "entity",
+      "rule": "@XPath:##amp##X",
+      "expected": "<div id=\"code\">A&X;X;B</div>"
+    },
+    {
+      "id": "xpath-replacement-only-list",
+      "document": "xpath-lines",
+      "rule": "@XPath:##x##Y",
+      "method": "getStringList",
+      "expected": [
+        "<P>Y",
+        "&amp;amp;</P>"
+      ]
+    },
+    {
+      "id": "xpath-empty-pattern-only-list",
+      "document": "xpath-lines",
+      "rule": "@XPath:####Y",
+      "method": "getStringList",
+      "expected": ["<P>x", "&amp;amp;</P>"]
+    },
+    {
+      "id": "xpath-url-replacement",
+      "document": "xpath",
+      "rule": "//missing/text()##^$## /fallback?x=&copy; ",
+      "method": "getStringUrl",
+      "expected": "/fallback?x=©"
+    },
+    {
+      "id": "xpath-empty-url-uses-base",
+      "document": "xpath",
+      "rule": "//missing/text()",
+      "method": "getStringUrl",
+      "expected": "http://fixture.test"
+    },
+    {
+      "id": "xpath-scripted-url-uses-base",
+      "document": "xpath",
+      "rule": "//missing/text()@js:''",
+      "method": "getStringUrl",
+      "path": "rule",
+      "expected": "http://fixture.test"
+    },
+    {
+      "id": "xpath-scripted-scalar",
+      "document": "xpath",
+      "rule": "//missing/text()##^$##&amp;amp;@js:'['+result+']'",
+      "method": "getString",
+      "path": "rule",
+      "expected": "[&amp;]"
     }
   ]
 }

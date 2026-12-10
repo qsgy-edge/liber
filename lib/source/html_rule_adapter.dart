@@ -2,6 +2,12 @@ import 'package:fjs/fjs.dart';
 
 import 'native_library.dart';
 
+/// Whether a resolved HTML extraction takes the JsoupXpath scalar/list path.
+bool isXPathRule(String? extraction) {
+  final rule = extraction?.trimLeft() ?? '';
+  return rule.startsWith('/') || rule.toLowerCase().startsWith('@xpath:');
+}
+
 /// One fetched page plus every rule of one pipeline stage, evaluated together.
 ///
 /// The frozen reader parses a page once and evaluates each rule against that

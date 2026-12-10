@@ -225,7 +225,7 @@ impl Dom {
     pub fn text(&self, id: NodeId) -> String {
         let mut accum = String::new();
         self.text_accum(id, &mut accum);
-        accum.trim().to_string()
+        java_trim(&accum).to_owned()
     }
 
     fn text_accum(&self, id: NodeId, accum: &mut String) {
@@ -421,6 +421,11 @@ pub fn append_normalised_whitespace(accum: &mut String, value: &str, strip_leadi
             reached_non_white = true;
         }
     }
+}
+
+/// Java `String.trim()` (used by jsoup and JsoupXpath scalar conversions).
+pub(crate) fn java_trim(value: &str) -> &str {
+    value.trim_matches(|ch| ch <= ' ')
 }
 
 /// jsoup `StringUtil.normaliseWhitespace`.

@@ -144,14 +144,54 @@ def source_binding(root, source, fixture):
     return hashes, lf, refs
 
 
-def run_checked(command):
-    result = subprocess.run([str(x) for x in command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+def run_checked(command, *, env=None):
+    result = subprocess.run([str(x) for x in command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=env)
     if result.returncode:
         raise ValueError('command failed: ' + str(command) + '\n' + result.stderr.decode(errors='replace'))
     return result.stdout
 
 
-def preflight(apk, corpus, source, sdk, java, evidence=None):
+def capture_revision(root, raw_hashes, lf_hashes):
+    """Bind the signed source set to one reachable, unmodified Git tree."""
+    # Resolve HEAD and its parents in this checkout, not any repository or
+    # synthetic parent relation supplied by the caller's Git environment.
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')}
+    env['GIT_GRAFT_FILE'] = os.devnull
+
+    def git(*args):
+        return run_checked(['git', '--no-replace-objects', '-C', root, *args], env=env)
+
+    if (not isinstance(raw_hashes, dict) or set(raw_hashes) != set(SOURCES)
+            or not isinstance(lf_hashes, dict) or set(lf_hashes) != set(SOURCES)):
+        raise ValueError('packaged selected source set differs')
+    head = git('rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    history = git('rev-list', '--full-history', '--topo-order', head, '--', *SOURCES).decode().splitlines()
+    blob_hashes = {}
+    for revision in dict.fromkeys([head, *history]):
+        blobs = {}
+        for entry in git('ls-tree', '-z', revision, '--', *SOURCES).split(b'\0'):
+            if not entry:
+                continue
+            meta, path = entry.split(b'\t', 1)
+            mode, kind, oid = meta.decode().split()
+            if mode in ('100644', '100755') and kind == 'blob':
+                blobs[path.decode()] = oid
+        if set(blobs) != set(SOURCES):
+            continue
+        for path in SOURCES:
+            oid = blobs[path]
+            if oid not in blob_hashes:
+                lf = git('cat-file', 'blob', oid).replace(b'\r\n', b'\n')
+                blob_hashes[oid] = digest(lf), digest(lf.replace(b'\n', b'\r\n'))
+            lf, crlf = blob_hashes[oid]
+            if lf != lf_hashes[path] or raw_hashes[path] not in (lf, crlf):
+                break
+        else:
+            return revision
+    raise ValueError('packaged selected sources do not match a HEAD ancestor')
+
+
+def preflight(apk, corpus, source, sdk, java, evidence=None, *, verify_history=False):
     receipts = []
     def inspect(name, command):
         output = run_checked(command)
@@ -189,7 +229,12 @@ def preflight(apk, corpus, source, sdk, java, evidence=None):
     expected = {'baselineCommit': BASELINE, 'corpusAssetSha256': digest(data), 'corpusSha256Lf': digest(data.replace(b'\r\n', b'\n')),
                 'sourceHashes': hashes, 'sourceHashesLf': lf, 'referenceHashes': refs, 'dexSha256': digest(dex)}
     if provenance != expected:
-        raise ValueError('packaged selected provenance differs')
+        # Off-device verification may use historical producer sources, never a
+        # different corpus, DEX, reference, or provenance envelope.
+        if (not verify_history or not isinstance(provenance, dict)
+                or provenance != {**expected, 'sourceHashes': provenance.get('sourceHashes'),
+                                  'sourceHashesLf': provenance.get('sourceHashesLf')}):
+            raise ValueError('packaged selected provenance differs')
     tools = sdk / 'build-tools/35.0.1'
     with tempfile.TemporaryDirectory(prefix='liber-html-dex-') as temporary:
         dex_path = Path(temporary) / 'classes.dex'
@@ -205,8 +250,10 @@ def preflight(apk, corpus, source, sdk, java, evidence=None):
         raise ValueError('selected signer differs')
     if evidence is not None:
         (evidence / 'preflight-commands.json').write_text(json.dumps(receipts, indent=2) + '\n', encoding='utf-8')
-    return {'corpusSha256': digest(data), 'corpusBytes': len(data), 'harnessApkSha256': file_hash(apk), 'provenanceSha256': digest(provenance_bytes),
-            'dexSha256': digest(dex), 'provenance': provenance}
+    binding = {'corpusSha256': digest(data), 'corpusBytes': len(data), 'harnessApkSha256': file_hash(apk), 'provenanceSha256': digest(provenance_bytes),
+               'dexSha256': digest(dex), 'provenance': provenance}
+    revision = capture_revision(root, provenance['sourceHashes'], provenance['sourceHashesLf']) if verify_history else None
+    return binding, revision
 
 
 def validate_observation(fixture, report, binding):
@@ -422,15 +469,18 @@ def main():
         return run(name, ['adb', '-s', args.serial, *command])
 
     try:
-        binding = preflight(args.apk, args.corpus, args.frozen_source, args.android_sdk, args.java_home, args.output)
-        manifest['preflight'] = binding
         if args.preflight_only and args.verify_bundle is not None:
             raise ValueError('choose preflight or bundle verification')
+        binding, revision = preflight(args.apk, args.corpus, args.frozen_source, args.android_sdk, args.java_home,
+                                      args.output, verify_history=args.verify_bundle is not None)
+        manifest['preflight'] = binding
         if args.preflight_only:
             manifest['status'] = 'preflight-only'
             return 0
         if args.verify_bundle is not None:
             verify_bundle(args.verify_bundle, strict_json(args.corpus.read_bytes()), binding)
+            manifest['captureCommit'] = revision
+            manifest['comparatorSha256'] = file_hash(Path(__file__).resolve().parents[2] / 'tool/html_adapter_gate.dart')
             manifest['status'] = 'verified-bundle'
             return 0
         if args.serial != '5615f742':
