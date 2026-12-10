@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fjs/fjs.dart';
 
@@ -9,6 +10,7 @@ import '../local/text_engine.dart';
 import 'book_source_webview_adapter.dart';
 import 'http_source_transport.dart' show sourceDefaultUserAgent;
 import 'native_library.dart';
+import 'source_font_cache.dart';
 import 'source_host_dispatcher.dart';
 import 'source_host_state.dart';
 import 'source_http_uri.dart';
@@ -760,6 +762,8 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     final unsubscribe = cancellation?.listen(token.cancel);
     final host = dispatcher?.forExecution(token);
     final pending = <BigInt, Future<void>>{};
+    final executionFonts = <String, SourceFontHandle>{};
+    var nextUncachedFontId = 0;
     SourceScriptError? hostFailure;
     Object? closeError;
     JsEngine? engine;
@@ -890,6 +894,17 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
             );
           } else if (method == 'convert') {
             answer = _handleConvert(payload);
+          } else if (method == 'font') {
+            answer = await _handleFont(
+              host,
+              payload,
+              request.id,
+              input,
+              sourceRef,
+              token,
+              executionFonts,
+              () => ++nextUncachedFontId,
+            );
           } else if (method == 'rule') {
             answer = await _handleRule(payload, request.id, input, token);
           } else if (method == 'dom') {
@@ -1082,6 +1097,10 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
           session?.starts.remove(executionId);
           session?.cancels.remove(executionId);
         }
+        for (final handle in executionFonts.values) {
+          handle.release();
+        }
+        executionFonts.clear();
         provenance?.clear();
         release?.complete();
         _active--;
@@ -1526,6 +1545,428 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
         );
     }
   }
+
+  /// Frozen `JsExtensions.queryTTF`, `queryBase64TTF`, `replaceFont`, and the
+  /// five `QueryTTF` outline query methods (`JsExtensions.kt:1052-1160`,
+  /// `QueryTTF.java:913-1054`).
+  ///
+  /// URL downloads reuse `_shapeAnalyzeUrlRequest` and `SourceHostDispatcher`
+  /// in pure-bytes mode (`readBytes: true, decodeBody: false`). Parsed fonts
+  /// stay in `hostState.fontCache` (per source, strictly in memory) and in the
+  /// current execution's `executionFonts` map so active JS handles survive
+  /// mid-execution cache eviction without leaking across executions or sources.
+  Future<Object?> _handleFont(
+    SourceHostDispatcher? host,
+    Object? payload,
+    BigInt requestId,
+    Map<String, Object?> input,
+    String sourceRef,
+    SourceCancellation token,
+    Map<String, SourceFontHandle> executionFonts,
+    int Function() nextUncachedId,
+  ) async {
+    if (payload is! Map) {
+      throw const SourceScriptError('host-input', 'invalid font call');
+    }
+    switch (payload['op']) {
+      case 'query':
+        final useCache = payload['useCache'] != false;
+        final kind = payload['kind'];
+        final generation = hostState.fontCache.generation(sourceRef);
+        if (kind == 'string') {
+          final data = payload['data'];
+          if (data is! String) {
+            throw const SourceScriptError('host-input', 'invalid font data');
+          }
+          if (_isAbsHttpUrl(data)) {
+            final urlKey = sourceFontSha256Hex(
+              Uint8List.fromList(utf8.encode(data)),
+            );
+            if (useCache) {
+              final cachedHash = hostState.fontCache.contentHashForUrl(
+                sourceRef,
+                urlKey,
+              );
+              if (cachedHash != null) {
+                final cached = hostState.fontCache.retainByHash(
+                  sourceRef,
+                  cachedHash,
+                );
+                if (cached != null) {
+                  return _registerExecutionFont(
+                    executionFonts,
+                    cached,
+                    useCache: true,
+                    nextUncachedId: nextUncachedId,
+                  );
+                }
+              }
+            }
+            if (host == null) {
+              throw const SourceScriptError(
+                'host-method',
+                'java.queryTTF URL fetch requires a source session',
+              );
+            }
+            final request = await _shapeAnalyzeUrlRequest(
+              data,
+              requestId,
+              input,
+              token,
+              member: 'java.queryTTF',
+            );
+            final SourceHttpResponse response;
+            try {
+              response = await host.request(
+                request.method,
+                request.url,
+                headers: request.headers,
+                body: request.body,
+                retry: request.retry,
+                readBytes: true,
+                decodeBody: false,
+              );
+            } on IOException catch (error) {
+              _record(
+                SourceHostMessage('log', '[queryTTF] 获取字体处理类出错: $error'),
+              );
+              rethrow;
+            }
+            token.throwIfCancelled();
+            final bytes = response.bodyBytes ?? Uint8List(0);
+            return _parseAndRegisterFont(
+              bytes,
+              sourceRef,
+              generation,
+              useCache: useCache,
+              urlKey: urlKey,
+              token: token,
+              executionFonts: executionFonts,
+              nextUncachedId: nextUncachedId,
+            );
+          }
+          if (data.trim().isEmpty) return null;
+          final Uint8List bytes;
+          try {
+            bytes = _decodeAndroidBase64Default(data);
+          } on FormatException catch (error) {
+            final message = '[queryTTF] 获取字体处理类出错: ${error.message}';
+            _record(SourceHostMessage('log', message));
+            throw JsError.runtime(message);
+          }
+          return _parseAndRegisterFont(
+            bytes,
+            sourceRef,
+            generation,
+            useCache: useCache,
+            urlKey: null,
+            token: token,
+            executionFonts: executionFonts,
+            nextUncachedId: nextUncachedId,
+          );
+        }
+        if (kind == 'bytes') {
+          final encoded = payload['base64'];
+          if (encoded is! String) {
+            throw const SourceScriptError('host-input', 'invalid font bytes');
+          }
+          final Uint8List bytes;
+          try {
+            bytes = encoded.isEmpty
+                ? Uint8List(0)
+                : Uint8List.fromList(base64Decode(encoded));
+          } on FormatException catch (error) {
+            throw SourceScriptError(
+              'host-input',
+              'invalid font byte payload: ${error.message}',
+            );
+          }
+          return _parseAndRegisterFont(
+            bytes,
+            sourceRef,
+            generation,
+            useCache: useCache,
+            urlKey: null,
+            token: token,
+            executionFonts: executionFonts,
+            nextUncachedId: nextUncachedId,
+          );
+        }
+        throw const SourceScriptError('host-input', 'invalid font input kind');
+      case 'replace':
+        final text = payload['text'];
+        final errorId = payload['errorHandle'];
+        final correctId = payload['correctHandle'];
+        if (text is! String || errorId is! String || correctId is! String) {
+          throw const SourceScriptError('host-input', 'invalid replaceFont call');
+        }
+        final errorFont = _resolveExecutionFont(
+          executionFonts,
+          sourceRef,
+          errorId,
+        );
+        final correctFont = _resolveExecutionFont(
+          executionFonts,
+          sourceRef,
+          correctId,
+        );
+        return fontReplace(
+          text: text,
+          errorFont: errorFont.font,
+          correctFont: correctFont.font,
+          filter: payload['filter'] == true,
+        );
+      case 'getGlyfIdByUnicode':
+        final handle = _resolveFontPayloadHandle(
+          payload,
+          executionFonts,
+          sourceRef,
+        );
+        final unicode = payload['unicode'];
+        if (unicode is! int) {
+          throw const SourceScriptError('host-input', 'invalid unicode');
+        }
+        return handle.font.getGlyfIdByUnicode(unicode: unicode);
+      case 'getGlyfByUnicode':
+        final handle = _resolveFontPayloadHandle(
+          payload,
+          executionFonts,
+          sourceRef,
+        );
+        final unicode = payload['unicode'];
+        if (unicode is! int) {
+          throw const SourceScriptError('host-input', 'invalid unicode');
+        }
+        return handle.font.getGlyfByUnicode(unicode: unicode);
+      case 'getGlyfById':
+        final handle = _resolveFontPayloadHandle(
+          payload,
+          executionFonts,
+          sourceRef,
+        );
+        final glyfId = payload['glyfId'];
+        if (glyfId is! int) {
+          throw const SourceScriptError('host-input', 'invalid glyfId');
+        }
+        try {
+          return handle.font.getGlyfById(glyfId: glyfId);
+        } on FontError catch (error) {
+          throw JsError.runtime(_fontErrorMessage(error));
+        }
+      case 'getUnicodeByGlyf':
+        final handle = _resolveFontPayloadHandle(
+          payload,
+          executionFonts,
+          sourceRef,
+        );
+        final glyph = payload['glyph'];
+        if (glyph != null && glyph is! String) {
+          throw const SourceScriptError('host-input', 'invalid glyph');
+        }
+        return handle.font.getUnicodeByGlyf(glyph: glyph as String?);
+      case 'isBlankUnicode':
+        final handle = _resolveFontPayloadHandle(
+          payload,
+          executionFonts,
+          sourceRef,
+        );
+        final unicode = payload['unicode'];
+        if (unicode is! int) {
+          throw const SourceScriptError('host-input', 'invalid unicode');
+        }
+        return handle.font.isBlankUnicode(unicode: unicode);
+      default:
+        throw const SourceScriptError('host-method', 'font op refused');
+    }
+  }
+
+  Future<String> _parseAndRegisterFont(
+    Uint8List bytes,
+    String sourceRef,
+    int generation, {
+    required bool useCache,
+    required String? urlKey,
+    required SourceCancellation token,
+    required Map<String, SourceFontHandle> executionFonts,
+    required int Function() nextUncachedId,
+  }) async {
+    if (useCache) {
+      final hash = sourceFontSha256Hex(bytes);
+      final cached = hostState.fontCache.retainByHash(sourceRef, hash);
+      if (cached != null) {
+        final owned = urlKey == null
+            ? cached
+            : hostState.fontCache.put(
+                sourceRef,
+                cached,
+                generation: generation,
+                urlKey: urlKey,
+              );
+        return _registerExecutionFont(
+          executionFonts,
+          owned,
+          useCache: true,
+          nextUncachedId: nextUncachedId,
+        );
+      }
+    }
+    final FontQuery parsed;
+    try {
+      parsed = await fontParse(bytes: bytes);
+    } on FontError catch (error) {
+      final message = '[queryTTF] 获取字体处理类出错: ${_fontErrorMessage(error)}';
+      _record(SourceHostMessage('log', message));
+      throw JsError.runtime(message);
+    }
+    final handle = SourceFontHandle(parsed);
+    if (token.isCancelled) {
+      handle.release();
+      token.throwIfCancelled();
+    }
+    final owned = useCache
+        ? hostState.fontCache.put(
+            sourceRef,
+            handle,
+            generation: generation,
+            urlKey: urlKey,
+          )
+        : handle;
+    return _registerExecutionFont(
+      executionFonts,
+      owned,
+      useCache: useCache,
+      nextUncachedId: nextUncachedId,
+    );
+  }
+
+  String _registerExecutionFont(
+    Map<String, SourceFontHandle> executionFonts,
+    SourceFontHandle owned, {
+    required bool useCache,
+    required int Function() nextUncachedId,
+  }) {
+    if (!useCache) {
+      final id = 'uncached:${nextUncachedId()}:${owned.contentHash}';
+      executionFonts[id] = owned;
+      return id;
+    }
+    final id = owned.contentHash;
+    if (executionFonts.containsKey(id)) {
+      owned.release();
+      return id;
+    }
+    executionFonts[id] = owned;
+    return id;
+  }
+
+  SourceFontHandle _resolveFontPayloadHandle(
+    Map payload,
+    Map<String, SourceFontHandle> executionFonts,
+    String sourceRef,
+  ) {
+    final handleId = payload['handle'];
+    if (handleId is! String) {
+      throw const SourceScriptError('host-input', 'invalid font handle');
+    }
+    return _resolveExecutionFont(executionFonts, sourceRef, handleId);
+  }
+
+  SourceFontHandle _resolveExecutionFont(
+    Map<String, SourceFontHandle> executionFonts,
+    String sourceRef,
+    String handleId,
+  ) {
+    final existing = executionFonts[handleId];
+    if (existing != null) return existing;
+    if (!handleId.startsWith('uncached:')) {
+      final cached = hostState.fontCache.retainByHash(sourceRef, handleId);
+      if (cached != null) {
+        executionFonts[handleId] = cached;
+        return cached;
+      }
+    }
+    throw const JsError.type('QueryTTF handle is unavailable for this source');
+  }
+
+  static bool _isAbsHttpUrl(String value) {
+    final lower = value.toLowerCase();
+    return lower.startsWith('http://') || lower.startsWith('https://');
+  }
+
+  /// Decodes base64 under Android `Base64.DEFAULT` (`flags = 0`) semantics:
+  /// standard alphabet only (`A-Z`, `a-z`, `0-9`, `+`, `/`), ASCII whitespace
+  /// ignored, optional valid trailing `=` padding, and URL-safe/malformed
+  /// characters rejected.
+  static Uint8List _decodeAndroidBase64Default(String input) {
+    final buffer = StringBuffer();
+    var dataChars = 0;
+    var paddingChars = 0;
+    for (var i = 0; i < input.length; i++) {
+      final unit = input.codeUnitAt(i);
+      if (unit == 0x20 ||
+          unit == 0x09 ||
+          unit == 0x0a ||
+          unit == 0x0d ||
+          unit == 0x0c) {
+        continue;
+      }
+      if (unit == 0x3d) {
+        paddingChars++;
+        if (paddingChars > 2) {
+          throw const FormatException('bad base-64 padding');
+        }
+        buffer.writeCharCode(unit);
+        continue;
+      }
+      if (paddingChars > 0) {
+        throw const FormatException('bad base-64 trailing data after padding');
+      }
+      final valid =
+          (unit >= 0x41 && unit <= 0x5a) || // A-Z
+          (unit >= 0x61 && unit <= 0x7a) || // a-z
+          (unit >= 0x30 && unit <= 0x39) || // 0-9
+          unit == 0x2b || // +
+          unit == 0x2f; // /
+      if (!valid) {
+        throw const FormatException('bad base-64 character');
+      }
+      dataChars++;
+      buffer.writeCharCode(unit);
+    }
+    if (dataChars == 0) {
+      if (paddingChars > 0) {
+        throw const FormatException('bad base-64 padding');
+      }
+      return Uint8List(0);
+    }
+    if (paddingChars > 0) {
+      final total = dataChars + paddingChars;
+      final validPad =
+          total % 4 == 0 &&
+          ((paddingChars == 1 && dataChars % 4 == 3) ||
+              (paddingChars == 2 && dataChars % 4 == 2));
+      if (!validPad) {
+        throw const FormatException('bad base-64 padding length');
+      }
+    } else {
+      final rem = dataChars % 4;
+      if (rem == 1) {
+        throw const FormatException('bad base-64 length');
+      }
+      if (rem == 2) {
+        buffer.write('==');
+      } else if (rem == 3) {
+        buffer.write('=');
+      }
+    }
+    return Uint8List.fromList(base64Decode(buffer.toString()));
+  }
+
+  static String _fontErrorMessage(FontError error) => switch (error) {
+    FontError_InvalidFormat(:final field0) => field0,
+    FontError_LimitExceeded(:final field0) => field0,
+    FontError_OutOfRange(:final field0) => field0,
+  };
 
   /// Frozen `Book`/`BookChapter` own variables (#76): `book.getVariable`/
   /// `putVariable`/`variable` and the chapter pair over the row's own keyed
@@ -2498,10 +2939,12 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
   /// (`AnalyzeUrl.buildScriptBindings` plus `JsExtensions`), with the host
   /// half bridged into Dart.
   static const _facade = r'''
-(input, checkResponse, collectionToken, htmlDom, responseTrust) => {
+(input, checkResponse, collectionToken, htmlDom, responseTrust, fontRegistry, callActive, bindCall) => {
   const bridge = responseTrust ? null : fjs.bridge_call;
   const call = responseTrust ? responseTrust.call : (method, payload) =>
     JSON.parse(bridge(JSON.stringify({method: method, payload: payload}))).value;
+  if (bindCall) bindCall(call);
+  const fontCall = callActive || call;
   // The frozen `StrResponse.headers()` is an OkHttp `Headers`: `headers().get(name)
   // is case-insensitive and answers the first value, and a script that indexes
   // the object directly (`headers()["x-path"]`) sees the same values.
@@ -2910,10 +3353,68 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     member: member,
     policy: 'the file and archive family (ADR 0011 §2)'
   });
-  const refuseFont = member => () => call('refuse', {
-    member: member,
-    policy: 'font de-obfuscation (ADR 0011 §6)'
-  });
+  const executionFontWrappers = new Map();
+  const makeFont = handleId => {
+    const existing = executionFontWrappers.get(handleId);
+    if (existing) return existing;
+    const wrapper = Object.freeze({
+      getGlyfIdByUnicode: unicode => fontCall('font', {
+        op: 'getGlyfIdByUnicode', handle: handleId, unicode: Number(unicode) | 0
+      }),
+      getGlyfByUnicode: unicode => fontCall('font', {
+        op: 'getGlyfByUnicode', handle: handleId, unicode: Number(unicode) | 0
+      }),
+      getGlyfById: glyfId => fontCall('font', {
+        op: 'getGlyfById', handle: handleId, glyfId: Number(glyfId) | 0
+      }),
+      getUnicodeByGlyf: glyph => fontCall('font', {
+        op: 'getUnicodeByGlyf', handle: handleId,
+        glyph: glyph === null || glyph === undefined ? null : String(glyph)
+      }),
+      isBlankUnicode: unicode => fontCall('font', {
+        op: 'isBlankUnicode', handle: handleId, unicode: Number(unicode) | 0
+      })
+    });
+    if (fontRegistry) fontRegistry.register(wrapper, handleId);
+    executionFontWrappers.set(handleId, wrapper);
+    return wrapper;
+  };
+  const isByteArrayLike = value =>
+    Array.isArray(value) || value instanceof Int8Array || value instanceof Uint8Array;
+  const encodeFontBytes = value => {
+    const length = value.length;
+    const bytes = new Array(length);
+    if (Array.isArray(value)) {
+      for (let i = 0; i < length; i++) {
+        if (!(i in value)) throw new TypeError('java.queryTTF byte array must be dense');
+        const item = value[i];
+        if (typeof item !== 'number' || !Number.isInteger(item) || item < -128 || item > 255) {
+          throw new TypeError('java.queryTTF byte array elements must be integers in -128..255');
+        }
+        bytes[i] = item & 0xff;
+      }
+    } else {
+      for (let i = 0; i < length; i++) {
+        bytes[i] = value[i] & 0xff;
+      }
+    }
+    return base64Encode(bytes, 2);
+  };
+  const queryTtf = function(data, useCache) {
+    const cacheEnabled = arguments.length < 2 || useCache === undefined ? true : Boolean(useCache);
+    if (data === null || data === undefined) return null;
+    let payload;
+    if (typeof data === 'string') {
+      payload = {op: 'query', kind: 'string', data: data, useCache: cacheEnabled};
+    } else if (isByteArrayLike(data)) {
+      payload = {op: 'query', kind: 'bytes', base64: encodeFontBytes(data), useCache: cacheEnabled};
+    } else {
+      return null;
+    }
+    const handleId = call('font', payload);
+    if (handleId === null || handleId === undefined) return null;
+    return makeFont(handleId);
+  };
   const refuseImportScript = () => call('refuse', {
     member: 'java.importScript',
     policy: 'the local-path half comes with the file family (ADR 0011 §2) and the remote half with #13'
@@ -3120,9 +3621,37 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     downloadFile: refuseFile('java.downloadFile'),
     cacheFile: refuseFile('java.cacheFile'),
     importScript: refuseImportScript,
-    queryTTF: refuseFont('java.queryTTF'),
-    queryBase64TTF: refuseFont('java.queryBase64TTF'),
-    replaceFont: refuseFont('java.replaceFont')
+    queryTTF: queryTtf,
+    queryBase64TTF: data => {
+      call('log', {
+        kind: 'log',
+        message: 'queryBase64TTF(String)方法已过时,并将在未来删除；请无脑使用queryTTF(Any)替代，新方法支持传入 url、本地文件、base64、ByteArray 自动判断&自动缓存，特殊情况需禁用缓存请传入第二可选参数false:Boolean'
+      });
+      return queryTtf(data === null || data === undefined ? null : String(data), true);
+    },
+    replaceFont: function(text, errorFont, correctFont, filter) {
+      const inputText = text === null || text === undefined ? '' : String(text);
+      if (errorFont === null || errorFont === undefined ||
+          correctFont === null || correctFont === undefined) {
+        return inputText;
+      }
+      const errorHandle = fontRegistry ? fontRegistry.lookup(errorFont) : undefined;
+      if (errorHandle === undefined) {
+        throw new TypeError('java.replaceFont expects a QueryTTF handle for errorQueryTTF');
+      }
+      const correctHandle = fontRegistry ? fontRegistry.lookup(correctFont) : undefined;
+      if (correctHandle === undefined) {
+        throw new TypeError('java.replaceFont expects a QueryTTF handle for correctQueryTTF');
+      }
+      const dropMissing = arguments.length < 4 || filter === undefined ? false : Boolean(filter);
+      return call('font', {
+        op: 'replace',
+        text: inputText,
+        errorHandle: errorHandle,
+        correctHandle: correctHandle,
+        filter: dropMissing
+      });
+    }
   });
 
   const cookie = Object.freeze({
@@ -3146,8 +3675,7 @@ class InProcessSourceScriptRuntime implements SourceScriptRuntime {
     delete: key => { call('cache', {op:'delete', key:String(key)}); },
     deleteMemory: key => { call('cache', {op:'deleteMemory', key:String(key)}); },
     getFile: refuseFile('cache.getFile'),
-    putFile: refuseFile('cache.putFile'),
-    getQueryTTF: refuseFont('cache.getQueryTTF')
+    putFile: refuseFile('cache.putFile')
   });
 
   // The minimal node façade (#100): the frozen scripts of the two #11 script
@@ -3431,8 +3959,8 @@ const _stageResponseCheckBootstrap = r"""
             descriptor:own(wrapper, '__response'), snapshot:snapshot(payload)}]);
         }
       };
-      const facade = (candidate, check, collectionToken, dom) =>
-        factory(candidate, check, collectionToken, dom, trust);
+      const facade = (candidate, check, collectionToken, dom, _unusedTrust, fontRegistry, callActive, bindCall) =>
+        factory(candidate, check, collectionToken, dom, trust, fontRegistry, callActive, bindCall);
       const value = execute(facade, input, code, true, elementsResult, htmlDom);
       // Keep the old acceptance and its two __response accesses/call in order.
       // Authentication below reads descriptors only, never another getter/call.
@@ -3509,14 +4037,27 @@ class _ScriptSession {
           'get: (target,name) => typeof name === "symbol" ? undefined : Reflect.has(target,name) ? target[name] : __read(name),\n'
           'set: (target,name,value) => Reflect.set(target,name,value)\n'
           '}); with(__bindings){ return eval(__code); } };\n}; '
-          // Keep the transport token outside create/library/__read's ancestors.
+          // Keep the transport token and font handle registry outside create/library/__read's ancestors.
           'return (function(){ const collectionToken = Symbol(); '
+          'const fontHandles = new WeakMap(); '
+          'const fontRegistry = Object.freeze({ '
+          'register: (wrapper, id) => { fontHandles.set(wrapper, id); return wrapper; }, '
+          'lookup: wrapper => (wrapper !== null && typeof wrapper === "object") ? fontHandles.get(wrapper) : undefined '
+          '}); '
+          'let activeCall = null; '
+          'const callActive = (method, payload) => { '
+          'if (!activeCall) throw new Error("No active execution"); '
+          'return activeCall(method, payload); '
+          '}; '
           'return function(factory,input,code,checkResponse,elementsResult,htmlDom){ '
-          'if (!run) run=create(); const scope=factory(input,checkResponse,collectionToken,htmlDom); '
+          'if (!run) run=create(); const prevCall = activeCall; '
+          'const scope=factory(input,checkResponse,collectionToken,htmlDom,undefined,fontRegistry,callActive,fn => { activeCall = fn; }); '
+          'try { '
           'const value=run.call(scope,scope,code); '
           'const known=elementsResult && htmlDom && !checkResponse && Array.isArray(value) '
           '? Object.getOwnPropertyDescriptor(value,collectionToken) : null; '
-          'return known && typeof known.value === "function" ? (known.value(value) || value) : value; }; })(); })(); '
+          'return known && typeof known.value === "function" ? (known.value(value) || value) : value; '
+          '} finally { activeCall = prevCall; } }; })(); })(); '
           '$_stageResponseCheckBootstrap',
         ),
       );

@@ -9,6 +9,7 @@
 import 'api/bytecode.dart';
 import 'api/engine.dart';
 import 'api/error.dart';
+import 'api/font.dart';
 import 'api/html.dart';
 import 'api/library_files.dart';
 import 'api/runtime.dart';
@@ -27,6 +28,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
     required super.generalizedFrbRustBinding,
     required super.portManager,
   });
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_FontQueryPtr =>
+      wire.rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery;
 
   CrossPlatformFinalizerArg
       get rust_arc_decrement_strong_count_JsAsyncContextPtr => wire
@@ -58,6 +62,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  FontQuery
+      dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          dynamic raw);
 
   @protected
   JsAsyncContext
@@ -97,6 +106,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   @protected
   MemoryUsage
       dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMemoryUsage(
+          dynamic raw);
+
+  @protected
+  FontQuery
+      dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
           dynamic raw);
 
   @protected
@@ -158,6 +172,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   Map<String, JsValue> dco_decode_Map_String_js_value_None(dynamic raw);
+
+  @protected
+  FontQuery
+      dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          dynamic raw);
 
   @protected
   JsAsyncContext
@@ -294,6 +313,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FontError dco_decode_font_error(dynamic raw);
 
   @protected
   HtmlJobFailure dco_decode_html_job_failure(dynamic raw);
@@ -509,6 +531,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
+  FontQuery
+      sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          SseDeserializer deserializer);
+
+  @protected
   JsAsyncContext
       sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerJsAsyncContext(
           SseDeserializer deserializer);
@@ -546,6 +573,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   @protected
   MemoryUsage
       sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMemoryUsage(
+          SseDeserializer deserializer);
+
+  @protected
+  FontQuery
+      sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
           SseDeserializer deserializer);
 
   @protected
@@ -589,6 +621,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   @protected
   Map<String, JsValue> sse_decode_Map_String_js_value_None(
       SseDeserializer deserializer);
+
+  @protected
+  FontQuery
+      sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          SseDeserializer deserializer);
 
   @protected
   JsAsyncContext
@@ -734,6 +771,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FontError sse_decode_font_error(SseDeserializer deserializer);
 
   @protected
   HtmlJobFailure sse_decode_html_job_failure(SseDeserializer deserializer);
@@ -969,6 +1009,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   void
+      sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          FontQuery self, SseSerializer serializer);
+
+  @protected
+  void
       sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerJsAsyncContext(
           JsAsyncContext self, SseSerializer serializer);
 
@@ -1006,6 +1051,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   void
       sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMemoryUsage(
           MemoryUsage self, SseSerializer serializer);
+
+  @protected
+  void
+      sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          FontQuery self, SseSerializer serializer);
 
   @protected
   void
@@ -1065,6 +1115,11 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
   @protected
   void sse_encode_Map_String_js_value_None(
       Map<String, JsValue> self, SseSerializer serializer);
+
+  @protected
+  void
+      sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          FontQuery self, SseSerializer serializer);
 
   @protected
   void
@@ -1212,6 +1267,9 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_font_error(FontError self, SseSerializer serializer);
 
   @protected
   void sse_encode_html_job_failure(
@@ -1459,6 +1517,18 @@ abstract class LibFjsApiImplPlatform extends BaseApiImpl<LibFjsWire> {
 class LibFjsWire implements BaseWire {
   LibFjsWire.fromExternalLibrary(ExternalLibrary lib);
 
+  void rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          int ptr) =>
+      wasmModule
+          .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+              ptr);
+
+  void rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          int ptr) =>
+      wasmModule
+          .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+              ptr);
+
   void rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerJsAsyncContext(
           int ptr) =>
       wasmModule
@@ -1562,6 +1632,14 @@ external LibFjsWasmModule get wasmModule;
 @JS()
 @anonymous
 extension type LibFjsWasmModule._(JSObject _) implements JSObject {
+  external void
+      rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          int ptr);
+
+  external void
+      rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFontQuery(
+          int ptr);
+
   external void
       rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerJsAsyncContext(
           int ptr);

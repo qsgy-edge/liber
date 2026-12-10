@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'registrable_domain.dart';
+import 'source_font_cache.dart';
 
 /// A cookie pair as the space keeps it: keyed by the registrable domain of the
 /// site it was set for, with the source that wrote it, when a source wrote it.
@@ -429,6 +430,15 @@ class SourceHostState implements SourceEntityVariableStore {
   /// Entries per source, then per key.
   final Map<String, Map<String, _Entry>> _cache = {};
 
+  /// Strictly in-memory parsed `QueryTTF` cache owned by this space, scoped
+  /// per source and never persisted to `data.db`.
+  final SourceFontCache _fontCache = SourceFontCache();
+
+  SourceFontCache get fontCache => _fontCache;
+
+  /// Releases every cached native `QueryTTF` handle held for this space.
+  void clearFontCache() => _fontCache.clear();
+
   /// The book and chapter rows' own variable text (the frozen
   /// `Book.variable`/`BookChapter.variable` columns, #76): a write the space's
   /// store had no row for, kept so the analysis that made it — and every later
@@ -836,6 +846,7 @@ class SourceHostState implements SourceEntityVariableStore {
     await ready();
     await _persistence?.deleteSource(sourceRef);
     _cache.remove(sourceRef);
+    _fontCache.deleteSource(sourceRef);
     _tlsExceptions.removeWhere((exception) => exception.$1 == sourceRef);
     for (final domain in _writers.keys.toList()) {
       final writers = _writers[domain]!;

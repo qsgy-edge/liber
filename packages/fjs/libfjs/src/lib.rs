@@ -43,6 +43,7 @@
 
 pub mod api;
 mod bytecode_support;
+mod font;
 #[allow(
     missing_docs,
     unsafe_op_in_unsafe_fn,

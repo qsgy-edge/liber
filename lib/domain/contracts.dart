@@ -108,6 +108,7 @@ class SourceHttpRequest {
     this.sourceRef = '',
     this.allowInvalidCertificate = false,
     this.readBytes = false,
+    this.decodeBody = true,
   });
   final String method;
   final Uri url;
@@ -136,6 +137,12 @@ class SourceHttpRequest {
   /// text ([SourceHttpResponse.body]), which cannot carry an image back. The
   /// default keeps the decoded-only path, so no other request pays for it.
   final bool readBytes;
+
+  /// Whether the transport decodes the response bytes into [SourceHttpResponse.body].
+  ///
+  /// Binary-only consumers (font downloads) set this to false alongside
+  /// [readBytes] so arbitrary bytes cannot trigger HTML charset sniffing.
+  final bool decodeBody;
 }
 
 class SourceHttpResponse {

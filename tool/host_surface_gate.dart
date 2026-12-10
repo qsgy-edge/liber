@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:liber/source/book_source_pipeline.dart';
 import 'package:liber/source/html_source_pipeline.dart';
@@ -14,11 +15,10 @@ import 'package:liber/source/source_http_uri.dart';
 // rule state, cookies, cache, logging, and the encoding/utility family. Every
 // member is named in [expectedMembers], so the gate fails when one disappears.
 
-/// The members this slice defers: each refuses by name (ADR 0011 §2/§6)
+/// The members this slice defers: each refuses by name (ADR 0011 §2)
 /// instead of failing as an undefined JavaScript function. The file and archive
 /// family follows the frozen `JsExtensions.kt` names, including `unArchiveFile`
-/// and the `*ByteArrayContent` forms; the font family follows the ADR's
-/// `:791-903` row (`queryBase64TTF`, `queryTTF`, `replaceFont`).
+/// and the `*ByteArrayContent` forms.
 /// `speakText`/`speakSpeed` are not here: they are null value bindings in the
 /// frozen runtime, not members.
 const deferredMembers = <String>[
@@ -40,12 +40,8 @@ const deferredMembers = <String>[
   'java.downloadFile',
   'java.cacheFile',
   'java.importScript',
-  'java.queryTTF',
-  'java.queryBase64TTF',
-  'java.replaceFont',
   'cache.getFile',
   'cache.putFile',
-  'cache.getQueryTTF',
 ];
 
 /// The user-confirmed hatches (ADR 0011 §4, ticket #32): they exist, and they
@@ -140,6 +136,9 @@ const expectedMembers = <String>[
   'java.webView',
   'java.webViewGetSource',
   'java.webViewGetOverrideUrl',
+  'java.queryTTF',
+  'java.queryBase64TTF',
+  'java.replaceFont',
   // The minimal node façade's one static member (#100); its node members are
   // checked against [sourceDomMembers] below.
   'Jsoup.parse',
@@ -154,12 +153,28 @@ Future<void> main(List<String> args) async {
   // image request carried: the hatches must fetch it through the source's own
   // request path (its header rule and its cookie jar).
   final captchaHeaders = <String>[];
+  final gateErrorFont = _gateSyntheticTtf(
+    firstCode: 'A'.codeUnitAt(0),
+    glyphIds: const [1, 2],
+    glyphCoords: const [(10, 20), (30, 40)],
+  );
+  final gateCorrectFont = _gateSyntheticTtf(
+    firstCode: '甲'.codeUnitAt(0),
+    glyphIds: const [1],
+    glyphCoords: const [(10, 20)],
+  );
+  var gateFontHits = 0;
   final sub = server.listen((request) async {
     requests.add(
       '${request.method} ${request.uri}'
       '${request.headers.value('cookie') == null ? '' : ' cookie=${request.headers.value('cookie')}'}',
     );
     switch (request.uri.path) {
+      case '/font-error.ttf':
+        gateFontHits++;
+        request.response.add(gateErrorFont);
+      case '/font-correct.ttf':
+        request.response.add(gateCorrectFont);
       case '/captcha':
         captchaHeaders.add(
           '${request.headers.value('x-contract')}|'
@@ -1176,6 +1191,45 @@ Future<void> main(List<String> args) async {
         addressFailure?.category == 'host-input' &&
         addressFailure!.message.contains('java.openUrl');
 
+    // 15. Font de-obfuscation (#33): queryTTF, queryBase64TTF, replaceFont,
+    //     five QueryTTF query methods, content-hash handle deduplication, and
+    //     selected-baseline absence of cache.getQueryTTF.
+    final fontProbe = await run('''
+      const errUrl = ${jsonEncode('$origin/font-error.ttf')};
+      const okUrl = ${jsonEncode('$origin/font-correct.ttf')};
+      const errB64 = ${jsonEncode(base64Encode(gateErrorFont))};
+      const errBytes = ${jsonEncode([for (final b in gateErrorFont) b > 127 ? b - 256 : b])};
+      const fUrl1 = java.queryTTF(errUrl);
+      const fUrl2 = java.queryTTF(errUrl);
+      const fB64 = java.queryTTF(errB64);
+      const fBytes = java.queryTTF(errBytes);
+      const fOk = java.queryTTF(okUrl);
+      let corruptThrew = false;
+      try { java.queryTTF("AAAA"); } catch (_) { corruptThrew = true; }
+      JSON.stringify({
+        noCacheGetQueryTTF: !("getQueryTTF" in cache),
+        sameHandle: fUrl1 === fUrl2 && fUrl1 === fB64 && fUrl1 === fBytes,
+        decoded: java.replaceFont("A?B ", fUrl1, fOk, false),
+        filtered: java.replaceFont("A?B ", fUrl1, fOk, true),
+        nullPassThrough: java.replaceFont("keep", null, fOk),
+        blankIsNull: java.queryTTF("   ") === null,
+        glyfLookup: fUrl1.getGlyfByUnicode(65),
+        corruptThrew: corruptThrew,
+      })
+    ''');
+    final fontDecoded = jsonDecode(fontProbe! as String) as Map<String, dynamic>;
+    checks['fontCacheGetQueryTTFAbsent'] =
+        fontDecoded['noCacheGetQueryTTF'] == true;
+    checks['fontInputsReachSameHandleAndHitCache'] =
+        fontDecoded['sameHandle'] == true && gateFontHits == 1;
+    checks['fontReplaceWithAndWithoutFilter'] =
+        fontDecoded['decoded'] == '甲?B ' && fontDecoded['filtered'] == '甲B ';
+    checks['fontMethodsAndFailureShapes'] =
+        fontDecoded['nullPassThrough'] == 'keep' &&
+        fontDecoded['blankIsNull'] == true &&
+        fontDecoded['glyfLookup'] == '10,20' &&
+        fontDecoded['corruptThrew'] == true;
+
     final pass = checks.values.every((value) => value);
     stdout.writeln(
       jsonEncode({
@@ -1229,4 +1283,81 @@ class GateHatchSurface implements SourceHatchSurface {
     if (fetch != null) images.add(await fetch());
     return answer;
   }
+}
+
+Uint8List _gateSyntheticTtf({
+  required int firstCode,
+  required List<int> glyphIds,
+  required List<(int, int)> glyphCoords,
+}) {
+  Uint8List words(List<int> values) {
+    final out = ByteData(values.length * 2);
+    for (var i = 0; i < values.length; i++) {
+      out.setUint16(i * 2, values[i] & 0xffff, Endian.big);
+    }
+    return out.buffer.asUint8List();
+  }
+
+  Uint8List u32(int value) {
+    final out = ByteData(4)..setUint32(0, value, Endian.big);
+    return out.buffer.asUint8List();
+  }
+
+  final name = words([0, 0, 6]);
+  final head = Uint8List(54);
+  ByteData.sublistView(head).setInt16(50, 1, Endian.big);
+  final maxp = Uint8List(32);
+  ByteData.sublistView(maxp)
+    ..setUint16(4, glyphCoords.length + 1, Endian.big)
+    ..setUint16(8, 2, Endian.big);
+  final subtable = words([
+    6,
+    10 + glyphIds.length * 2,
+    0,
+    firstCode,
+    glyphIds.length,
+    ...glyphIds,
+  ]);
+  final cmap = BytesBuilder()
+    ..add(words([0, 1, 3, 1]))
+    ..add(u32(12))
+    ..add(subtable);
+  final loca = BytesBuilder();
+  final glyf = BytesBuilder();
+  loca.add(u32(0));
+  for (final (dx, dy) in glyphCoords) {
+    loca.add(u32(glyf.length));
+    final rec = ByteData(19)
+      ..setInt16(0, 1, Endian.big)
+      ..setUint16(10, 0, Endian.big)
+      ..setUint16(12, 0, Endian.big)
+      ..setUint8(14, 0x01)
+      ..setInt16(15, dx, Endian.big)
+      ..setInt16(17, dy, Endian.big);
+    glyf.add(rec.buffer.asUint8List());
+    if (glyf.length.isOdd) glyf.addByte(0);
+  }
+  loca.add(u32(glyf.length));
+  final tables = <(String, Uint8List)>[
+    ('name', name),
+    ('head', head),
+    ('cmap', cmap.toBytes()),
+    ('loca', loca.toBytes()),
+    ('maxp', maxp),
+    ('glyf', glyf.toBytes()),
+  ];
+  final out = BytesBuilder()..add(words([1, 0, tables.length, 0, 0, 0]));
+  var offset = 12 + tables.length * 16;
+  for (final (tag, data) in tables) {
+    out
+      ..add(ascii.encode(tag))
+      ..add(u32(0))
+      ..add(u32(offset))
+      ..add(u32(data.length));
+    offset += data.length;
+  }
+  for (final (_, data) in tables) {
+    out.add(data);
+  }
+  return out.toBytes();
 }

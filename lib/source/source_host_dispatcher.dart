@@ -121,6 +121,8 @@ class SourceHostDispatcher {
     Map<String, String> headers = const {},
     String? body,
     int retry = 0,
+    bool readBytes = false,
+    bool decodeBody = true,
   }) {
     if (!{'GET', 'HEAD', 'POST'}.contains(method)) {
       throw ArgumentError.value(method, 'method', 'Unsupported HTTP method');
@@ -132,6 +134,8 @@ class SourceHostDispatcher {
       body: body,
       followRedirects: true,
       retry: retry,
+      readBytes: readBytes,
+      decodeBody: decodeBody,
     );
   }
 
@@ -230,6 +234,7 @@ class SourceHostDispatcher {
     bool followRedirects = false,
     int retry = 0,
     bool readBytes = false,
+    bool decodeBody = true,
   }) async {
     cancellation?.throwIfCancelled();
     final uri = SourceHttpUri.parse(url);
@@ -306,6 +311,7 @@ class SourceHostDispatcher {
           sourceRef: _sourceRef,
           allowInvalidCertificate: allowInvalidCertificate,
           readBytes: readBytes,
+          decodeBody: decodeBody,
         ),
       );
       cancellation?.throwIfCancelled();

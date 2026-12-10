@@ -18,6 +18,7 @@
 pub mod bytecode;
 pub mod engine;
 pub mod error;
+pub mod font;
 pub mod html;
 pub mod library_files;
 pub mod module;
@@ -30,6 +31,7 @@ pub mod value;
 pub use bytecode::JsBytecode;
 pub use engine::{JsEngine, JsEngineRuntimeOptions};
 pub use error::{JsError, JsResult};
+pub use font::{FontError, FontQuery, font_parse, font_replace};
 pub use html::{HtmlJobFailure, HtmlJobOutcome, HtmlJobOutput, HtmlRuleJob, html_analyze};
 pub use module::{DynamicModuleLoader, DynamicModuleResolver, GlobalAttachment, ModuleBuilder};
 pub use runtime::{JsAsyncContext, JsAsyncRuntime, JsContext, JsRuntime, MemoryUsage};

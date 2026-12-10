@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
@@ -192,6 +194,67 @@ void main() {
       expect(responses.map((r) => r.statusCode), [200, 201, 202]);
       expect(responses[1].headers['x-index'], ['1']);
       expect(responses.map((r) => r.url.path), ['/a', '/b', '/c']);
+    },
+  );
+
+  test(
+    'request readBytes without decodeBody follows redirects and skips HTML charset decoding',
+    () async {
+      // Binary font payloads can contain arbitrary byte sequences including
+      // text resembling an unknown HTML meta charset; pure-bytes reads must
+      // never invoke text decoding, and final non-2xx responses preserve bytes.
+      final payload = Uint8List.fromList([
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        ...utf8.encode('<meta charset="not-a-real-charset">'),
+        0xff,
+        0xfe,
+      ]);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) async {
+        await request.drain<void>();
+        if (request.uri.path == '/redirect') {
+          request.response.statusCode = 302;
+          request.response.headers.set('location', '/font.ttf');
+        } else if (request.uri.path == '/missing') {
+          request.response.statusCode = 404;
+          request.response.add(payload);
+        } else {
+          request.response.add(payload);
+        }
+        await request.response.close();
+      });
+      try {
+        final base = 'http://127.0.0.1:${server.port}';
+        final dispatcher = SourceHostDispatcher(
+          transport: HttpSourceTransport(),
+        );
+        final ok = await dispatcher.request(
+          'GET',
+          '$base/redirect',
+          readBytes: true,
+          decodeBody: false,
+        );
+        expect(ok.statusCode, 200);
+        expect(ok.url.path, '/font.ttf');
+        expect(ok.body, isEmpty);
+        expect(ok.bodyBytes, payload);
+
+        final missing = await dispatcher.request(
+          'GET',
+          '$base/missing',
+          readBytes: true,
+          decodeBody: false,
+        );
+        expect(missing.statusCode, 404);
+        expect(missing.body, isEmpty);
+        expect(missing.bodyBytes, payload);
+      } finally {
+        await subscription.cancel();
+        await server.close(force: true);
+      }
     },
   );
 }

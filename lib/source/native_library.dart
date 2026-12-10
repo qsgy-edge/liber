@@ -1,6 +1,8 @@
 import 'package:fjs/fjs.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'source_font_cache.dart';
+
 /// The one native library behind both the JavaScript runtime and the HTML rule
 /// adapter.
 ///
@@ -31,6 +33,7 @@ class NativeLibrary {
   /// alive, which keeps a Dart process (and a widget test) from settling.
   static void dispose() {
     if (_init == null) return;
+    SourceFontCache.releaseAll();
     LibFjs.dispose();
     _init = null;
   }

@@ -86,6 +86,12 @@ independent of the JavaScript runtime:
 conversion tables it ships are recorded in `liber_text/assets/hanlp-tc/PROVENANCE.md`
 with the decision in ADR 0010.
 
+`libfjs/src/font.rs` and `libfjs/src/api/font.rs` implement bounded TrueType
+outline parsing and character de-obfuscation (`font_parse`, `font_replace`, and
+the opaque `FontQuery` handle) inside `libfjs`, reusing its `sha2` dependency
+and Rust test suite. The Dart API is `lib/src/frb/api/font.dart`, re-exported
+from `lib/fjs.dart`.
+
 Build through the package's existing cargokit integration when building Flutter.
 Cargokit defaults `CARGO_BUILD_BUILD_DIR` to `{cargo-cache-home}/liber/build`,
 and CI uses and caches the same directory. `CARGOKIT_RUST_TOOLCHAIN` overrides

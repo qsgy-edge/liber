@@ -362,6 +362,7 @@ class HttpSourceTransport implements BookSourceTransport, SourceHttpTransport {
             target,
             sourceRequest.maxResponseBytes,
             readBytes: sourceRequest.readBytes,
+            decodeBody: sourceRequest.decodeBody,
             wasRedirected: wasRedirected,
           );
         } finally {
@@ -425,6 +426,7 @@ class HttpSourceTransport implements BookSourceTransport, SourceHttpTransport {
     Uri url,
     int maxResponseBytes, {
     bool readBytes = false,
+    bool decodeBody = true,
     bool? wasRedirected,
   }) async {
     final bytes = <int>[];
@@ -442,7 +444,7 @@ class HttpSourceTransport implements BookSourceTransport, SourceHttpTransport {
     return SourceHttpResponse(
       statusCode: response.statusCode,
       headers: Map<String, List<String>>.unmodifiable(headers),
-      body: await decodeSourceResponseBody(raw, headers),
+      body: decodeBody ? await decodeSourceResponseBody(raw, headers) : '',
       url: url,
       bodyByteLength: raw.length,
       // Only a caller that asked for bytes keeps them: the decoded body above
