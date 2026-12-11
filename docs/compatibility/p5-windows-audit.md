@@ -1,8 +1,12 @@
 # P5 Book Source compatibility audit
 
-[#74](https://github.com/qsgy-edge/liber/issues/74) remains open. The Windows
-comparisons below refresh the checked-in fixtures, not the external device
-bundles or the other platforms. The P5 aggregate is withheld.
+[#74](https://github.com/qsgy-edge/liber/issues/74) remains open. The records
+below cover checked-in historical fixtures, host-JVM selected fixtures, and
+refreshed selected-reference (`a7d37f17`) device bundles replayed across
+Windows x64, Linux ARM64, and Android ARM64. The P5 aggregate remains withheld
+while Reader #17's timeout-policy witness, #67 `imageStyle` layout recapture,
+real-app confirmation/reading driven flows, and the Apple milestone remain
+outstanding.
 
 - Historical reference: `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
 - Selected reference: Legado `3.26101819`, `a7d37f1707a70a459ad708f4fe79341d1e42d716`.
@@ -58,51 +62,73 @@ independent invocation. The destination tests consume both reference revisions.
 
 ## Selected device reference and destination receipts
 
-The non-Apple [Spec A acceptance](https://github.com/qsgy-edge/liber/issues/133#issuecomment-7215371536)
-is bound to `1d0ac8757bb2937bbcb05786f4320a5b1fbfa736` and its original binaries on
-Windows, Linux ARM64 and Android ARM64. The Git tree contains the ordinary-source
-corpora and tools. The original Spec A selected device bundles are external;
-no usable copies were found in the accessible local evidence directory.
-Replaying an older committed golden does not refresh a selected device row.
+The original non-Apple [Spec A acceptance](https://github.com/qsgy-edge/liber/issues/133#issuecomment-7215371536)
+was bound to `1d0ac8757bb2937bbcb05786f4320a5b1fbfa736`; its original external
+device bundles were unavailable locally, so the selected `a7d37f17` device
+references for JSON multi-URL, A1, A2, and A3 (non-image) were freshly
+recaptured on handset `3d7ec5ed` (`Redmi/socrates/socrates:16/BP2A.250605.031.A3/OS3.0.304.0.WMKCNXM:user/release-keys`,
+`com.legado.app.debug` SHA-256 `593cc00c7d588e78cc32775d85aeb4d05957c6fd56f4ba942096753e8a5283b5`,
+WebView `com.google.android.webview` `159.0.8154.33` / `815403313`, with
+`FirebaseStartupIsolation` pre-binding containment and byte-identical protected
+private inventories). Replaying an older committed golden does not refresh a
+selected device row.
 
-| v1 row | Selected evidence and current boundary |
+Refreshed three-platform destination binaries (rebuilt after `b934432`, #22,
+#45, `f72276d`, #33, and the JSON multi-URL fixes):
+
+- **Windows x64** (`master@5355221` / `115f55e`): `build/windows/x64/runner/Debug/fjs.dll`
+  SHA-256 `4a22f0c4d4e0e3d5b683f593e25ea2ead3dec04c06bd88b5a92500dc66931a80`.
+- **Linux ARM64** (`master@5355221` / `115f55e`, Ubuntu 26.04 aarch64):
+  ELF64 AArch64 `libfjs.so` SHA-256
+  `237efd9d30271945e4c44a7812d3757193018f30d196f837d276158b024f99d0` (also
+  `host_surface_gate.dart` 110/110 and `ci_runtime.py linux aarch64-unknown-linux-gnu` exit 0).
+- **Android ARM64** (`master@115f55e`, isolated companion
+  `com.liber.liber.spec133replay.v115f55e`, APK SHA-256
+  `3580f67f08900929846fad0dc44872c299299e00caace2f2ed090cd23cae6f4d`):
+  ELF64 AArch64 `lib/arm64-v8a/libfjs.so` SHA-256
+  `49c2aa842193255acae3778ff84204fd8daaadeb58d2088f712c2b4734b0ae57`
+  (19/19 distinct-OS-process recordings completed).
+
+| v1 row | Selected evidence and current three-platform status |
 |---|---|
-| `loginUrl`, `loginCheckJs`, `loginUi` | [A2 AUTH](https://github.com/qsgy-edge/liber/issues/137#issuecomment-6573568280) compares static login, stage hooks, stored headers and seed/restart. The interactive static form is product-tested; AUTH does not compare it. Dynamic login UI is external. |
-| `enabledCookieJar` | AUTH covers sources with the jar enabled and disabled, cookie use and restart. Cookie ownership and named storage differences remain in the contract. |
-| TOC fields `updateTime`, `isVolume`, `isVip`, `isPay`; `bookUrlPattern` | [A3 FIELDS](https://github.com/qsgy-edge/liber/issues/138#issuecomment-7215369643), including the [four marker/URL cases](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394). The full A3 receipt records seven corpora, 29 cases / 90 requests / 28 strict rows per destination. |
-| Source, book and chapter variables; snapshots | [A1 STATE](https://github.com/qsgy-edge/liber/issues/146#issuecomment-6556444760): 26 observations / 17 requests including restart, source isolation and TOC variable restoration. Snapshot coverage is limited to the recorded lifecycle and fields. |
-| Local `jsLib` | A1 JSLIB v3: 18 observations / 7 requests; independent of the historical v2 comparison. |
-| `concurrentRate`; `java.ajax`, `ajaxAll`, header-string `connect`, `source.getHeaderMap` | A2 HTTP-BOUNDARY compares the enumerated forms, including both rate forms and cancellation. Two positives each had 46 observations / 55 requests with 61 strict differences, all named, zero unattributed. This is not raw HTTP parity. |
-| #14 multi-URL pagination | A2 covers the HTML TOC/body list cohorts. `JSON-MULTI-URL-01` covers JSON TOC/content against the selected Android 36 reference: Windows 5 pass / 11 named `notCompared` / 0 fail. Android and Linux ARM64 product comparisons are `not-run`. |
-| #66 HTML list read | [A3 scalar/list](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 45 scalar + 11 list matches at the selected checkpoint. The list bundle includes a narrow JSON string-array case; it is separate from the committed historical HTML 45. |
-| #67 `imageStyle` | A3 records four body layouts and 20 target image requests across the three non-Apple destinations. The raw capture and layout comparison bundle are not in the repository; recover the inputs or recapture. Windows `TEXT` slot fitting is a named difference. |
-| #17 reader title/body user replace rules | [Selected reader receipt](https://github.com/qsgy-edge/liber/issues/138#issuecomment-6636002394): 13 pass / 0 fail / 2 named `notCompared`, using a fresh successful partition and a separate failed-timeout witness. No local raw bundle. The historical `tool/replace_rule_oracle/evidence/comparison.json` is a report, not a golden; the reference capture for that report is not checked in. |
+| `loginUrl`, `loginCheckJs`, `loginUi` | A2 AUTH (`AUTH-SESSION-01` `wv159` v3, two independent seed/restart pairs, collector APK `625c54dd...`): **Windows, Linux ARM64, and Android ARM64 all exit 0 across both pairs** (Windows & Linux 15/15 negative controls; Android distinct-process `owner.json` handoff verified). Compares static login, stage hooks, stored headers and seed/restart; interactive static form is product-tested, dynamic login UI is external. |
+| `enabledCookieJar` | Covered by the refreshed A2 AUTH (`wv159` v3) three-platform pass above (jar enabled/disabled, cookie use and restart). Cookie ownership and named storage differences remain in the contract. |
+| TOC fields `updateTime`, `isVolume`, `isVip`, `isPay`; `bookUrlPattern` | A3 FIELDS (`FIELDS-02`, 7 selected corpora: `book-url-markers`, `chapter-lifecycle`, `chapter-relative`, `chapter-identity`, `reader-followthrough`, `reader-json-replace`, `reader-title-lifecycle`; consolidated A3 collector `io.liber.oracle.a3` APK `62d75a96...`, `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all 7/7 exit 0 (`pass`, 0 differences, 0 `notCompared`)**. |
+| Source, book and chapter variables; snapshots | A1 STATE (`STATE-SESSION-01` v3, 26 observations / 17 requests including restart, source isolation and TOC variable restoration): **Windows, Linux ARM64, and Android ARM64 all exit 0 (`pass`)** (Windows & Linux 9/9 negative controls; Android distinct-process `owner.json` handoff verified). Snapshot coverage is limited to the recorded lifecycle and fields. |
+| Local `jsLib` | A1 JSLIB v3 (18 observations / 7 requests): **Windows, Linux ARM64, and Android ARM64 all exit 0 (`pass`, 0 mismatches)**; independent of historical v2. |
+| `concurrentRate`; `java.ajax`, `ajaxAll`, header-string `connect`, `source.getHeaderMap` | A2 HTTP-BOUNDARY v4 (46 observations / 55 requests, monotonic clock aligned via `SourceRateLimiter.nowMillis()`): **Windows, Linux ARM64, and Android ARM64 all complete with 0 rate-limiter discrepancies**, strict comparator reporting `differences` with **61 named-approved / 0 unattributed per positive capture** (122 named / 0 unattributed across two positives; 62/62 controls pass on all three platforms). This is not raw HTTP parity. |
+| #14 multi-URL pagination | A2 covers HTML TOC/body list cohorts. `JSON-MULTI-URL-01` covers JSON TOC/content against the checked-in Android 36 reference (`golden.json` `2813a90c...`, `manifest.json` `1f6d88df...`): **Windows, Linux ARM64, and Android ARM64 all exit 0 (`5 pass / 11 named notCompared / 0 fail`)**. |
+| #66 HTML list read | A3 HTML (`HTML-SELECTED-01` 45 scalar + `HTML-LIST-SELECTED-01` 11 list, same admitted A3 `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all 2/2 exit 0 (`pass`, 0 mismatches)** (Windows via `tool/html_adapter_gate.dart`; Linux ARM64 and Android ARM64 via `tool/a3_consolidated_oracle/compare_recorded.dart` with 4/4 negative controls passing). |
+| #67 `imageStyle` | Original A3 recorded four body layouts and 20 target image requests across the three non-Apple destinations, but the raw capture and layout comparison bundle are unavailable locally and **not yet recaptured** (requires a `ContentTextView.CallBack`-linked `AppCompatActivity` collector plus three-platform Flutter reader driving). Windows `TEXT` slot fitting remains a named difference. |
+| #17 reader title/body user replace rules | A3 Reader (`REPLACE-17` v2, 14-case non-timeout partition under `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all report `partial-missing-timeout-witness` (`13 pass / 0 fail / 1 named notCompared [refusal] / 1 not-run [timeout]`)**. Because the separate historical timeout-policy witness is absent locally, this is explicitly partial and **not** a formal #17 pass. Historical `tool/replace_rule_oracle/evidence/comparison.json` remains a report, not a golden. |
 
 ### JSON-MULTI-URL-01
 
 The selected `a7d37f17` reference is bound by
 [`golden.json`](../../tool/json_multi_url_oracle/evidence/android-36-a7d37f17/golden.json)
+(SHA-256 `2813a90c98bc71724997e1124044b9352b033050f93ca8d915eecd8a789b0f3a`)
 and its [manifest](../../tool/json_multi_url_oracle/evidence/android-36-a7d37f17/manifest.json)
-(two independent Android 36 positives and one non-promotable missing-response control).
-Windows replay from `master` at `e5cb6aeb011496a3ff62cdde598a33f2561ae6b3`
-with the JSON pagination fixes and the debug DLL pinned above exited 0 for both
-commands. Of 16 cases, 5 passed strictly, 10 recorded `page-list-scheduling`, and
-1 recorded `sequential-cycle-refusal`; no unmatched differences remained.
+(SHA-256 `1f6d88df2642c1f355246acfac0403ee15fa7f13456e28b88664ca18472f444f`;
+two independent Android 36 positives and one non-promotable missing-response
+control, refreshed with `FirebaseStartupIsolation` containment).
+Replay on **Windows x64**, **Linux ARM64**, and **Android ARM64** all exited 0:
+of 16 cases, 5 passed strictly, 10 recorded `page-list-scheduling`, and 1
+recorded `sequential-cycle-refusal`; zero unmatched differences remained.
 
 ```text
-dart run tool/json_multi_url_oracle/runner.dart <dll> tool/json_multi_url_oracle/fixtures-selected.json <windows-after-fix.json>
-dart run tool/json_multi_url_oracle/compare.dart tool/json_multi_url_oracle/fixtures-selected.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/golden.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/manifest.json <windows-after-fix.json> <windows-compare-after-fix.json>
+dart run tool/json_multi_url_oracle/runner.dart --platform=<windows|linux|android> <fjs-lib> tool/json_multi_url_oracle/fixtures-selected.json <destination.json>
+dart run tool/json_multi_url_oracle/compare.dart tool/json_multi_url_oracle/fixtures-selected.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/golden.json tool/json_multi_url_oracle/evidence/android-36-a7d37f17/manifest.json <destination.json> <compare.json>
 ```
 
 **Affected destination reruns (Windows, Linux ARM64, Android ARM64).**
-`b934432` changed the shared request admission clock: refresh A2 timing,
-long-request and cancellation observations. #22 (`42ed5d0`) and #45 (`d89f7e0`)
-changed shared HTML splitting/selection and field reads: refresh affected HTML
-four-stage, pagination, scalar/list, and rendered-document extraction rows.
-LLRT retirement (`f72276d`) and #33 (`26480d4`, `213215f`) changed the shared
-native/JS runtime and login-check wrapper: refresh scripted A1 JSLIB/STATE,
-A2 AUTH/header/helper and A3 scripted rows, and the app's JS-to-confirmation-to-reading
-path. Reuse unaffected observations only under their original bindings.
+The shared-change differential reruns triggered by `b934432`, #22 (`42ed5d0`),
+#45 (`d89f7e0`), LLRT retirement (`f72276d`), and #33 (`26480d4`, `213215f`)
+are now complete across Windows x64, Linux ARM64, and Android ARM64 for
+`JSON-MULTI-URL-01`, A1 (`JSLIB`/`STATE`), A2 (`AUTH`/`HTTP-BOUNDARY`), and
+A3 (`FIELDS-02` ×7, `HTML` ×2, Reader `#17` 14-case success partition).
+Remaining non-Apple verification items are: (1) Reader `#17` timeout-policy
+witness, (2) `#67` `imageStyle` layout recapture/re-comparison, and (3) real-app
+JS-to-confirmation-to-reading driven flows on the updated product builds.
 
 ## Independent WebView destinations
 
@@ -133,8 +159,10 @@ Apple supplemental milestone.
 | #32 `startBrowser*`, `getVerificationCode`, `openUrl` | `policy-rejected` against frozen unconfirmed `SourceVerificationHelp`, for visible and non-UI paths alike (ADR 0011 §4). B3, product tests and the host gate cover product-confirmed behavior. |
 | #17 `tocUiUseReplace = true` | v1-external. `listTitle` retains the frozen default (conversion without user title rules). Reader title/body replacement remains in scope above. |
 
-#74 remains open. The JSON multi-URL reference and Windows comparison are
-available; the Android and Linux ARM64 product rows, recovery or recapture of
-the external Spec A/#67 bundles, and affected destination reruns remain for the
-corresponding non-Apple P5 claim. Apple product rows remain `not-run`. See the
+#74 remains open. The refreshed three-platform (Windows x64, Linux ARM64,
+Android ARM64) comparisons for `JSON-MULTI-URL-01`, A1, A2, and A3 (7 FIELDS,
+2 HTML, and Reader #17's 14-case non-timeout partition) are complete; the
+missing Reader #17 timeout-policy witness, #67 `imageStyle` layout recapture,
+and real-app confirmation/reading driven flows remain for the corresponding
+non-Apple P5 claim. Apple product rows remain `not-run`. See the
 [delivery gates](delivery-phases.md) and [differential contract](book-source-differential-contract.md).

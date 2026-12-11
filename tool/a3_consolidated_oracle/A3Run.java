@@ -59,7 +59,6 @@ public final class A3Run {
                 throw new IllegalStateException("A3 process start time absent");
             }
             processStartTicks = fields[19];
-            webViewProvider = verifyWebViewCandidate(target);
         } catch (Exception error) {
             throw new IllegalStateException("A3 pre-application identity could not be verified", error);
         }
@@ -103,6 +102,7 @@ public final class A3Run {
     }
 
     public JSONObject afterBind(boolean retainOwner) throws Exception {
+        webViewProvider = verifyWebViewCandidate(scratch);
         firebaseStartupContainment = scratch.firebaseStartupReceipt();
         if (retainOwner) {
             File owner = new File(scratch.root, "a3-owner.json");

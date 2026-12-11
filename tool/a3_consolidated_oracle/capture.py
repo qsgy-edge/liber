@@ -1,6 +1,7 @@
 """Host admission and serial capture of the selected A3 collector (Windows)."""
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -381,9 +382,18 @@ def capture_one(trace, key, profile, baseline):
     owner = process_owner = None
     if profile['family'] == 'fields':
         root = profile['scratchRoot']
-        raw_report = as_app(trace, 'read-report', 'cat ' + shlex.quote(root + '/field-oracle.json'), TARGET)
-        raw_owner = as_app(trace, 'read-owner', 'cat ' + shlex.quote(root + '/owner.json'), TARGET)
-        raw_process_owner = as_app(trace, 'read-process-owner', 'cat ' + shlex.quote(root + '/a3-owner.json'), TARGET)
+        raw_report = base64.b64decode(
+            re.sub(rb'\s+', b'', as_app(trace, 'read-report', 'base64 < ' + shlex.quote(root + '/field-oracle.json'), TARGET)),
+            validate=True,
+        )
+        raw_owner = base64.b64decode(
+            re.sub(rb'\s+', b'', as_app(trace, 'read-owner', 'base64 < ' + shlex.quote(root + '/owner.json'), TARGET)),
+            validate=True,
+        )
+        raw_process_owner = base64.b64decode(
+            re.sub(rb'\s+', b'', as_app(trace, 'read-process-owner', 'base64 < ' + shlex.quote(root + '/a3-owner.json'), TARGET)),
+            validate=True,
+        )
         owner, process_owner = strict(raw_owner), strict(raw_process_owner)
     report_path = emit('report.json', trace, raw_report)
     report = strict(raw_report)
@@ -419,21 +429,23 @@ def capture_one(trace, key, profile, baseline):
             'inventoryAfterSha256': sha(trace.directory / 'after-private.stdout')}
 
 
-def batch_work(out, profiles, apk_sha, java_home, sdk, install_path, replay=False):
+def batch_work(out, profiles, apk_sha, java_home, sdk, install_path, replay=False, reuse_installed=False):
     trace = Transcript(out, SERIAL, replay)
     no_processes(trace, 'prebatch-processes', (TARGET, PACKAGE), require)
     require(trace.call('device', 'get-state').strip() == b'device', 'ADB target is not ready')
     runtime(trace, 'batch', None, apk_sha)
     require(trace.call('private-root', 'shell', 'run-as', TARGET, 'pwd').decode().strip() == PRIVATE_ROOT,
             'target-private root differs')
-    package_path(trace, 'not-installed', PACKAGE, require, absent=True)
+    if not reuse_installed:
+        package_path(trace, 'not-installed', PACKAGE, require, absent=True)
     baseline = protected_inventory(trace, 'private-baseline', PRIVATE_ROOT, TARGET, FIELDS)
     require(all(baseline.get(path, (None,))[0] == 'F' for path in FIELDS.FROZEN_APP_STORE)
             and all(baseline.get(path, (None,))[0] == 'D' for path in ('.', 'cache', 'databases', 'shared_prefs', 'files')),
             'protected private inventory is incomplete')
     require(all(not namespace_of(baseline, profile) for profile in profiles.values()), 'pre-existing owned paths; refusing')
-    print_status = trace.call('install', 'install', '--user', '0', '-t', install_path, timeout=120)
-    require(print_status.decode().splitlines()[-1:] == ['Success'], 'collector installation success not proved')
+    if not reuse_installed:
+        print_status = trace.call('install', 'install', '--user', '0', '-t', install_path, timeout=120)
+        require(print_status.decode().splitlines()[-1:] == ['Success'], 'collector installation success not proved')
     installed = package_path(trace, 'installed-path', PACKAGE, require)
     remote_sha(trace, 'installed-sha', installed, apk_sha, require)
     installed_copy = out / 'installed.apk'
@@ -491,7 +503,10 @@ def verify_batch(receipt, fixture, golden, source, java_home, sdk):
     golden_sha = sha(golden)
     require(golden_sha == sha(member) and golden_sha == data['captures'][key]['reportSha256'],
             'golden is not this reference capture (role or hash differs)')
-    trace_data = batch_work(out, profiles, record['apkSha256'], java_home, sdk, data['installPath'], replay=True)
+    install_mode = data.get('installMode', 'install')
+    require(install_mode in ('install', 'reuse-installed'), 'invalid A3 installMode')
+    trace_data = batch_work(out, profiles, record['apkSha256'], java_home, sdk, data['installPath'],
+                            replay=True, reuse_installed=(install_mode == 'reuse-installed'))
     require(all(data.get(k) == v for k, v in trace_data.items()), 'batch transcript differs from receipt')
     admitted = {'status': 'admitted', 'schema': SCHEMA, 'captureCommit': record['sourceCommit'],
                 'goldenSha256': golden_sha, 'fixtureSha256': chosen_sha, 'fixtureSha256Lf': profile['sha256Lf'],
@@ -518,6 +533,8 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--fixture', type=Path)
     parser.add_argument('--golden', type=Path)
+    parser.add_argument('--reuse-installed', action='store_true',
+                        help='verify and reuse an already-installed exact A3 collector APK')
     parser.add_argument('--frozen-source', type=Path, required=True)
     parser.add_argument('--java-home', type=Path, required=True)
     parser.add_argument('--android-sdk', type=Path, required=True)
@@ -545,9 +562,12 @@ def main():
             'capture input changed after preflight')
     publish(out / 'preflight.json', record)
     install = str(out / 'a3-oracle.apk')
-    data = batch_work(out, profiles, record['apkSha256'], args.java_home, args.android_sdk, install)
-    publish(out / 'batch-receipt.json', {'schema': SCHEMA, 'status': 'captured', 'preflight': record,
-                                         'installPath': install, **data})
+    data = batch_work(out, profiles, record['apkSha256'], args.java_home, args.android_sdk, install,
+                      reuse_installed=args.reuse_installed)
+    receipt_body = {'schema': SCHEMA, 'status': 'captured', 'preflight': record, 'installPath': install, **data}
+    if args.reuse_installed:
+        receipt_body['installMode'] = 'reuse-installed'
+    publish(out / 'batch-receipt.json', receipt_body)
     print('Captured and finalized: ' + str(out / 'batch-receipt.json'))
 
 

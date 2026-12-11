@@ -70,10 +70,12 @@ def no_processes(trace, label, packages, require):
         result = trace.call(f'{label}-{attempt}', 'shell', 'ps', '-A', '-o', 'PID,NAME')
         lines = result.decode().splitlines()
         require(lines and lines[0].split() == ['PID', 'NAME'], 'invalid ps inventory')
+        names = []
         for line in lines[1:]:
-            match = re.fullmatch(r'\s*([1-9][0-9]*)\s+(\S+)\s*', line)
+            match = re.fullmatch(r'\s*([1-9][0-9]*)\s+(\S.*)', line)
             require(match, 'cannot parse ps row')
-        busy = [line for line in lines[1:] if any(line.split()[1].split(':')[0] == p for p in packages)]
+            names.append(match.group(2).strip())
+        busy = [name for name in names if any(name.split(':')[0] == p for p in packages)]
         if not busy:
             return
         if not trace.replay:
