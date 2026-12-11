@@ -361,14 +361,15 @@ naturally across lines or pages. The image preserves its source aspect ratio.
 - Selected Android reference: require one non-block image column and check the
   recorded edges of any adjacent text columns on its line. The rendered pixels
   must match the image column's width and be vertically centered on the line.
-- Windows Flutter reader: center the whole image, without cropping or
-  distortion, at the largest size that fits its inline slot. The slot still
-  participates in line wrapping without covering adjacent text. Unused space
-  on either axis is an accepted Windows difference; the painted pixels need
-  not fill the slot's width.
+- Flutter reader (Windows x64, Linux ARM64, Android ARM64): center the whole
+  image, without cropping or distortion, at the largest size that fits its
+  inline slot. The slot still participates in line wrapping without covering
+  adjacent text. Unused space on either axis is an accepted Flutter reader
+  difference on those platforms; the painted pixels need not fill the slot's
+  width.
 
 `DEFAULT`, `FULL`, and `SINGLE` retain their block layout checks. Require the
-four rendered modes and all 20 bound requests; native and Windows evidence
+four rendered modes and all 20 bound requests; native and destination evidence
 and the reader progress gate stay separate.
 
 ### TOC chapter-variable restoration

@@ -4,7 +4,7 @@
 below cover checked-in historical fixtures, host-JVM selected fixtures, and
 refreshed selected-reference (`a7d37f17`) device bundles replayed across
 Windows x64, Linux ARM64, and Android ARM64. The P5 aggregate remains withheld
-while Reader #17 timeout and refusal remain `notCompared`, the named Windows
+while Reader #17 timeout and refusal remain `notCompared`, the named Flutter
 `TEXT` layout difference remains, and the Apple milestone remains outstanding.
 
 - Historical reference: `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
@@ -135,11 +135,10 @@ product observations do not replace the formal #14 differential rows.
 
 The #67 reference receipt binds the process owner and Firebase startup
 containment, 20 GETs and 26 unchanged protected private files. `TEXT` uses the
-same 20×36 logical-pixel `BoxFit.contain` slot on all three Flutter destinations.
-Painted bounds are 18×36 on Windows and Linux and 17.71×36 on Android. The
-comparison records Linux and Android under its shared slot-fitting check;
-Windows alone retains the contract's named `TEXT` difference. These observations
-do not extend the named difference to Linux or Android.
+same 20×36 logical-pixel `BoxFit.contain` slot on all three Flutter destinations
+(painted bounds 18×36 on Windows and Linux ARM64, and 17.71×36 on Android ARM64),
+covered by the contract's named `TEXT` slot-fitting difference for Windows,
+Linux ARM64, and Android ARM64.
 
 External evidence under `%LOCALAPPDATA%/liber-evidence/issue74-recapture/`
 (SHA-256 prefixes):
@@ -186,7 +185,7 @@ Apple supplemental milestone.
 #74 remains open. The refreshed three-platform (Windows x64, Linux ARM64,
 Android ARM64) comparisons for `JSON-MULTI-URL-01`, A1, A2, and A3 (7 FIELDS,
 2 HTML, and Reader #17's 14-case non-timeout partition) are complete; the
-Reader #17 timeout and refusal remain `notCompared`, and the Windows `TEXT`
+Reader #17 timeout and refusal remain `notCompared`, and the Flutter `TEXT`
 layout difference remains named for the corresponding non-Apple P5 claim.
 Apple product rows remain `not-run`. See the
 [delivery gates](delivery-phases.md) and [differential contract](book-source-differential-contract.md).
