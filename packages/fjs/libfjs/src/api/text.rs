@@ -1,19 +1,26 @@
 //! # Text Engine API
 //!
 //! The product's entry to `liber_text`: what a local file is, one pass that
-//! indexes it, bounded window reads, and the frozen reader's Chinese
-//! conversion.
+//! indexes it, bounded window reads, the frozen reader's Chinese conversion,
+//! and fixed-data Chinese Pinyin label collation.
 //!
 //! `docs/user-data-contract.md` D4/D10 decide the shape. A local TXT is decoded
 //! once and indexed into `text_index` (sparse byte ↔ code-unit anchors at line
 //! starts plus chapter boundaries); the reader afterwards asks for a window of a
 //! few tens of KB around a stored offset and never for the whole book. Index and
 //! window calls are asynchronous on purpose — the decode happens on a worker
-//! thread, not on the UI isolate — while conversion is synchronous, because a
-//! Book Source rule evaluates `java.t2s` inside its own script.
+//! thread, not on the UI isolate — while conversion and batch label collation
+//! are synchronous across the bridge (`java.t2s` runs inside a Book Source
+//! script, and UI label sorting passes one small batch).
 
 use flutter_rust_bridge::frb;
 use liber_text as engine;
+
+/// Sorts one batch of labels by Chinese Pinyin collation and then UTF-16.
+#[frb(sync)]
+pub fn text_sort_chinese_labels(labels: Vec<Vec<u16>>) -> Vec<Vec<u16>> {
+    engine::sort_chinese_labels(labels)
+}
 
 /// Offsets, lengths and limits cross the bridge as `i64`: Dart's `int` is 64
 /// bits wide on every platform this product ships, while `frb`'s `u64` becomes

@@ -93,9 +93,11 @@ final RegExp _chapterNumberPattern = RegExp(r'^\[(\d+)]');
 ///   `flowEnabledGroups` includes only enabled sources' groups. Membership
 ///   uses the store's split/trimmed `groupNames`, not SQL LIKE: whitespace and
 ///   wildcard/case behavior can differ. String imports split on `[,;，；]`
-///   (#118); array entries keep punctuation within each group name. Menu order
-///   is Dart string order, not the frozen `cnCompare`'s Chinese ICU collation
-///   (no equivalent is shipped).
+///   (#118); array entries keep punctuation within each group name. After the
+///   all-sources entry, ICU4X `zh-u-co-pinyin` matches the measured primary
+///   `cnCompare` order from Legado `a7d37f17` (240 enabled labels and synthetic
+///   labels). Collation-equal labels stay distinct, with UTF-16 order as the
+///   deterministic second key.
 ///   A populated group whose searches all succeed but return no hits asks
 ///   before searching all groups; request failures are shown, not treated as
 ///   proof that the group has no results. Cancel keeps the selected group.
@@ -397,6 +399,7 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
     try {
       final store = widget.service.store;
       final stored = await store.sourceSnapshots();
+      if (!_isCurrent(generation)) return;
       // Keep #114's raw-vs-typed authority exactly as ShelfService.sources
       // does, and use the store's already normalized group membership.
       final loaded = [
@@ -416,12 +419,10 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
           snapshot.row.bookSourceUrl:
               (jsonDecode(snapshot.row.groupNames) as List).cast<String>(),
       };
-      final groups =
-          enabled
-              .expand((source) => groupsBySource[source.id]!)
-              .toSet()
-              .toList()
-            ..sort();
+      final groups = await TextEngine.sortChineseLabels(
+        enabled.expand((source) => groupsBySource[source.id]!).toSet().toList(),
+      );
+      if (!_isCurrent(generation)) return;
       final requested = group ?? await store.setting('searchGroup') ?? '';
       // Read on every load, like the search group: the setting is the space's,
       // not this page instance's.

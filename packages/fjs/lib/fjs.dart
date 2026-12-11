@@ -89,7 +89,7 @@ export 'src/frb/api/html.dart';
 // TrueType outline queries for Book Source content de-obfuscation (Liber).
 export 'src/frb/api/font.dart';
 
-// Text engine: encodings, indexing, window reads, Chinese conversion (Liber)
+// Text engine: encodings, indexing, window reads, Chinese conversion & collation (Liber)
 export 'src/frb/api/text.dart';
 
 // Verified desktop file copies, fingerprints and backed-up replacement.

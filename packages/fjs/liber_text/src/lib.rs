@@ -1,5 +1,5 @@
 //! Liber's Rust text engine: encoding detection, one-pass indexing, window
-//! decoding and Chinese conversion for local files.
+//! decoding, Chinese conversion, and fixed-data Chinese Pinyin label collation.
 //!
 //! The product's contract (`docs/user-data-contract.md`, D4 and D10) fixes what
 //! this crate owns: a local TXT is decoded once, indexed in one streaming pass
@@ -33,9 +33,11 @@
 //! detector, which exists for exactly this GBK/Big5 case. `dart:convert` can do
 //! none of this, which is why the decode lives on this side of the bridge.
 
+mod collation;
 mod convert;
 mod scan;
 
+pub use collation::sort_chinese_labels;
 pub use convert::{ConvertTarget, Direction, convert, convert_to};
 pub use scan::{
     Anchor, Chapter, Index, IndexOptions, SeparatorScanOptions, SeparatorSpan, TextError, Window,

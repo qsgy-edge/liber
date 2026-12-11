@@ -79,7 +79,7 @@ class LibFjs extends BaseEntrypoint<LibFjsApi, LibFjsApiImpl, LibFjsWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1150436709;
+  int get rustContentHash => -2018172935;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -626,6 +626,9 @@ abstract class LibFjsApi extends BaseApi {
       required String trimChars,
       required bool stopAtLf,
       required PlatformInt64 maxScanBytes});
+
+  List<Uint16List> crateApiTextTextSortChineseLabels(
+      {required List<Uint16List> labels});
 
   RustArcIncrementStrongCountFnType
       get rust_arc_increment_strong_count_FontQuery;
@@ -5625,6 +5628,31 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         ],
       );
 
+  @override
+  List<Uint16List> crateApiTextTextSortChineseLabels(
+      {required List<Uint16List> labels}) {
+    return handler.executeSync(SyncTask(
+      callFfi: () {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_list_list_prim_u_16_strict(labels, serializer);
+        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 186)!;
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_list_list_prim_u_16_strict,
+        decodeErrorData: null,
+      ),
+      constMeta: kCrateApiTextTextSortChineseLabelsConstMeta,
+      argValues: [labels],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiTextTextSortChineseLabelsConstMeta =>
+      const TaskConstMeta(
+        debugName: "text_sort_chinese_labels",
+        argNames: ["labels"],
+      );
+
   Future<void> Function(int, dynamic)
       encode_DartFn_Inputs_bridge_request_Output_js_result_AnyhowException(
           FutureOr<JsResult> Function(BridgeRequest) raw) {
@@ -6763,6 +6791,20 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  List<Uint16List> dco_decode_list_list_prim_u_16_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_list_prim_u_16_strict)
+        .toList();
+  }
+
+  @protected
+  Uint16List dco_decode_list_prim_u_16_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint16List;
+  }
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<int>;
@@ -7086,6 +7128,12 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
       maxCodeUnits: dco_decode_i_64(arr[4]),
       maxScanBytes: dco_decode_i_64(arr[5]),
     );
+  }
+
+  @protected
+  int dco_decode_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -8087,6 +8135,26 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  List<Uint16List> sse_decode_list_list_prim_u_16_strict(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Uint16List>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_prim_u_16_strict(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint16List(len_);
+  }
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -8508,6 +8576,12 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
         codeUnitOffset: var_codeUnitOffset,
         maxCodeUnits: var_maxCodeUnits,
         maxScanBytes: var_maxScanBytes);
+  }
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint16();
   }
 
   @protected
@@ -9466,6 +9540,24 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
   }
 
   @protected
+  void sse_encode_list_list_prim_u_16_strict(
+      List<Uint16List> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_prim_u_16_strict(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_16_strict(
+      Uint16List self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint16List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_loose(
       List<int> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -9824,6 +9916,12 @@ class LibFjsApiImpl extends LibFjsApiImplPlatform implements LibFjsApi {
     sse_encode_i_64(self.codeUnitOffset, serializer);
     sse_encode_i_64(self.maxCodeUnits, serializer);
     sse_encode_i_64(self.maxScanBytes, serializer);
+  }
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint16(self);
   }
 
   @protected

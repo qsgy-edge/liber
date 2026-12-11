@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 publish = false
-description = "Encoding detection, one-pass indexing, window decoding and Chinese conversion for Liber's local files"
+description = "Encoding detection, one-pass indexing, window decoding, Chinese conversion and Pinyin collation for Liber"
 
 [lib]
 crate-type = ["lib"]
@@ -20,5 +20,9 @@ chardetng = "1"
 # The frozen TXT chapter rules use lookbehind, and Dart's RegExp has none.
 # `liber_html` already builds on the same engine.
 fancy-regex = "0.17"
+# Fixed collation code and compiled data keep Chinese label order independent
+# of the host OS, ICU version, and user locale.
+icu_collator = "=2.4.1"
+icu_locale_core = "=2.4.0"
 
 [workspace]

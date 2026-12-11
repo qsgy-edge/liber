@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fjs/fjs.dart' show ConvertTarget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/local/text_engine.dart';
@@ -51,5 +53,16 @@ void main() {
         TextEngine.s2t(text),
       );
     }
+  });
+
+  test('中文排序：原样返回不成对的 UTF-16 码元并保持拼音主序', () async {
+    final first = jsonDecode(r'"\ud800"') as String;
+    final second = jsonDecode(r'"\ud801"') as String;
+    expect(await TextEngine.sortChineseLabels(['\ufffd', second, first]), [
+      first,
+      second,
+      '\ufffd',
+    ]);
+    expect(await TextEngine.sortChineseLabels(['合', '备']), ['备', '合']);
   });
 }

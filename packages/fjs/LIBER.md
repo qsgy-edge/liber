@@ -75,10 +75,11 @@ the new html API the exposed surface is unchanged. The `tool/check_frb_*` script
 that `libfjs/cargokit.yaml` lists as hash inputs are not vendored in this
 repository, so regeneration is the only consistency check here.
 
-`liber_text/` is the second Liber crate in that same native build: the local-file
-text engine (encoding detection through `encoding_rs` and `chardetng`, one-pass
+`liber_text/` is the second Liber crate in that same native build: the text
+engine (encoding detection through `encoding_rs` and `chardetng`, one-pass
 indexing into sparse byte ↔ code-unit anchors and chapter boundaries, bounded
-window reads, and the frozen reader's `t2s`/`s2t` conversion). `libfjs` depends on
+window reads, the frozen reader's `t2s`/`s2t` conversion, and ICU4X
+`zh-u-co-pinyin` batch label collation). `libfjs` depends on
 it by path and exposes `text_*` through `libfjs/src/api/text.rs`; the Dart API is
 `lib/src/frb/api/text.dart`, re-exported from `lib/fjs.dart`. Its own tests are
 independent of the JavaScript runtime:

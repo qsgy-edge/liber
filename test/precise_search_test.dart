@@ -13,6 +13,7 @@ import 'package:liber/source/book_source_service.dart';
 import 'package:liber/settings/reader_script.dart';
 import 'package:liber/source/html_source_pipeline.dart';
 import 'package:liber/source/js_source_runtime.dart' show variableMapOf;
+import 'package:liber/source/native_library.dart';
 import 'package:liber/source/precise_search.dart';
 import 'package:liber/source/precise_search_page.dart';
 import 'package:liber/store/database.dart';
@@ -20,6 +21,7 @@ import 'package:liber/store/shelf.dart';
 import 'package:liber/store/space_store.dart';
 
 import 'l10n_support.dart';
+import 'native_library.dart';
 import 'space_test_support.dart';
 
 /// The text a variable write stores, the frozen `GSON.toJson(variableMap)`
@@ -260,6 +262,9 @@ void main() {
     useMaterial3: true,
     visualDensity: VisualDensity.compact,
   );
+
+  setUpAll(() => NativeLibrary.initialize(libraryPath: nativeLibraryPath()));
+  tearDownAll(NativeLibrary.dispose);
 
   setUp(() async {
     // A widget test cannot await a background-isolate database
@@ -1046,7 +1051,7 @@ void main() {
         )
         .map((item) => item.value)
         .toList();
-    expect(items, ['', '备用', '常用', '精品'], reason: '确定的 Dart 字符序，不冒充冻结 ICU 排序');
+    expect(items, ['', '备用', '常用', '精品']);
     await tester.tap(find.byKey(const ValueKey('precise-group-备用')));
     await tester.pumpAndSettle();
 
@@ -1125,12 +1130,12 @@ void main() {
           .toList();
       expect(items, [
         '',
-        '合,并',
         '备用',
         '常用',
+        '合,并',
         '精品',
         '精品扩展',
-      ], reason: '确定的 Dart 字符序；仅启用成员；数组名称里的逗号保留');
+      ], reason: '中文排序；仅启用成员；数组名称里的逗号保留');
       await tester.tap(find.byKey(const ValueKey('precise-group-合,并')));
       await tester.pumpAndSettle();
       expect(await store.setting('searchGroup'), '合,并');
@@ -1140,6 +1145,72 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final reversed in [false, true]) {
+    testWidgets('分组：中文排序保留等价标签，反转来源顺序=$reversed', (tester) async {
+      tallSurface(tester);
+      final rows = [
+        {
+          ...sourceA.source,
+          'customOrder': reversed ? 2 : 1,
+          'bookSourceGroup': ['合', 'A', '2', '!', 'e\u0301', 'ab', '中'],
+        },
+        {
+          ...sourceC.source,
+          'customOrder': reversed ? 1 : 2,
+          'bookSourceGroup': [
+            '备',
+            'a',
+            '10',
+            '😀',
+            'é',
+            'a\u200bb',
+            '中\ufe0f',
+            '中\u200b',
+          ],
+        },
+      ];
+      await store.putSourceJsons(reversed ? rows.reversed.toList() : rows);
+      sourceA.hits.add(candidate('https://a.test', '1', name, author));
+      sourceC.hits.add(candidate('https://c.test', '1', name, author));
+      await pumpEntry(tester);
+
+      await tester.tap(find.byKey(const ValueKey('precise-source-group')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<CheckedPopupMenuItem<String>>(
+              find.byType(CheckedPopupMenuItem<String>),
+            )
+            .map((item) => item.value),
+        [
+          '',
+          '!',
+          '😀',
+          '10',
+          '2',
+          '备',
+          '合',
+          '中',
+          '中\u200b',
+          '中\ufe0f',
+          'a',
+          'A',
+          'ab',
+          'a\u200bb',
+          'e\u0301',
+          'é',
+        ],
+      );
+
+      await tester.tap(find.byKey(const ValueKey('precise-group-e\u0301')));
+      await tester.pumpAndSettle();
+      expect(await store.setting('searchGroup'), 'e\u0301');
+      expect(sourceA.searchCalls, 2);
+      expect(sourceC.searchCalls, 1, reason: 'é 不属于 e + 组合重音的分组');
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final missingGroup in ['不存在', '停用组', '精']) {
     testWidgets('分组 $missingGroup 无启用成员：可见重置为全部并持久化，不弹空结果确认', (tester) async {

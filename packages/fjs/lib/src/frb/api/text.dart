@@ -11,6 +11,10 @@ part 'text.freezed.dart';
 // These functions are ignored because they are not marked as `pub`: `convert_index`, `convert_window`, `units`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
+/// Sorts one batch of labels by Chinese Pinyin collation and then UTF-16.
+List<Uint16List> textSortChineseLabels({required List<Uint16List> labels}) =>
+    LibFjs.instance.api.crateApiTextTextSortChineseLabels(labels: labels);
+
 /// The defaults the frozen reader starts from: one anchor per 32 KiB, its two
 /// enabled default TXT rules, and a 4 MiB scan limit.
 TextIndexOptions textDefaultOptions() =>

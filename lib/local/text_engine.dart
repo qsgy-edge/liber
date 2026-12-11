@@ -1,10 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:fjs/fjs.dart';
 
 import '../source/native_library.dart';
 
 /// The local-file text engine: what a file is, one pass that indexes it, bounded
-/// window reads, and the Chinese conversion the reader and the Book Source host
-/// surface share.
+/// window reads, Chinese conversion shared by the reader and the Book Source
+/// host surface, and fixed-data Chinese Pinyin label collation.
 ///
 /// D10 puts the work in a Rust crate (`packages/fjs/liber_text`) behind the same
 /// native library as the JavaScript runtime and the HTML rule adapter, and D4
@@ -12,13 +14,30 @@ import '../source/native_library.dart';
 /// anchors plus chapter boundaries, and afterwards only windows of a few tens of
 /// KB are read. The indexing and window calls are asynchronous because their
 /// decoding must not run on the UI isolate; [t2s] and [s2t] are synchronous
-/// because a Book Source rule calls `java.t2s` inside its own script.
+/// because a Book Source rule calls `java.t2s` inside its own script, and
+/// [sortChineseLabels] awaits [NativeLibrary.ready] before one synchronous
+/// batch sort across the bridge.
 ///
 /// The conversion tables and their measured divergence from the frozen reader
 /// are recorded in ADR 0010, and the fixtures in
 /// `packages/fjs/liber_text/assets/conversion_fixtures.tsv` pin them.
 class TextEngine {
   TextEngine._();
+
+  /// Sorts a batch with ICU4X's fixed `zh-u-co-pinyin` order. Collation-equal
+  /// labels keep their original spelling and are ordered by UTF-16 code units.
+  static Future<List<String>> sortChineseLabels(List<String> labels) async {
+    if (labels.length < 2) return labels.toList();
+    await NativeLibrary.ready;
+    // FRB encodes String as UTF-8, replacing any unpaired UTF-16 surrogate.
+    // Send the code units so even those labels round-trip without changes.
+    final sorted = textSortChineseLabels(
+      labels: [
+        for (final label in labels) Uint16List.fromList(label.codeUnits),
+      ],
+    );
+    return [for (final units in sorted) String.fromCharCodes(units)];
+  }
 
   /// Detects [path]'s encoding without indexing the whole file.
   static Future<TextDetection> detectEncoding(String path, {int? fd}) async {

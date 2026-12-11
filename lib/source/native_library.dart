@@ -15,13 +15,24 @@ class NativeLibrary {
   NativeLibrary._();
 
   static Future<void>? _init;
+  static bool _initialized = false;
 
-  static Future<void> initialize({String? libraryPath}) =>
-      _init ??= LibFjs.init(
-        externalLibrary: libraryPath == null
-            ? null
-            : ExternalLibrary.open(libraryPath),
-      );
+  static Future<void> initialize({String? libraryPath}) {
+    // After initialization, resolve in the caller's zone. A widget test can
+    // then await readiness even if setUpAll initialized FRB outside FakeAsync.
+    if (_initialized) return Future<void>.value();
+    final existing = _init;
+    if (existing != null) return existing;
+    late final Future<void> pending;
+    pending = LibFjs.init(
+      externalLibrary: libraryPath == null
+          ? null
+          : ExternalLibrary.open(libraryPath),
+    ).then((_) {
+      if (identical(_init, pending)) _initialized = true;
+    });
+    return _init = pending;
+  }
 
   static Future<void> get ready => initialize();
 
@@ -36,5 +47,6 @@ class NativeLibrary {
     SourceFontCache.releaseAll();
     LibFjs.dispose();
     _init = null;
+    _initialized = false;
   }
 }
