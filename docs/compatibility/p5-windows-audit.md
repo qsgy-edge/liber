@@ -4,9 +4,8 @@
 below cover checked-in historical fixtures, host-JVM selected fixtures, and
 refreshed selected-reference (`a7d37f17`) device bundles replayed across
 Windows x64, Linux ARM64, and Android ARM64. The P5 aggregate remains withheld
-while Reader #17's timeout-policy witness, #67 `imageStyle` layout recapture,
-real-app confirmation/reading driven flows, and the Apple milestone remain
-outstanding.
+while Reader #17 timeout and refusal remain `notCompared`, the named Windows
+`TEXT` layout difference remains, and the Apple milestone remains outstanding.
 
 - Historical reference: `14dd24945b2914ce2708b8abaa4ee67ceef892af`.
 - Selected reference: Legado `3.26101819`, `a7d37f1707a70a459ad708f4fe79341d1e42d716`.
@@ -99,8 +98,8 @@ Refreshed three-platform destination binaries (rebuilt after `b934432`, #22,
 | `concurrentRate`; `java.ajax`, `ajaxAll`, header-string `connect`, `source.getHeaderMap` | A2 HTTP-BOUNDARY v4 (46 observations / 55 requests, monotonic clock aligned via `SourceRateLimiter.nowMillis()`): **Windows, Linux ARM64, and Android ARM64 all complete with 0 rate-limiter discrepancies**, strict comparator reporting `differences` with **61 named-approved / 0 unattributed per positive capture** (122 named / 0 unattributed across two positives; 62/62 controls pass on all three platforms). This is not raw HTTP parity. |
 | #14 multi-URL pagination | A2 covers HTML TOC/body list cohorts. `JSON-MULTI-URL-01` covers JSON TOC/content against the checked-in Android 36 reference (`golden.json` `2813a90c...`, `manifest.json` `1f6d88df...`): **Windows, Linux ARM64, and Android ARM64 all exit 0 (`5 pass / 11 named notCompared / 0 fail`)**. |
 | #66 HTML list read | A3 HTML (`HTML-SELECTED-01` 45 scalar + `HTML-LIST-SELECTED-01` 11 list, same admitted A3 `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all 2/2 exit 0 (`pass`, 0 mismatches)** (Windows via `tool/html_adapter_gate.dart`; Linux ARM64 and Android ARM64 via `tool/a3_consolidated_oracle/compare_recorded.dart` with 4/4 negative controls passing). |
-| #67 `imageStyle` | Original A3 recorded four body layouts and 20 target image requests across the three non-Apple destinations, but the raw capture and layout comparison bundle are unavailable locally and **not yet recaptured** (requires a `ContentTextView.CallBack`-linked `AppCompatActivity` collector plus three-platform Flutter reader driving). Windows `TEXT` slot fitting remains a named difference. |
-| #17 reader title/body user replace rules | A3 Reader (`REPLACE-17` v2, 14-case non-timeout partition under `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all report `partial-missing-timeout-witness` (`13 pass / 0 fail / 1 named notCompared [refusal] / 1 not-run [timeout]`)**. Because the separate historical timeout-policy witness is absent locally, this is explicitly partial and **not** a formal #17 pass. Historical `tool/replace_rule_oracle/evidence/comparison.json` remains a report, not a golden. |
+| #67 `imageStyle` | BODY-IMAGE-STYLE-01: two independent native reference runs on `3d7ec5ed` produced identical rendered frames. The real `OnlineReaderPage` comparisons cover all four layouts on each platform: 60 GETs total, including 12 image GETs, and zero unattributed differences in the receipt. DEFAULT, FULL and SINGLE meet the geometry checks on all three. See the `TEXT` scope below. |
+| #17 reader title/body user replace rules | A3 Reader (`REPLACE-17` v2, 14-case non-timeout partition under `batch-receipt.json` `994097be...`): **Windows, Linux ARM64, and Android ARM64 all report `partial-missing-timeout-witness` (`13 pass / 0 fail / 1 named notCompared [refusal] / 1 not-run [timeout]`)**. A separate selected timeout witness records a guarded activity launch failure, not a frozen final return or restart. The supplemental verifier reports `complete=false` with timeout and refusal `notCompared`; it does not rewrite the existing A3 reports or establish a formal #17 pass. Historical `tool/replace_rule_oracle/evidence/comparison.json` remains a report, not a golden. |
 
 ### JSON-MULTI-URL-01
 
@@ -126,9 +125,34 @@ The shared-change differential reruns triggered by `b934432`, #22 (`42ed5d0`),
 are now complete across Windows x64, Linux ARM64, and Android ARM64 for
 `JSON-MULTI-URL-01`, A1 (`JSLIB`/`STATE`), A2 (`AUTH`/`HTTP-BOUNDARY`), and
 A3 (`FIELDS-02` ×7, `HTML` ×2, Reader `#17` 14-case success partition).
-Remaining non-Apple verification items are: (1) Reader `#17` timeout-policy
-witness, (2) `#67` `imageStyle` layout recapture/re-comparison, and (3) real-app
-JS-to-confirmation-to-reading driven flows on the updated product builds.
+Real-app driven receipts at `5b757bf` cover captcha refusal and confirmation, JS
+resumption, JSON TOC/content pagination (declared order, no `/chapters/9`), and
+TLS refusal, confirmation and reuse through reading. Each records 15 server
+events. Windows used Dart MCP and `tool/driver_main.dart` in a scratch workspace;
+Linux ARM64 used `oracle`, Xvfb and Flutter Driver; Android ARM64 used the
+isolated `com.liber.liber.gapadrive.v5b757bf` with SQLite WAL readback. These
+product observations do not replace the formal #14 differential rows.
+
+The #67 reference receipt binds the process owner and Firebase startup
+containment, 20 GETs and 26 unchanged protected private files. `TEXT` uses the
+same 20×36 logical-pixel `BoxFit.contain` slot on all three Flutter destinations.
+Painted bounds are 18×36 on Windows and Linux and 17.71×36 on Android. The
+comparison records Linux and Android under its shared slot-fitting check;
+Windows alone retains the contract's named `TEXT` difference. These observations
+do not extend the named difference to Linux or Android.
+
+External evidence under `%LOCALAPPDATA%/liber-evidence/issue74-recapture/`
+(SHA-256 prefixes):
+
+- `gap-a/{windows,linux-arm64,android-arm64}/receipt.json`: `2e9f7f8a`, `ee6ca9ce`, `6e71ce55`.
+- `gap-b/reference-android-36-a7d37f17/reference-receipt.json`: `54ce2570`;
+  `gap-b/three-platform-comparison.json`: `81ac8500`.
+- `gap-c/witness-android-36-3d7ec5ed/witness-manifest.json`: `b64b42d3`;
+  the recovered private inventory is byte-identical to baseline (`fb123905`).
+  `gap-c/destinations.json` identifies the three existing A3 destination
+  recordings. `gap-c/combined-attestation.json` binds them to the witness and
+  `batch3b/a3-reference-capture-run2/batch-receipt.json` (`994097be`) with verdict
+  `timeout-witness-and-three-platform-policy-verified` and `complete: false`.
 
 ## Independent WebView destinations
 
@@ -162,7 +186,7 @@ Apple supplemental milestone.
 #74 remains open. The refreshed three-platform (Windows x64, Linux ARM64,
 Android ARM64) comparisons for `JSON-MULTI-URL-01`, A1, A2, and A3 (7 FIELDS,
 2 HTML, and Reader #17's 14-case non-timeout partition) are complete; the
-missing Reader #17 timeout-policy witness, #67 `imageStyle` layout recapture,
-and real-app confirmation/reading driven flows remain for the corresponding
-non-Apple P5 claim. Apple product rows remain `not-run`. See the
+Reader #17 timeout and refusal remain `notCompared`, and the Windows `TEXT`
+layout difference remains named for the corresponding non-Apple P5 claim.
+Apple product rows remain `not-run`. See the
 [delivery gates](delivery-phases.md) and [differential contract](book-source-differential-contract.md).

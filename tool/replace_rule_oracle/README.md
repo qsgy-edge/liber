@@ -4,11 +4,11 @@
 
 `fixtures-selected.json` is REPLACE-17 version 2 bound to selected source
 `a7d37f1` and `com.legado.app.debug`, with the same 15 ordered historical case
-inputs. It is preparation only: its device row remains **not-run** until the
-controller captures the selected APK on the approved handset. It contains no
-expected reader outputs. The legacy version 1 corpus and its evidence below
-retain their original identities. Selected version 2 capture and report admission
-require the current approved `Redmi/myron/myron:17/CP2A.260605.016/OS4.0.6.0.XPMCNXM:user/release-keys`
+inputs. It contains no expected reader outputs. The selected A3 partition and
+separate timeout witness are recorded in the
+[P5 audit](../../docs/compatibility/p5-windows-audit.md). The legacy version 1
+corpus and its evidence below retain their original identities. The standalone
+selected version 2 capture and report admission require the approved `Redmi/myron/myron:17/CP2A.260605.016/OS4.0.6.0.XPMCNXM:user/release-keys`
 fingerprint. Legacy version 1 capture remains bound to
 `Redmi/myron/myron:17/CP2A.260605.016/OS4.0.0.31.XPMCNXM:user/release-keys`;
 previous selected OS4.0.5.0 reports and the failed timeout witness retain their
@@ -29,6 +29,21 @@ rows are not reused. Its separate fixed timeout-policy witness binds the origina
 producer, raw report, archived crash and later recovery. Recovery does not make
 that failed lifetime successful. A selected comparison requires both a fresh
 successful partition and the validated witness; a partition alone is refused.
+
+From the repository root on Windows or Linux, the A3 supplemental verifier reads
+the original A3 batch, the selected timeout witness and the destination manifest.
+It publishes the requested report at a path that does not yet exist:
+
+```text
+dart run tool/replace_rule_oracle/verify_timeout_witness.dart --a3-batch <dir> --witness <dir> --destinations <manifest> --out <report.json>
+```
+
+`timeout-witness-and-three-platform-policy-verified` means the controlled native
+failure and recovery are bound to the A3 success partition, and the three Liber
+recordings show timeout disabling `slow` and preserving the text. The report
+retains `complete: false` and timeout/refusal `notCompared`. The witness is not
+a golden and does not establish a frozen final reader return or successful
+restart. The A3 reports retain their original partial verdicts.
 
 The selected instrumentation has its own fixed manifest and entry, using the
 unchanged shared scratch, shortcut and host-initialization helpers by path.
