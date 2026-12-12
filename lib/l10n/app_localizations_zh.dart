@@ -15,7 +15,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navLocalLibrary => '本地书库';
 
   @override
-  String get navMigration => '迁移';
+  String get navFind => '找书';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get navSettings => '设置';
+
+  @override
+  String get shelfAdd => '添加';
+
+  @override
+  String get shelfShowGrid => '切换到封面网格';
+
+  @override
+  String get shelfShowList => '切换到列表';
+
+  @override
+  String get shelfEmpty => '书架上还没有书';
+
+  @override
+  String get shelfAddHint => '去找书、导入本地书，或从 Legado 备份恢复。';
+
+  @override
+  String get navManageSources => '书源管理';
+
+  @override
+  String get navBackup => '备份迁移';
 
   @override
   String get actionPreciseSearch => '精确搜索';
@@ -43,9 +70,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get actionInterfaceLanguage => '界面语言';
-
-  @override
-  String get shelfSubtitle => 'Windows-first MVP · 共享书源契约验证台';
 
   @override
   String get shelfFilterHint => '按书名或作者筛选';
@@ -124,10 +148,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get requestTraceTitle => '请求 trace';
-
-  @override
-  String get contractNotice =>
-      '当前阶段只运行受控 fixture。fjs 的 host callback 生命周期和不可信书源隔离仍是明确门禁；Windows MVP 不代表五平台兼容性已完成。';
 
   @override
   String get noRootFolder => '尚未授权目录';
@@ -1298,7 +1318,34 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
   String get navLocalLibrary => '本地書庫';
 
   @override
-  String get navMigration => '遷移';
+  String get navFind => '找書';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get navSettings => '設置';
+
+  @override
+  String get shelfAdd => '添加';
+
+  @override
+  String get shelfShowGrid => '切換到封面網格';
+
+  @override
+  String get shelfShowList => '切換到列表';
+
+  @override
+  String get shelfEmpty => '書架上還沒有書';
+
+  @override
+  String get shelfAddHint => '去找書、導入本地書，或從 Legado 備份恢復。';
+
+  @override
+  String get navManageSources => '書源管理';
+
+  @override
+  String get navBackup => '備份遷移';
 
   @override
   String get actionPreciseSearch => '精確搜尋';
@@ -1326,9 +1373,6 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
 
   @override
   String get actionInterfaceLanguage => '界面語言';
-
-  @override
-  String get shelfSubtitle => 'Windows-first MVP · 共享書源契約驗證台';
 
   @override
   String get shelfFilterHint => '按書名或作者篩選';
@@ -1407,10 +1451,6 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
 
   @override
   String get requestTraceTitle => '請求 trace';
-
-  @override
-  String get contractNotice =>
-      '當前階段只運行受控 fixture。fjs 的 host callback 生命週期和不可信書源隔離仍是明確門禁；Windows MVP 不代表五平台兼容性已完成。';
 
   @override
   String get noRootFolder => '尚未授權目錄';
@@ -2581,7 +2621,34 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
   String get navLocalLibrary => '本地書庫';
 
   @override
-  String get navMigration => '遷移';
+  String get navFind => '找書';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get navSettings => '設定';
+
+  @override
+  String get shelfAdd => '新增';
+
+  @override
+  String get shelfShowGrid => '切換到封面網格';
+
+  @override
+  String get shelfShowList => '切換到列表';
+
+  @override
+  String get shelfEmpty => '書架上還沒有書';
+
+  @override
+  String get shelfAddHint => '去找書、匯入本地書，或從 Legado 備份恢復。';
+
+  @override
+  String get navManageSources => '書源管理';
+
+  @override
+  String get navBackup => '備份遷移';
 
   @override
   String get actionPreciseSearch => '精確搜尋';
@@ -2609,9 +2676,6 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
 
   @override
   String get actionInterfaceLanguage => '介面語言';
-
-  @override
-  String get shelfSubtitle => 'Windows-first MVP · 共享書源契約驗證臺';
 
   @override
   String get shelfFilterHint => '按書名或作者篩選';
@@ -2690,10 +2754,6 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
 
   @override
   String get requestTraceTitle => '請求 trace';
-
-  @override
-  String get contractNotice =>
-      '當前階段只執行受控 fixture。fjs 的 host callback 生命週期和不可信書源隔離仍是明確門禁；Windows MVP 不代表五平臺相容性已完成。';
 
   @override
   String get noRootFolder => '尚未授權目錄';

@@ -20,6 +20,7 @@ import 'settings/interface_language.dart';
 import 'settings/interface_language_page.dart';
 import 'settings/reader_script_page.dart';
 import 'settings/system_proxy_page.dart';
+import 'shelf_books.dart';
 import 'source/book_source_management_page.dart';
 import 'source/book_source_service.dart';
 import 'source/content_processing.dart';
@@ -132,7 +133,10 @@ class _LiberAppState extends State<LiberApp> {
       // source runtime can reach a navigator from inside an execution.
       navigatorKey: sourceHatchNavigatorKey,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff315c72)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xff15675c),
+          surface: Colors.white,
+        ),
         useMaterial3: true,
         // The Linux directory font manager lacks automatic CJK glyph fallback.
         fontFamilyFallback: defaultTargetPlatform == TargetPlatform.linux
@@ -178,8 +182,11 @@ class LiberHomePage extends StatefulWidget {
   State<LiberHomePage> createState() => _LiberHomePageState();
 }
 
+enum _HomeSection { shelf, library, migration, settings }
+
 class _LiberHomePageState extends State<LiberHomePage> {
-  int _selectedIndex = 0;
+  _HomeSection _page = _HomeSection.shelf;
+  bool _grid = true;
   int _onlineRevision = 0;
   BookSourceRunState _run = const BookSourceRunState(
     stage: BookSourceStage.idle,
@@ -609,70 +616,94 @@ class _LiberHomePageState extends State<LiberHomePage> {
     final shelf = _shelf;
     final library = _library;
     final store = _store;
-    final pages = <Widget>[
-      _BookshelfPage(
-        run: _run,
-        localBooks:
-            library?.books
-                .where((book) => _localShelfIds.contains(book.id))
-                .toList() ??
-            const <LocalBook>[],
-        importedBooks: _importedBooks,
-        onlineRevision: _onlineRevision,
-        shelf: shelf,
-        spaceMessage: _spaceMessage,
-        onRunSource: _runControlledSource,
-        trace: _trace,
-        onOpenBook: _openLocalBook,
-      ),
-      _LocalLibraryPage(
-        service: library,
-        access: _libraryAccess,
-        onOpenBook: _openLocalBook,
-        onChanged: _refreshLibraryViews,
-        onBusyChanged: (busy) {
-          if (mounted) setState(() => _libraryBusy = busy);
-        },
-      ),
-      _MigrationPage(
-        result: _migrationResult,
-        sources: _sources,
-        message: _migrationMessage,
-        spaceImport: _spaceImport,
-        spaceStorePath: _spaceStorePath,
-        spaceMessage: _spaceMessage,
-        onDeleteSource: _deleteSource,
-        onEditSourceUrl: _editSourceUrl,
-        onLogin: _loginSource,
-        onImportFile: (path) async {
-          if (store == null) return;
-          try {
-            final result = await importLegadoBackupFile(store, path);
-            if (!mounted) return;
-            setState(() {
-              _migrationResult = result;
-              _migrationMessage = AppLocalizations.of(
-                context,
-              ).importPreviewDone;
-            });
-            if (result.bookCount > 0) {
-              await _library?.refreshCommittedRows();
-            }
-            await _refreshShelfViews();
-          } on FormatException catch (error) {
-            if (mounted) {
-              setState(
-                () => _migrationMessage = AppLocalizations.of(
-                  context,
-                ).importFileFailed(error.message),
-              );
-            }
-          }
-        },
-      ),
-    ];
+    final compact = MediaQuery.sizeOf(context).width < 720;
+    final theme = Theme.of(context);
+    void select(_HomeSection page) => setState(() => _page = page);
 
-    final compactToolbar = MediaQuery.sizeOf(context).width < 600;
+    Future<void> findBook() async {
+      if (shelf == null) return;
+      final trial = await showModalBottomSheet<bool>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (sheet) => SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.manage_search),
+                  title: Text(l10n.actionPreciseSearch),
+                  onTap: () => Navigator.pop(sheet, false),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.travel_explore),
+                  title: Text(l10n.actionSourceTrial),
+                  onTap: () => Navigator.pop(sheet, true),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!context.mounted || trial == null) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => trial
+              ? SourceTrialPage(sources: _sources, service: shelf)
+              : PreciseSearchPage(service: shelf),
+        ),
+      );
+      if (!mounted) return;
+      if (trial) {
+        await _refreshShelfViews();
+      } else {
+        setState(() => _onlineRevision++);
+      }
+    }
+
+    Widget destination(
+      IconData icon,
+      String label,
+      VoidCallback? open, {
+      _HomeSection? page,
+      Key? key,
+    }) {
+      return ListTile(
+        key: key,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        selected: page == _page,
+        selectedTileColor: theme.colorScheme.primaryContainer,
+        selectedColor: theme.colorScheme.onPrimaryContainer,
+        leading: Icon(icon),
+        title: Text(label),
+        enabled: !_libraryBusy && open != null,
+        onTap: open,
+      );
+    }
+
+    Widget sources() => destination(
+      Icons.source_outlined,
+      l10n.navManageSources,
+      shelf == null
+          ? null
+          : () async {
+              await Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => BookSourceManagementPage(service: shelf),
+                ),
+              );
+              if (mounted) await _refreshShelfViews();
+            },
+      key: const ValueKey('book-source-management'),
+    );
+    Widget migration() => destination(
+      Icons.import_export_outlined,
+      l10n.navBackup,
+      () => select(_HomeSection.migration),
+      page: _HomeSection.migration,
+    );
+
     final settingsActions =
         <({IconData icon, String label, VoidCallback? open})>[
           (
@@ -723,158 +754,281 @@ class _LiberHomePageState extends State<LiberHomePage> {
                   ),
           ),
         ];
-    Widget readingAction(IconData icon, String label, VoidCallback? open) {
-      if (compactToolbar) {
-        return IconButton(icon: Icon(icon), tooltip: label, onPressed: open);
-      }
-      return TextButton.icon(
-        icon: Icon(icon),
-        label: Text(label),
-        onPressed: open,
-      );
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        actions: [
-          IconButton(
-            key: const ValueKey('book-source-management'),
-            onPressed: shelf == null
-                ? null
-                : () async {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            BookSourceManagementPage(service: shelf),
-                      ),
-                    );
-                    await _refreshShelfViews();
-                  },
-            tooltip: l10n.bookSourcesTitle,
-            icon: const Icon(Icons.source_outlined),
+    final content = switch (_page) {
+      _HomeSection.shelf => _BookshelfPage(
+        grid: _grid,
+        toggleGrid: () => setState(() => _grid = !_grid),
+        findBook: findBook,
+        showLibrary: () => select(_HomeSection.library),
+        showMigration: () => select(_HomeSection.migration),
+        localBooks:
+            library?.books
+                .where((book) => _localShelfIds.contains(book.id))
+                .toList() ??
+            const <LocalBook>[],
+        importedBooks: _importedBooks,
+        onlineRevision: _onlineRevision,
+        shelf: shelf,
+        spaceMessage: _spaceMessage,
+        onOpenBook: _openLocalBook,
+      ),
+      _HomeSection.library => _LocalLibraryPage(
+        service: library,
+        access: _libraryAccess,
+        onOpenBook: _openLocalBook,
+        onChanged: _refreshLibraryViews,
+        onBusyChanged: (busy) {
+          if (mounted) setState(() => _libraryBusy = busy);
+        },
+      ),
+      _HomeSection.migration => _MigrationPage(
+        result: _migrationResult,
+        sources: _sources,
+        message: _migrationMessage,
+        spaceImport: _spaceImport,
+        spaceStorePath: _spaceStorePath,
+        spaceMessage: _spaceMessage,
+        onDeleteSource: _deleteSource,
+        onEditSourceUrl: _editSourceUrl,
+        onLogin: _loginSource,
+        onImportFile: (path) async {
+          if (store == null) return;
+          try {
+            final result = await importLegadoBackupFile(store, path);
+            if (!mounted) return;
+            setState(() {
+              _migrationResult = result;
+              _migrationMessage = AppLocalizations.of(
+                context,
+              ).importPreviewDone;
+            });
+            if (result.bookCount > 0) {
+              await _library?.refreshCommittedRows();
+            }
+            await _refreshShelfViews();
+          } on FormatException catch (error) {
+            if (mounted) {
+              setState(
+                () => _migrationMessage = AppLocalizations.of(
+                  context,
+                ).importFileFailed(error.message),
+              );
+            }
+          }
+        },
+      ),
+      _HomeSection.settings => ListView(
+        padding: EdgeInsets.all(compact ? 16 : 32),
+        children: [
+          Text(
+            compact ? l10n.navMore : l10n.navSettings,
+            style: theme.textTheme.headlineMedium,
           ),
-          if (!compactToolbar)
-            for (final action in settingsActions)
-              IconButton(
-                icon: Icon(action.icon),
-                tooltip: action.label,
-                onPressed: action.open,
+          const SizedBox(height: 16),
+          if (compact) ...[sources(), migration(), const Divider()],
+          for (final action in settingsActions)
+            destination(action.icon, action.label, action.open),
+          const Divider(),
+          ExpansionTile(
+            title: Text(l10n.controlledSourceTitle),
+            leading: const Icon(Icons.science_outlined),
+            childrenPadding: const EdgeInsets.all(16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.controlledSourceDescription),
+              const SizedBox(height: 16),
+              _StageList(current: _run.stage),
+              const SizedBox(height: 12),
+              Text(
+                _run.message?.text(l10n) ?? l10n.notRunYet,
+                key: const ValueKey('run-status'),
               ),
-          readingAction(
-            Icons.manage_search,
-            l10n.actionPreciseSearch,
-            shelf == null
-                ? null
-                : () async {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => PreciseSearchPage(service: shelf),
-                      ),
-                    );
-                    if (mounted) setState(() => _onlineRevision++);
-                  },
-          ),
-          readingAction(
-            Icons.travel_explore,
-            l10n.actionSourceTrial,
-            shelf == null
-                ? null
-                : () async {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            SourceTrialPage(sources: _sources, service: shelf),
-                      ),
-                    );
-                    if (mounted) setState(() => _onlineRevision++);
-                    await _refreshShelfViews();
-                  },
-          ),
-          if (compactToolbar)
-            PopupMenuButton<VoidCallback>(
-              enabled: shelf != null,
-              onSelected: (open) => open(),
-              itemBuilder: (_) => [
-                for (final action in settingsActions)
-                  PopupMenuItem(value: action.open, child: Text(action.label)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _run.stage == BookSourceStage.completed
+                    ? null
+                    : _runControlledSource,
+                icon: const Icon(Icons.play_arrow),
+                label: Text(l10n.runControlledSource),
+              ),
+              if (_trace.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  l10n.requestTraceTitle,
+                  style: theme.textTheme.titleMedium,
+                ),
+                for (final entry in _trace)
+                  Text('${entry.stage.name}: ${entry.path}'),
               ],
-            ),
+            ],
+          ),
         ],
       ),
-      body: Row(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: compactToolbar ? 112 : double.infinity,
-            ),
-            child: NavigationRail(
-              selectedIndex: _selectedIndex,
+    };
+
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          children: [
+            if (!compact)
+              Material(
+                color: theme.colorScheme.surfaceContainerLow,
+                child: SizedBox(
+                  width: 208,
+                  child: CustomScrollView(
+                    primary: false,
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  12,
+                                  0,
+                                  24,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.auto_stories_outlined,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Text(
+                                        'Liber',
+                                        style: theme.textTheme.headlineSmall
+                                            ?.copyWith(
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              destination(
+                                Icons.menu_book_outlined,
+                                l10n.shelfTitle,
+                                () => select(_HomeSection.shelf),
+                                page: _HomeSection.shelf,
+                              ),
+                              destination(
+                                Icons.search,
+                                l10n.navFind,
+                                shelf == null ? null : findBook,
+                              ),
+                              destination(
+                                Icons.folder_outlined,
+                                l10n.navLocalLibrary,
+                                () => select(_HomeSection.library),
+                                page: _HomeSection.library,
+                              ),
+                              const Divider(
+                                height: 32,
+                                indent: 12,
+                                endIndent: 12,
+                              ),
+                              sources(),
+                              migration(),
+                              const Spacer(),
+                              destination(
+                                Icons.settings_outlined,
+                                l10n.navSettings,
+                                () => select(_HomeSection.settings),
+                                page: _HomeSection.settings,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Expanded(child: content),
+          ],
+        ),
+      ),
+      bottomNavigationBar: !compact
+          ? null
+          : NavigationBar(
+              selectedIndex: switch (_page) {
+                _HomeSection.shelf => 0,
+                _HomeSection.library => 2,
+                _ => 3,
+              },
               onDestinationSelected: _libraryBusy
                   ? null
                   : (index) {
-                      setState(() => _selectedIndex = index);
+                      switch (index) {
+                        case 0:
+                          select(_HomeSection.shelf);
+                        case 1:
+                          findBook();
+                        case 2:
+                          select(_HomeSection.library);
+                        case 3:
+                          select(_HomeSection.settings);
+                      }
                     },
-              labelType: NavigationRailLabelType.all,
               destinations: [
-                NavigationRailDestination(
+                NavigationDestination(
                   icon: const Icon(Icons.menu_book_outlined),
-                  selectedIcon: const Icon(Icons.menu_book),
-                  label: Text(l10n.shelfTitle, textAlign: TextAlign.center),
+                  label: l10n.shelfTitle,
+                  enabled: !_libraryBusy,
                 ),
-                NavigationRailDestination(
+                NavigationDestination(
+                  icon: const Icon(Icons.search),
+                  label: l10n.navFind,
+                  enabled: shelf != null && !_libraryBusy,
+                ),
+                NavigationDestination(
                   icon: const Icon(Icons.folder_outlined),
-                  selectedIcon: const Icon(Icons.folder),
-                  label: Text(
-                    l10n.navLocalLibrary,
-                    textAlign: TextAlign.center,
-                  ),
+                  label: l10n.navLocalLibrary,
+                  enabled: !_libraryBusy,
                 ),
-                NavigationRailDestination(
-                  icon: const Icon(Icons.import_export_outlined),
-                  selectedIcon: const Icon(Icons.import_export),
-                  label: Text(l10n.navMigration, textAlign: TextAlign.center),
+                NavigationDestination(
+                  icon: const Icon(Icons.more_horiz),
+                  label: l10n.navMore,
+                  enabled: !_libraryBusy,
                 ),
               ],
             ),
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(child: pages[_selectedIndex]),
-        ],
-      ),
     );
   }
 }
 
 /// The shelf as one lazy scroll view.
 ///
-/// Every section is a sliver and every kind of book row is a `SliverList`
-/// builder, because a real shelf holds more than a thousand rows. The rows used
-/// to hang under one `OnlineBookshelf` that was a single ~90k-pixel `Column`
-/// child among a handful of small ones, so the scroll view's `maxScrollExtent`
-/// was an extrapolation between wildly unequal children that the next layout
-/// corrected: the position and the scrollbar thumb snapped to the corrected
-/// extent while the reader scrolled (#86).
+/// Use lazy slivers in both layouts so a large shelf has a stable scroll
+/// range without laying out every book (#86).
 ///
-/// The filter field (#88) is this page's own: all three sections — the online
-/// shelf, the migrated rows and the local books — narrow to the rows whose
-/// title or author carries what was typed, the count line says how many of the
-/// shelf's rows are left, and a filter that matches nothing says so. Nothing
-/// reaches the network or the store: the rows are the ones the page already
-/// has.
+/// The filter and result count span all three sections (#88).
 class _BookshelfPage extends StatefulWidget {
   const _BookshelfPage({
-    required this.run,
+    required this.grid,
+    required this.toggleGrid,
+    required this.findBook,
+    required this.showLibrary,
+    required this.showMigration,
     required this.localBooks,
     required this.importedBooks,
     required this.onlineRevision,
     required this.shelf,
     required this.spaceMessage,
-    required this.onRunSource,
-    required this.trace,
     required this.onOpenBook,
   });
 
-  final BookSourceRunState run;
+  final bool grid;
+  final VoidCallback toggleGrid;
+  final VoidCallback findBook;
+  final VoidCallback showLibrary;
+  final VoidCallback showMigration;
   final List<LocalBook> localBooks;
 
   /// The rows a legacy import left behind: they have no source, so the shelf
@@ -887,8 +1041,6 @@ class _BookshelfPage extends StatefulWidget {
 
   /// Why the space is not open, when it is not.
   final String? spaceMessage;
-  final VoidCallback onRunSource;
-  final List<BookSourceTraceEntry> trace;
   final ValueChanged<LocalBook> onOpenBook;
 
   @override
@@ -899,6 +1051,7 @@ class _BookshelfPageState extends State<_BookshelfPage> {
   /// What the operator typed into the filter field; its text is the query, and
   /// the clear button is what empties it again.
   final _filter = TextEditingController();
+  bool _showLink = false;
 
   /// The online section's rows as it last loaded them (#88).
   ///
@@ -927,10 +1080,8 @@ class _BookshelfPageState extends State<_BookshelfPage> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final filtering = _query.isNotEmpty;
-    // Each section shows the rows that match, in the order the page already
-    // had them; the filtering is over words in memory, and every section below
-    // is still a `SliverList.builder` over the matches, so narrowing builds the
-    // rows the viewport reaches and no others.
+    // Filtering uses the rows already in memory. The builders below only
+    // lay out visible matches.
     final importedBooks = [
       for (final entry in widget.importedBooks)
         if (_matches(entry.title, author: entry.book.author)) entry,
@@ -947,92 +1098,140 @@ class _BookshelfPageState extends State<_BookshelfPage> {
         _onlineBooks.length +
         widget.importedBooks.length +
         widget.localBooks.length;
+    final compact = MediaQuery.sizeOf(context).width < 720;
+    final filter = TextField(
+      key: const ValueKey('shelf-filter'),
+      controller: _filter,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        hintText: l10n.shelfFilterHint,
+        prefixIcon: const Icon(Icons.search),
+        isDense: true,
+        filled: true,
+        fillColor: theme.colorScheme.surfaceContainerLow,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+        suffixIcon: filtering
+            ? IconButton(
+                key: const ValueKey('shelf-filter-clear'),
+                tooltip: l10n.shelfFilterClear,
+                onPressed: () => setState(_filter.clear),
+                icon: const Icon(Icons.clear),
+              )
+            : null,
+      ),
+    );
+
     return Padding(
-      padding: const EdgeInsets.all(32),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 32),
       child: CustomScrollView(
+        key: const ValueKey('shelf-scroll'),
         slivers: [
+          SliverToBoxAdapter(child: SizedBox(height: compact ? 16 : 24)),
           SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(l10n.shelfTitle, style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 8),
-                Text(l10n.shelfSubtitle, style: theme.textTheme.bodyLarge),
-                const SizedBox(height: 28),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final stacked = constraints.maxWidth < 440;
-                        final details = Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide =
+                        constraints.maxWidth >= 620 &&
+                        MediaQuery.textScalerOf(context).scale(16) <= 20;
+                    return Column(
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              l10n.controlledSourceTitle,
-                              style: theme.textTheme.titleLarge,
+                            Expanded(
+                              child: Text(
+                                l10n.shelfTitle,
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(l10n.controlledSourceDescription),
-                            const SizedBox(height: 18),
-                            Text(
-                              widget.run.message?.text(l10n) ?? l10n.notRunYet,
-                              key: const ValueKey('run-status'),
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.icon(
-                              onPressed:
-                                  widget.run.stage == BookSourceStage.completed
-                                  ? null
-                                  : widget.onRunSource,
-                              icon: const Icon(Icons.play_arrow),
-                              label: Text(l10n.runControlledSource),
-                            ),
-                          ],
-                        );
-                        return Flex(
-                          direction: stacked ? Axis.vertical : Axis.horizontal,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.auto_stories, size: 48),
-                            if (stacked) ...[
-                              const SizedBox(height: 12),
-                              details,
-                              const SizedBox(height: 16),
-                            ] else ...[
-                              const SizedBox(width: 20),
-                              Expanded(child: details),
+                            if (wide) ...[
+                              SizedBox(width: 270, child: filter),
+                              const SizedBox(width: 12),
                             ],
-                            _StageList(current: widget.run.stage),
+                            IconButton(
+                              tooltip: widget.grid
+                                  ? l10n.shelfShowList
+                                  : l10n.shelfShowGrid,
+                              onPressed: widget.toggleGrid,
+                              icon: Icon(
+                                widget.grid
+                                    ? Icons.view_list_outlined
+                                    : Icons.grid_view_outlined,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            PopupMenuButton<VoidCallback>(
+                              tooltip: l10n.shelfAdd,
+                              enabled: widget.shelf != null,
+                              onSelected: (action) => action(),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: widget.findBook,
+                                  child: Text(l10n.navFind),
+                                ),
+                                PopupMenuItem(
+                                  value: () =>
+                                      setState(() => _showLink = !_showLink),
+                                  child: Text(l10n.bookUrl),
+                                ),
+                                PopupMenuItem(
+                                  value: widget.showLibrary,
+                                  child: Text(l10n.navLocalLibrary),
+                                ),
+                                PopupMenuItem(
+                                  value: widget.showMigration,
+                                  child: Text(l10n.navBackup),
+                                ),
+                              ],
+                              borderRadius: BorderRadius.circular(12),
+                              child: Ink(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: wide ? 16 : 12,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  color: widget.shelf == null
+                                      ? theme.disabledColor
+                                      : theme.colorScheme.primary,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.add,
+                                      color: theme.colorScheme.onPrimary,
+                                    ),
+                                    if (wide) ...[
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        l10n.shelfAdd,
+                                        style: theme.textTheme.labelLarge
+                                            ?.copyWith(
+                                              color:
+                                                  theme.colorScheme.onPrimary,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
                           ],
-                        );
-                      },
-                    ),
-                  ),
+                        ),
+                        if (!wide) ...[const SizedBox(height: 12), filter],
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 20),
-                // The filter (#88) sits with the section titles it narrows,
-                // above the online shelf's own header. Its words are the
-                // field's own: every keystroke rebuilds this page, and the
-                // sections below filter on what it holds.
-                TextField(
-                  key: const ValueKey('shelf-filter'),
-                  controller: _filter,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: l10n.shelfFilterHint,
-                    prefixIcon: const Icon(Icons.filter_alt_outlined),
-                    border: const OutlineInputBorder(),
-                    suffixIcon: filtering
-                        ? IconButton(
-                            key: const ValueKey('shelf-filter-clear'),
-                            tooltip: l10n.shelfFilterClear,
-                            onPressed: () => setState(_filter.clear),
-                            icon: const Icon(Icons.clear),
-                          )
-                        : null,
-                  ),
-                ),
+                const SizedBox(height: 16),
                 if (filtering) ...[
                   const SizedBox(height: 8),
                   Text(
@@ -1057,6 +1256,41 @@ class _BookshelfPageState extends State<_BookshelfPage> {
               service: service,
               revision: widget.onlineRevision,
               filter: _query,
+              grid: widget.grid,
+              showLink: _showLink,
+              empty: total != 0 || _showLink
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.auto_stories_outlined,
+                              color: theme.colorScheme.primary,
+                              size: 48,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              l10n.shelfEmpty,
+                              style: theme.textTheme.titleLarge,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              l10n.shelfAddHint,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 20),
+                            FilledButton.icon(
+                              onPressed: widget.findBook,
+                              icon: const Icon(Icons.search),
+                              label: Text(l10n.navFind),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
               onLoaded: (books) => setState(() => _onlineBooks = books),
             )
           else
@@ -1066,80 +1300,38 @@ class _BookshelfPageState extends State<_BookshelfPage> {
                 child: Text(widget.spaceMessage ?? l10n.openingSpaceStore),
               ),
             ),
-          if (importedBooks.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: Text(
-                l10n.migratedBooksTitle,
-                style: theme.textTheme.titleLarge,
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverList.builder(
-              itemCount: importedBooks.length,
-              itemBuilder: (context, index) {
-                final entry = importedBooks[index];
-                return Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.cloud_download_outlined),
-                    title: Text(entry.title),
-                    subtitle: Text(
-                      entry.book.needsRelink
-                          ? l10n.needsRelinkOffset(entry.textOffset)
-                          : l10n.migratedProgressOffset(entry.textOffset),
-                    ),
-                    trailing: const Icon(Icons.info_outline),
-                  ),
-                );
-              },
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
-          if (localBooks.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: Text(
-                l10n.localBooksTitle,
-                style: theme.textTheme.titleLarge,
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverList.builder(
-              itemCount: localBooks.length,
-              itemBuilder: (context, index) {
-                final book = localBooks[index];
-                return Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.description),
-                    title: Text(book.title),
-                    subtitle: Text(l10n.progressOffset(book.textOffset)),
-                    onTap: () => widget.onOpenBook(book),
-                  ),
-                );
-              },
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
-          if (widget.trace.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.requestTraceTitle,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      for (final entry in widget.trace)
-                        Text('${entry.stage.name}: ${entry.path}'),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
-          const SliverToBoxAdapter(child: _ContractNotice()),
+          ShelfBooks(
+            heading: l10n.localBooksTitle,
+            grid: widget.grid,
+            count: localBooks.length,
+            itemBuilder: (context, index) {
+              final book = localBooks[index];
+              return ShelfBookTile(
+                grid: widget.grid,
+                title: book.title,
+                author: book.format.toUpperCase(),
+                progress: l10n.progressOffset(book.textOffset),
+                trailing: widget.grid ? null : const Icon(Icons.chevron_right),
+                onTap: () => widget.onOpenBook(book),
+              );
+            },
+          ),
+          ShelfBooks(
+            heading: l10n.migratedBooksTitle,
+            grid: widget.grid,
+            count: importedBooks.length,
+            itemBuilder: (context, index) {
+              final entry = importedBooks[index];
+              return ShelfBookTile(
+                grid: widget.grid,
+                title: entry.title,
+                author: entry.book.author,
+                progress: entry.book.needsRelink
+                    ? l10n.needsRelinkOffset(entry.textOffset)
+                    : l10n.migratedProgressOffset(entry.textOffset),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -1180,20 +1372,6 @@ class _StageList extends StatelessWidget {
             ],
           ),
       ],
-    );
-  }
-}
-
-class _ContractNotice extends StatelessWidget {
-  const _ContractNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Text(AppLocalizations.of(context).contractNotice),
-      ),
     );
   }
 }
@@ -1965,13 +2143,7 @@ class _MigrationPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(l10n.spaceStoreTitle, style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              spaceStorePath ?? l10n.notCreatedYet,
-              key: const ValueKey('space-store-path'),
-              style: theme.textTheme.bodySmall,
-            ),
+            Text(l10n.spaceStoreTitle, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             if (spaceMessage != null)
               Text(spaceMessage!, key: const ValueKey('space-store-status'))
@@ -2002,6 +2174,14 @@ class _MigrationPage extends StatelessWidget {
               const SizedBox(height: 12),
               for (final loss in report.losses) Text('• ${loss.text(l10n)}'),
             ],
+            const SizedBox(height: 12),
+            Text(
+              spaceStorePath ?? l10n.notCreatedYet,
+              key: const ValueKey('space-store-path'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ],
         ),
       ),
@@ -2016,14 +2196,9 @@ class _MigrationPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(32),
       children: [
-        Text(
-          l10n.navMigration,
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
+        Text(l10n.navBackup, style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 8),
         Text(l10n.migrationIntro),
-        const SizedBox(height: 20),
-        _spaceCard(context),
         const SizedBox(height: 20),
         Align(
           alignment: Alignment.centerLeft,
@@ -2045,6 +2220,8 @@ class _MigrationPage extends StatelessWidget {
           const SizedBox(height: 16),
           Text(message!, key: const ValueKey('migration-status')),
         ],
+        const SizedBox(height: 16),
+        _spaceCard(context),
         if (sources.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text(

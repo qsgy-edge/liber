@@ -120,11 +120,65 @@ abstract class AppLocalizations {
   /// **'本地书库'**
   String get navLocalLibrary;
 
-  /// No description provided for @navMigration.
+  /// No description provided for @navFind.
   ///
   /// In zh, this message translates to:
-  /// **'迁移'**
-  String get navMigration;
+  /// **'找书'**
+  String get navFind;
+
+  /// No description provided for @navMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多'**
+  String get navMore;
+
+  /// No description provided for @navSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置'**
+  String get navSettings;
+
+  /// No description provided for @shelfAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加'**
+  String get shelfAdd;
+
+  /// No description provided for @shelfShowGrid.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换到封面网格'**
+  String get shelfShowGrid;
+
+  /// No description provided for @shelfShowList.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换到列表'**
+  String get shelfShowList;
+
+  /// No description provided for @shelfEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'书架上还没有书'**
+  String get shelfEmpty;
+
+  /// No description provided for @shelfAddHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'去找书、导入本地书，或从 Legado 备份恢复。'**
+  String get shelfAddHint;
+
+  /// No description provided for @navManageSources.
+  ///
+  /// In zh, this message translates to:
+  /// **'书源管理'**
+  String get navManageSources;
+
+  /// No description provided for @navBackup.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份迁移'**
+  String get navBackup;
 
   /// No description provided for @actionPreciseSearch.
   ///
@@ -179,12 +233,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'界面语言'**
   String get actionInterfaceLanguage;
-
-  /// No description provided for @shelfSubtitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'Windows-first MVP · 共享书源契约验证台'**
-  String get shelfSubtitle;
 
   /// No description provided for @shelfFilterHint.
   ///
@@ -317,12 +365,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'请求 trace'**
   String get requestTraceTitle;
-
-  /// No description provided for @contractNotice.
-  ///
-  /// In zh, this message translates to:
-  /// **'当前阶段只运行受控 fixture。fjs 的 host callback 生命周期和不可信书源隔离仍是明确门禁；Windows MVP 不代表五平台兼容性已完成。'**
-  String get contractNotice;
 
   /// No description provided for @noRootFolder.
   ///

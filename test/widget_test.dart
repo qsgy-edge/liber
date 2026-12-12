@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:liber/main.dart';
 import 'package:liber/settings/interface_language.dart';
+import 'package:liber/source/online_bookshelf.dart';
 import 'package:liber/source/source_trial_page.dart';
 
 import 'l10n_support.dart';
@@ -14,50 +15,22 @@ import 'l10n_support.dart';
 import 'temp_directory.dart';
 
 void defaultAppTest(Directory Function() root) {
-  testWidgets('Windows MVP shows the controlled source workbench', (
-    tester,
-  ) async {
+  testWidgets('书架默认显示封面，设置需等待空间打开', (tester) async {
     await tester.pumpWidget(
       LiberApp(workspaceRoot: root(), interfaceLanguage: testLocale),
     );
 
     expect(find.text('书架'), findsNWidgets(2));
-    expect(find.text('Wayfinder 受控书源'), findsOneWidget);
-    expect(find.text('尚未运行'), findsOneWidget);
-    // The settings screens have an entry point in the app bar (#27, #28, #69,
-    // #87); the space is not open yet, so each is disabled until it is.
-    final script = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byIcon(Icons.translate),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(script.tooltip, '中文转换');
-    expect(script.onPressed, isNull);
-    final language = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byIcon(Icons.language),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(language.tooltip, '界面语言');
-    expect(language.onPressed, isNull);
-    final autoSwitch = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byIcon(Icons.swap_horiz),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(autoSwitch.tooltip, '自动换源');
-    expect(autoSwitch.onPressed, isNull);
-    final direct = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byIcon(Icons.route),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(direct.tooltip, '使用系统代理');
-    expect(direct.onPressed, isNull);
+    expect(find.text('Wayfinder 受控书源'), findsNothing);
+    expect(find.byTooltip('切换到列表'), findsOneWidget);
+    await tester.tap(find.text('设置'));
+    await tester.pump();
+    for (final label in ['中文转换', '界面语言', '自动换源', '使用系统代理']) {
+      expect(
+        tester.widget<ListTile>(find.widgetWithText(ListTile, label)).enabled,
+        isFalse,
+      );
+    }
   });
 
   testWidgets('窄屏书架：竖屏不溢出，试读入口可点击', (tester) async {
@@ -70,14 +43,14 @@ void defaultAppTest(Directory Function() root) {
       );
       try {
         expect(tester.takeException(), isNull);
-        await _waitFor(tester, find.text('在线书架'));
-        expect(find.byIcon(Icons.manage_search).hitTestable(), findsOneWidget);
-        final menuLabel = MaterialLocalizations.of(
-          tester.element(find.byType(AppBar)),
-        ).showMenuTooltip;
-        final menu = find.byTooltip(menuLabel).hitTestable();
-        expect(menu, findsOneWidget);
-        await tester.tap(menu);
+        await _waitFor(tester, find.byType(OnlineBookshelf));
+        expect(find.byType(NavigationBar), findsOneWidget);
+        await tester.tap(find.byTooltip('添加'));
+        await _pumpFrames(tester);
+        await tester.tap(find.text('书籍链接'));
+        await _pumpFrames(tester);
+        expect(find.byTooltip('打开书籍链接').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('更多'));
         await _pumpFrames(tester);
         for (final label in ['界面语言', '中文转换', '自动换源', '使用系统代理']) {
           expect(find.text(label).hitTestable(), findsOneWidget);
@@ -88,7 +61,9 @@ void defaultAppTest(Directory Function() root) {
         await _pumpFrames(tester);
         expect(proxy, findsOneWidget);
         await tester.tap(find.byType(BackButton));
-
+        await _pumpFrames(tester);
+        await tester.tap(find.text('找书'));
+        await _pumpFrames(tester);
         final trial = find.byIcon(Icons.travel_explore).hitTestable();
         await _waitFor(tester, trial);
         expect(trial, findsOneWidget);
@@ -102,7 +77,7 @@ void defaultAppTest(Directory Function() root) {
     });
   });
 
-  testWidgets('窄屏书架：更窄时仍显示受控书源卡片和运行按钮', (tester) async {
+  testWidgets('窄屏更多页：展开受控书源，运行按钮可点击', (tester) async {
     tester.view.physicalSize = const Size(320, 900);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
@@ -112,6 +87,13 @@ void defaultAppTest(Directory Function() root) {
       LiberApp(workspaceRoot: root(), interfaceLanguage: testLocale),
     );
     expect(tester.takeException(), isNull);
+    await tester.tap(find.text('更多'));
+    await _pumpFrames(tester);
+    final fixture = find.text('Wayfinder 受控书源');
+    await tester.ensureVisible(fixture);
+    await tester.pump();
+    await tester.tap(fixture);
+    await _pumpFrames(tester);
     final run = find.widgetWithText(FilledButton, '运行受控书源');
     await tester.ensureVisible(run);
     await tester.pump();
@@ -128,6 +110,13 @@ void defaultAppTest(Directory Function() root) {
     await tester.pumpWidget(
       LiberApp(workspaceRoot: root(), interfaceLanguage: const Locale('en')),
     );
+    await tester.tap(find.text('More'));
+    await _pumpFrames(tester);
+    final fixture = find.text('Wayfinder controlled source');
+    await tester.scrollUntilVisible(fixture, 240);
+    await tester.pump();
+    await tester.tap(fixture);
+    await _pumpFrames(tester);
     final toc = find.text('Table of contents');
     expect(toc, findsOneWidget);
     await tester.ensureVisible(toc);
@@ -168,7 +157,7 @@ void spaceStoreTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await tester.tap(find.text('迁移'));
+      await tester.tap(find.text('备份迁移'));
       await tester.pump();
       await _waitFor(tester, find.textContaining('本次导入旧数据'));
 
@@ -210,7 +199,7 @@ void spaceStoreTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await tester.tap(find.text('迁移'));
+      await tester.tap(find.text('备份迁移'));
       await tester.pump();
       await _waitFor(tester, find.textContaining('本次未重复导入'));
 
@@ -243,14 +232,7 @@ void settingsEntryTest(Directory Function() root) {
       const ValueKey('precise-source-https://example.test'),
     );
     await tester.runAsync(() async {
-      // Background database work runs on real time in runAsync. Route
-      // animations need real frame intervals before another tap can hit.
-      Future<void> settleRoute() async {
-        for (var frame = 0; frame < 10; frame++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await tester.pump();
-        }
-      }
+      Future<void> settleRoute() => _pumpFrames(tester);
 
       Future<void> waitToggle(bool enabled) async {
         for (var attempt = 0; attempt < 100; attempt++) {
@@ -265,7 +247,7 @@ void settingsEntryTest(Directory Function() root) {
         await tester.pumpWidget(
           LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
         );
-        await _waitFor(tester, find.text('在线书架'));
+        await _waitFor(tester, find.byType(OnlineBookshelf));
       }
 
       Future<void> openManagement() async {
@@ -288,7 +270,9 @@ void settingsEntryTest(Directory Function() root) {
         expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
         await tester.tap(find.byType(BackButton));
         await settleRoute();
-        await _waitFor(tester, find.text('在线书架'));
+        await _waitFor(tester, find.byType(OnlineBookshelf));
+        await tester.tap(find.widgetWithText(ListTile, '找书'));
+        await settleRoute();
         await tester.tap(find.text('精确搜索'));
         await settleRoute();
         await _waitFor(tester, find.byKey(const ValueKey('precise-status')));
@@ -296,7 +280,7 @@ void settingsEntryTest(Directory Function() root) {
         expect(searchSource, findsNothing);
         await tester.tap(find.byType(BackButton));
         await settleRoute();
-        await _waitFor(tester, find.text('在线书架'));
+        await _waitFor(tester, find.byType(OnlineBookshelf));
         await openManagement();
         await tester.tap(toggle);
         await waitToggle(true);
@@ -307,7 +291,9 @@ void settingsEntryTest(Directory Function() root) {
         expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
         await tester.tap(find.byType(BackButton));
         await settleRoute();
-        await _waitFor(tester, find.text('在线书架'));
+        await _waitFor(tester, find.byType(OnlineBookshelf));
+        await tester.tap(find.widgetWithText(ListTile, '找书'));
+        await settleRoute();
         await tester.tap(find.text('精确搜索'));
         await settleRoute();
         await _waitFor(tester, searchSource);
@@ -327,17 +313,21 @@ void settingsEntryTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      // The shelf section appears with the space; the app bar's entries are
-      // disabled until then.
-      await _waitFor(tester, find.text('在线书架'));
-
+      await _waitFor(tester, find.byType(OnlineBookshelf));
+      await tester.tap(find.text('设置'));
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.swap_horiz));
+      await _pumpFrames(tester);
       await _waitFor(
         tester,
         find.byKey(const ValueKey('auto-change-source-switch')),
       );
 
-      expect(find.text('自动换源'), findsOneWidget, reason: '设置页的标题');
+      expect(
+        find.widgetWithText(AppBar, '自动换源'),
+        findsOneWidget,
+        reason: '设置页的标题',
+      );
       expect(
         tester
             .widget<SwitchListTile>(
@@ -363,12 +353,16 @@ void settingsEntryTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await _waitFor(tester, find.text('在线书架'));
+      await _waitFor(tester, find.byType(OnlineBookshelf));
 
+      await tester.tap(find.text('设置'));
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.route));
+      await _pumpFrames(tester);
       await _waitFor(tester, find.byKey(const ValueKey('system-proxy-switch')));
 
-      expect(find.text('使用系统代理'), findsNWidgets(2), reason: '设置页的标题与开关的名字');
+      expect(find.widgetWithText(AppBar, '使用系统代理'), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, '使用系统代理'), findsOneWidget);
       expect(
         tester
             .widget<SwitchListTile>(
@@ -442,7 +436,7 @@ void sourceManagementTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await tester.tap(find.text('迁移'));
+      await tester.tap(find.text('备份迁移'));
       await tester.pump();
       await _waitFor(tester, find.textContaining('本次导入旧数据'));
       await _waitFor(tester, find.text('已导入书源'));
@@ -505,7 +499,7 @@ void sourceManagementTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await tester.tap(find.text('迁移'));
+      await tester.tap(find.text('备份迁移'));
       await tester.pump();
       await _waitFor(tester, find.textContaining('本次导入旧数据'));
 
@@ -560,7 +554,7 @@ void sourceManagementTest(Directory Function() root) {
         LiberApp(workspaceRoot: workspaceRoot, interfaceLanguage: testLocale),
       );
       await tester.pump();
-      await tester.tap(find.text('迁移'));
+      await tester.tap(find.text('备份迁移'));
       await tester.pump();
       await _waitFor(tester, find.textContaining('本次导入旧数据'));
 
@@ -625,6 +619,13 @@ void shelfScrollTest(Directory Function() root) {
       // five-second budget is not enough for it.
       await _waitFor(tester, find.text('书籍000'), attempts: 400);
       expect(find.text('书籍000'), findsOneWidget, reason: '第一行是第一本书');
+      expect(
+        tester.getTopLeft(find.text('书籍001')).dx,
+        greaterThan(tester.getTopLeft(find.text('书籍000')).dx),
+      );
+      expect(find.text('书籍299'), findsNothing);
+      await tester.tap(find.byTooltip('切换到列表'));
+      await tester.pump();
 
       // Only the rows the viewport reaches are built; the rest of the 300 are
       // not in the tree at all.
@@ -646,7 +647,12 @@ void shelfScrollTest(Directory Function() root) {
       // to the real one at step 56 of this scroll — the operator's jump,
       // scrollbar thumb included. On the sliver tree the range is right from
       // the start and stays put.
-      final scrollable = find.byType(Scrollable).first;
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('shelf-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       final position = tester.state<ScrollableState>(scrollable).position;
       final extent = position.maxScrollExtent;
       expect(extent, greaterThan(600), reason: '300 行是长清单');
@@ -672,8 +678,8 @@ void shelfScrollTest(Directory Function() root) {
         }
         step++;
       }
-      // One more drag puts the page at its end, still on the same range.
-      await tester.drag(scrollable, const Offset(0, -400));
+      // At most 600 pixels remain, plus the drag's touch slop.
+      await tester.drag(scrollable, const Offset(0, -640));
       await tester.pump();
       expect(position.maxScrollExtent, extent, reason: '滚到末尾，范围还是那一个');
       expect(position.pixels, closeTo(extent, 0.5), reason: '末尾就是末尾');
@@ -788,6 +794,10 @@ void shelfFilterTest(Directory Function() root) {
       // matches is not 100 rows of widgets.
       await type('书籍1');
       expect(count(), '显示 100 / 303');
+      await tester.tap(find.byTooltip('切换到列表'));
+      await tester.pump();
+      expect(count(), '显示 100 / 303');
+      expect(find.widgetWithText(ListTile, '书籍100'), findsOneWidget);
       expect(find.text('书籍100'), findsOneWidget, reason: '第一条匹配排在筛出来的第一行');
       expect(find.text('Dune'), findsNothing, reason: '不匹配的行不在了');
       expect(find.text('书籍099'), findsNothing, reason: '不匹配的行不在了');
@@ -832,6 +842,10 @@ void shelfFilterTest(Directory Function() root) {
       expect(count(), '显示 1 / 303');
       // The field holds those very words, so the row is named by its tile.
       expect(find.widgetWithText(ListTile, '本地笔记'), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到封面网格'));
+      await tester.pump();
+      expect(count(), '显示 1 / 303');
+      expect(find.byTooltip('本地笔记'), findsOneWidget);
 
       // A filter that matches nothing says so in its own line, and the count
       // says the shelf is still there.
@@ -850,14 +864,7 @@ void shelfFilterTest(Directory Function() root) {
   });
 }
 
-/// Pins the surface the shelf page's rows need.
-///
-/// Since #88 the page's header carries the filter field, so the first shelf row
-/// sits ~76px lower than the default 800x600 test surface shows — and that
-/// surface leaves the shelf exactly one row of room to begin with. The surface
-/// is not the copy: the product's window is 1280x720 (`windows/runner`), which
-/// `lossReportLanguageTest` pins for its own header-height reason. Only the
-/// surface changes; what these tests assert about the rows does not.
+/// Keep the same desktop viewport for filtering and long-scroll regressions.
 void _pinShelfSurface(WidgetTester tester) {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import '../shelf_books.dart';
 import '../settings/auto_change_source.dart';
 import '../store/shelf.dart';
 import '../store/space_store.dart' show LinuxWebViewSourceLease;
@@ -40,7 +41,13 @@ class OnlineBookshelf extends StatefulWidget {
     this.transport,
     this.filter = '',
     this.onLoaded,
+    this.grid = false,
+    this.showLink = true,
+    this.empty,
   });
+  final bool grid;
+  final bool showLink;
+  final Widget? empty;
   final ShelfService service;
   final BookSourceTransport? transport;
 
@@ -466,39 +473,41 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(l10n.onlineShelfTitle, style: theme.textTheme.titleLarge),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _bookUrl,
-                        decoration: InputDecoration(
-                          labelText: l10n.bookUrl,
-                          prefixIcon: Icon(Icons.link),
-                          border: OutlineInputBorder(),
+              if (widget.showLink || matchingUrl)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _bookUrl,
+                          decoration: InputDecoration(
+                            labelText: l10n.bookUrl,
+                            prefixIcon: Icon(Icons.link),
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: TextInputType.url,
+                          onSubmitted: (_) => openUrl(),
                         ),
-                        keyboardType: TextInputType.url,
-                        onSubmitted: (_) => openUrl(),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      tooltip: l10n.openBookUrl,
-                      onPressed: matchingUrl ? null : openUrl,
-                      icon: matchingUrl
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.arrow_forward),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: l10n.openBookUrl,
+                        onPressed: matchingUrl ? null : openUrl,
+                        icon: matchingUrl
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.arrow_forward),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              if (urlResult != null && urlResult!.isNotEmpty)
+              if (widget.showLink && urlResult != null && urlResult!.isNotEmpty)
                 Text(
                   urlResult!,
                   key: const ValueKey('shelf-url-result'),
@@ -512,42 +521,41 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
                     TextButton(onPressed: reload, child: Text(l10n.retry)),
                   ],
                 ),
-              if (!loading && books.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(l10n.shelfFromSourceHint),
-                ),
+              if (!loading &&
+                  error == null &&
+                  books.isEmpty &&
+                  widget.filter.isEmpty)
+                widget.empty ??
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(l10n.shelfFromSourceHint),
+                    ),
             ],
           ),
         ),
-        SliverList.builder(
-          itemCount: visible.length,
+        ShelfBooks(
+          heading: l10n.onlineShelfTitle,
+          grid: widget.grid,
+          count: visible.length,
           itemBuilder: (context, index) => _bookRow(visible[index]),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 16)),
       ],
     );
   }
 
-  /// One shelved book's row: its words, its spinner and its actions are the
-  /// widget's own state, so the row is rebuilt from those fields the way the
-  /// eager `for` loop used to read them.
   Widget _bookRow(ShelfEntry entry) {
     final l10n = AppLocalizations.of(context);
-    return ListTile(
-      title: Text(entry.title),
-      subtitle: Text(
-        switchingId == entry.id
-            ? l10n.autoChangingSource
-            : entry.sourceMissing
-            ? l10n.sourceDeletedKept
-            : entry.chapterKey.isEmpty
-            ? l10n.notReadYet
-            : entry.chapterName ?? l10n.continueLastChapter,
-      ),
-      leading: Icon(
-        entry.sourceMissing ? Icons.link_off : Icons.menu_book_outlined,
-      ),
+    return ShelfBookTile(
+      grid: widget.grid,
+      title: entry.title,
+      author: entry.book.author,
+      progress: switchingId == entry.id
+          ? l10n.autoChangingSource
+          : entry.sourceMissing
+          ? l10n.sourceDeletedKept
+          : entry.chapterKey.isEmpty
+          ? l10n.notReadYet
+          : entry.chapterName ?? l10n.continueLastChapter,
       enabled: busyId == null && switchingId == null,
       // A book whose source is gone opens by switching (#69); taking it
       // off the shelf stays its other action.
@@ -563,6 +571,7 @@ class _OnlineBookshelfState extends State<OnlineBookshelf> {
               child: CircularProgressIndicator(),
             )
           : PopupMenuButton<String>(
+              icon: const Icon(Icons.more_horiz),
               enabled: busyId == null && switchingId == null,
               tooltip: l10n.bookActions,
               onSelected: (value) => action(value, entry),

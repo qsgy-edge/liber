@@ -15,7 +15,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navLocalLibrary => 'Local library';
 
   @override
-  String get navMigration => 'Migration';
+  String get navFind => 'Find books';
+
+  @override
+  String get navMore => 'More';
+
+  @override
+  String get navSettings => 'Settings';
+
+  @override
+  String get shelfAdd => 'Add';
+
+  @override
+  String get shelfShowGrid => 'Show cover grid';
+
+  @override
+  String get shelfShowList => 'Show list';
+
+  @override
+  String get shelfEmpty => 'Your shelf is empty';
+
+  @override
+  String get shelfAddHint =>
+      'Find a book, import local files or restore a Legado backup.';
+
+  @override
+  String get navManageSources => 'Manage sources';
+
+  @override
+  String get navBackup => 'Migration';
 
   @override
   String get actionPreciseSearch => 'Precise search';
@@ -43,10 +71,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get actionInterfaceLanguage => 'Interface language';
-
-  @override
-  String get shelfSubtitle =>
-      'Windows-first MVP · shared book-source contract workbench';
 
   @override
   String get shelfFilterHint => 'Filter by title or author';
@@ -127,10 +151,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get requestTraceTitle => 'Request trace';
-
-  @override
-  String get contractNotice =>
-      'This stage runs the controlled fixture only. The fjs host-callback lifecycle and the isolation of untrusted book sources are still open gates; the Windows MVP is not five-platform compatibility.';
 
   @override
   String get noRootFolder => 'No folder authorized yet';

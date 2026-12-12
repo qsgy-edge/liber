@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/main.dart';
 import 'package:liber/settings/interface_language.dart';
 import 'package:liber/settings/reader_script.dart';
+import 'package:liber/source/online_bookshelf.dart';
 import 'package:liber/source/source_trial_page.dart';
 import 'package:liber/store/database.dart';
 import 'package:liber/store/shelf.dart';
@@ -201,14 +202,13 @@ void main() {
       await tester.runAsync(() async {
         await tester.pumpWidget(LiberApp(workspaceRoot: root));
         await tester.pump();
-        // The shelf section appears with the space; the app bar's language entry
-        // is disabled until then.
+        // Settings become available when the space opens.
         await _waitFor(tester, find.text('书架'));
-        await _waitFor(tester, find.text('在线书架'));
+        await _waitFor(tester, find.byType(OnlineBookshelf));
         expect(find.text('Bookshelf'), findsNothing);
 
-        // The settings screen opens from the app bar; its own copy is the
-        // interface's too. The choices appear once the row has been read.
+        await tester.tap(find.text('设置'));
+        await tester.pump();
         await tester.tap(find.byIcon(Icons.language));
         await _pumpFrames(tester);
         await _waitFor(tester, find.text('界面语言'));

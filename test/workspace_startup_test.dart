@@ -165,8 +165,8 @@ void main() {
         );
         await tester.pump();
         expect(provider.calls, 1);
-        expect(find.byType(NavigationRail), findsOneWidget);
-        expect(_languageButton(tester).onPressed, isNull);
+        expect(find.text('Migration'), findsOneWidget);
+        expect(_sources(tester).enabled, isFalse);
         await _showMigration(tester);
         expect(find.text('Opening…'), findsOneWidget);
         pending.complete(support.path);
@@ -202,7 +202,7 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(_languageButton(tester).onPressed, isNull);
+          expect(_sources(tester).enabled, isFalse);
           expect(await support.exists(), isFalse);
           expect(await windows.exists(), isFalse);
           expect(tester.takeException(), isNull);
@@ -278,11 +278,8 @@ class _PathProvider extends PathProviderPlatform {
   }
 }
 
-IconButton _languageButton(WidgetTester tester) => tester.widget<IconButton>(
-  find.ancestor(
-    of: find.byIcon(Icons.language),
-    matching: find.byType(IconButton),
-  ),
+ListTile _sources(WidgetTester tester) => tester.widget<ListTile>(
+  find.byKey(const ValueKey('book-source-management')),
 );
 
 Future<void> _showMigration(WidgetTester tester) async {
@@ -293,10 +290,10 @@ Future<void> _showMigration(WidgetTester tester) async {
 Future<void> _waitForStartup(WidgetTester tester) async {
   for (var attempt = 0; attempt < 200; attempt++) {
     await tester.pump();
-    if (_languageButton(tester).onPressed != null) return;
+    if (_sources(tester).enabled) return;
     await Future<void>.delayed(const Duration(milliseconds: 20));
   }
-  fail('Startup did not open its space and enable settings.');
+  fail('Startup did not open its space and enable source management.');
 }
 
 Future<void> _waitForText(WidgetTester tester, String text) async {

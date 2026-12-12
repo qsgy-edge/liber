@@ -230,6 +230,12 @@ parent Spec's closure clause retains unexecuted platform rows on the parent
 matrix, and parent Specs and platform claims wait for all required platform
 rows.
 
+### Shelf and navigation
+
+The shelf opens in cover view. Switch to a list beside **+**; the selection lasts for this launch. Both views filter the loaded books without network requests. Jackets use local artwork, not remotely fetched cover URLs.
+
+Use **Find books** for precise search or source trials, and **+** for book links, local library access or migration. On narrow screens **More** contains source management, migration and settings. On desktop use the sidebar. The controlled source and its request trace are under **Settings** (or **More**), separate from the shelf.
+
 ### Driving the UI
 
 Automate acceptance by default on every platform. Use existing tests for
