@@ -24,9 +24,18 @@ These are not open, they come from ADR 0006 and from decisions already taken:
    store's identity, so no query spans spaces and a whole space can later be encrypted as
    a unit. The private-shelf feature is out of scope; this seam is what makes it additive.
 
-## 2. What the contract owns, and where it lives today
+## 2. Current storage and legacy inputs
 
-| Entity | Today | Shape |
+The shelf, local library and migration page read and write the active space's
+`spaces/<spaceId>/data.db`. The installation-level `manifest.json` identifies
+the spaces. See D1–D9 for the storage decisions.
+
+[LegacyImport](../lib/store/legacy_import.dart) reads the three retired JSON
+stores into the default space and moves imported files under `legacy/` after
+commit (#24). The table and older code references below describe the inputs
+that the contract was written against.
+
+| Entity | Before #24 | Shape |
 |---|---|---|
 | Imported Book Sources | not persisted (repo fixtures) | — |
 | Replace rules | absent | — |
@@ -37,15 +46,9 @@ These are not open, they come from ADR 0006 and from decisions already taken:
 | TOC / chapters | inline in the online record | `chapters: [{name, url}]` |
 | Chapter content cache | absent | — |
 
-Three stores, three identity schemes (`jsonEncode([bookSourceUrl, bookUrl])`, a lowercased
-absolute path, and `bookUrl ?? bookId ?? name ?? hashCode`), and only one of them carries a
+The three stores used different identity schemes (`jsonEncode([bookSourceUrl, bookUrl])`, a lowercased
+absolute path, and `bookUrl ?? bookId ?? name ?? hashCode`), and only one of them carried a
 version field.
-
-**Storage note (2026-09-16).** The three files above stopped being the live store in ticket
-#24: the shelf, the local library and the migration page read and write the space's database,
-the three files were imported into the default space once and renamed aside under `legacy\`,
-and their readers are gone. This table and the code citations below record what the contract
-was written against; D1–D9 describe the store that replaced it.
 
 ## 3. Decisions
 

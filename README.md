@@ -6,24 +6,62 @@ user picks from their own folders. Its goal is to reproduce the *observable*
 Book Source behavior of a frozen Legado baseline on Windows, Android, iOS,
 macOS, and Linux — not to clone Legado's interface.
 
-The migration route, its open decisions, and the frontier are tracked as GitHub
-issues: the **map** is the issue labelled `wayfinder:map`, and its child issues
-are the tickets. Terminology is defined in [`CONTEXT.md`](CONTEXT.md); the
-compatibility contracts are in [`docs/compatibility/`](docs/compatibility/).
+[Using Liber](#shelf-and-navigation) · [Build and run](#build-and-run) ·
+[Driving the UI](#driving-the-ui) · [Compatibility baseline](#compatibility-baseline)
+
+## Shelf and navigation
+
+Liber opens on **Bookshelf** in cover view. Use **Show list** next to **+**
+to switch layouts for this session. Covers use local artwork. Filtering matches
+part of a title or author, ignoring case, without making network requests.
+Local books match by title only.
+
+| To… | Open |
+|---|---|
+| Search enabled Book Sources | **Find books** or **+ → Find books** |
+| Open a book by URL | **+ → Book link** |
+| Import TXT or Markdown files | **Local library → Import local books** |
+| Preview a Legado ZIP or JSON file and review migration losses | **Migration → Choose a Legado backup** |
+| Try a Book Source from a JSON file | **Manage sources → Source trial → Choose a source JSON** |
+
+Below 720 logical pixels wide, use the bottom bar. Open **More** for
+**Manage sources**, **Migration** and settings. Wider windows show a sidebar instead.
+**+** also opens **Local library** and **Migration**. The controlled test
+source and its request trace are under **Settings** (compact layout: **More**).
+
+Loading a trial file alone does not import the whole list. Adding a book to
+the shelf saves its source with the book. For a bundled example, see the
+[Shudugu walkthrough](book_sources/README.md).
+
+### Choosing sources in Find books
+
+1. Enter a book title for an exact search. The default scope is all enabled
+   sources. You can also select a group.
+2. To choose individual sources, tap the scope under the title or type `@`.
+   Filter by source name or URL. Your book title stays in place.
+3. Pick a source, then use **+** to add more. Remove the last tag to return
+   to the selected group. Liber remembers the group across launches, but
+   recent source picks last only for this session.
 
 ## Status
 
-Current capabilities on `master`:
+- **Reader:** per-book progress, cached tables of contents, chapter images
+  using the source session, source switching, Simplified/Traditional Chinese
+  conversion and four interface languages.
+- **Book Source Runtime:** synchronous QuickJS with a cancellable host bridge,
+  byte and heap limits, and an allowlisted [host API](packages/fjs/LIBER.md).
+  HTML and JSON pipelines share request options, header scripts and cookies.
+- **Text engine:** GBK, GB18030 and Big5 detection, sparse byte-to-code-unit
+  indexing, chapter indexing, bounded reads and [HanLP conversion](docs/adr/0010-convert-chinese-with-hanlp-tables.md)
+  ([prototype](tool/text_engine_prototype/README.md)).
+- **CI:** app builds for all five platforms and desktop runtime checks.
+  A build alone does not establish Book Source compatibility.
 
-- **Flutter reader (`lib/`)**: four main flows — 书源试读 (Book Source trial reading), 在线书架 (shelf with per-book progress and cached TOCs), 本地书库 (managed TXT/Markdown library), and a Legado backup importer with loss reporting — alongside session-backed chapter images, on-demand Simplified/Traditional conversion, multi-source search and source switching, and four UI languages.
-- **Source runtime (`packages/fjs`)**: synchronous QuickJS runtime (`libfjs` / `rquickjs` with a cancellable host bridge, byte/heap caps, and an allowlisted host surface; see [`packages/fjs/LIBER.md`](packages/fjs/LIBER.md)) and shared HTML, JSON, request-option, header-script, and session-cookie execution for the implemented slice.
-- **Rust text engine (`packages/fjs/liber_text`)**: encoding detection (GBK, GB18030, Big5), one-pass sparse byte ↔ code-unit anchor and chapter indexing, bounded window reads, and HanLP `t2s`/`s2t` conversion ([ADR 0010](docs/adr/0010-convert-chinese-with-hanlp-tables.md), [`tool/text_engine_prototype/`](tool/text_engine_prototype/README.md)).
-- **Automated gates and CI builds**: [`tool/ci_runtime.py`](tool/ci_runtime.py) runs shared runtime and frozen-golden differential checks, and CI builds apps for Windows, Linux, macOS, Android, and iOS.
-
-Live status, gates, and remaining scope:
-
-- Live route, active tickets, and platform delivery order live in the [`wayfinder:map` issue (`#1`)](https://github.com/qsgy-edge/liber/issues/1).
-- [Delivery phases](docs/compatibility/delivery-phases.md) define the per-platform claim gates. The [capability matrix](docs/compatibility/book-source-capability-matrix.md) indexes implemented surfaces; the [P5 audit](docs/compatibility/p5-windows-audit.md) tracks comparison receipts and gaps. A Book Source is compatible on a platform only when every stage it reaches passes the differential contract there.
+See the [migration map](https://github.com/qsgy-edge/liber/issues/1) for open
+tickets and platform priorities, the [capability matrix](docs/compatibility/book-source-capability-matrix.md)
+for implemented features and the [P5 audit](docs/compatibility/p5-windows-audit.md)
+for evidence gaps. A source is compatible on a platform only if every stage it
+reaches passes the differential contract there. See [terminology](CONTEXT.md).
 
 ## Layout
 
@@ -44,10 +82,37 @@ executed evidence is not published here), and the CI artifacts older notes cite.
 
 ## Build and run
 
-Requirements: Flutter 3.44.6 (Dart SDK `^3.12.2`), a Rust toolchain
-(`1.97.0` in CI) for the native library, Python 3 for the gate runner, and on
-Windows both LLVM (`LIBCLANG_PATH`, `C:\Program Files\LLVM\bin` in CI) for
-`libfjs` `bindgen` and the WebView2 Runtime. On Linux, the operator-run
+Use Flutter 3.44.6 (Dart SDK constraint `^3.12.2`) and
+[Rust 1.97.0](rust-toolchain.toml). The gate runner needs Python 3.
+
+### Windows quick start
+
+Install the Flutter Windows desktop prerequisites, WebView2 Runtime and LLVM
+(for `bindgen`). In PowerShell, set the package mirror **before** resolving
+dependencies. It must match the hosted URLs in `pubspec.lock`.
+
+```powershell
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'  # adjust for your installation
+$env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
+flutter pub get --enforce-lockfile
+flutter run -d windows
+```
+
+### Other platforms
+
+In Bash, set `export PUB_HOSTED_URL=https://pub.flutter-io.cn` before running
+`flutter pub get --enforce-lockfile`. Use `flutter devices` to choose the target
+for `flutter run -d <device-id>`.
+
+- **Android:** CI uses JDK 17 for the Gradle build.
+- **macOS and iOS:** set `export FLUTTER_SWIFT_PACKAGE_MANAGER=false` before
+  building, as in CI. CocoaPods builds the vendored native source through the
+  Podfile script. The upstream SwiftPM target expects a prebuilt
+  `Binaries/fjs.xcframework.zip` instead.
+
+### Linux setup
+
+On Linux, the operator-run
 [`tool/bootstrap_linux.sh`](tool/bootstrap_linux.sh) installs the Linux CI
 build packages, including `fonts-noto-cjk`, and prepares those pinned Flutter
 and Rust toolchains. The Linux theme explicitly falls back to `Noto Sans CJK SC`;
@@ -68,6 +133,8 @@ export PATH="$HOME/.local/share/liber/flutter-3.44.6/bin:$HOME/.cargo/bin:$PATH"
 
 This affects only that shell; it does not edit shell startup files. The script is
 not run by CI or as part of a lane.
+
+### Linux WebView and verification
 
 The Linux runner can build the hidden Book Source WebView when pkg-config
 finds system `webkit2gtk-4.1` (WebKitGTK 2.40 or newer; development package
@@ -95,6 +162,8 @@ Visible Linux verification pages (`startBrowser`, `startBrowserAwait`,
 source's profile rather than launching an external browser (ADR 0011 §4).
 Non-UTF-8 inline HTML remains unsupported on Linux.
 
+#### URL sniffing on Linux
+
 With system `libpcre2-8` 10.42 or newer at build time, Linux also supports one
 nonblank `sourceRegex` or `overrideUrlRegex` on a direct HTTP(S) GET without
 inline HTML or supplied sniffer JavaScript. Without PCRE2, sniffers fail with
@@ -116,13 +185,7 @@ An exhausted matching budget fails with `snifferLimit`; in override mode that
 candidate is vetoed before the wire rather than allowed as a nonmatch. Linux
 native compatibility still requires independent execution.
 
-```bash
-flutter pub get --enforce-lockfile
-flutter run -d windows          # the application
-flutter test test               # shared tests
-dart analyze lib test integration_test tool
-cargo test --locked --manifest-path packages/fjs/liber_text/Cargo.toml
-```
+## Installation data and local books
 
 On first launch, Liber creates its installation data (`manifest.json` and
 `spaces/<spaceId>/data.db`) automatically: `%APPDATA%\Liber` on Windows, and
@@ -136,6 +199,10 @@ relocations, conflict choices, and explicit external/backup book relinking keep
 book IDs, shelf membership, and progress under
 [`docs/user-data-contract.md`](docs/user-data-contract.md) and
 [ADR 0006](docs/adr/0006-own-user-data-through-versioned-contracts.md).
+
+For a local book imported from a backup without its file, open **Local library**
+and choose **Select this book's file** on the existing entry. Pick one file to
+keep the book's ID, shelf membership and progress.
 
 If the old Android library tree is unavailable and you select a different tree,
 choose the corresponding file for each managed book. Every file must be a
@@ -151,32 +218,30 @@ of its parent directories. The app's single-instance lock does not prevent these
 filesystem operations. In **Migration**, you can select a Legado backup ZIP from
 another folder and import it into the current space without restarting Liber.
 
-`pubspec.lock` records the host each package came from. This project resolves
-against the mirror `https://pub.flutter-io.cn`, and CI sets the same
-`PUB_HOSTED_URL`. A `flutter pub get` in a shell without that variable rewrites
-every hosted `url:` line to another host, and the enforced get above then fails;
-export it when it is missing.
+## Verification and evidence
 
-The desktop gates run against the built native library:
+### Local checks
 
-```bash
-flutter build windows --debug --no-pub          # writes build/windows/x64/runner/Debug/fjs.dll
+Run the checks relevant to the change. These examples use the Windows x64
+target from [CI](.github/workflows/ci.yml) after dependency resolution:
+
+```powershell
+dart analyze lib test integration_test tool
+flutter test test
+cargo test --locked --manifest-path packages/fjs/liber_html/Cargo.toml
+cargo test --locked --manifest-path packages/fjs/liber_text/Cargo.toml
+cargo test --locked --manifest-path packages/fjs/libfjs/Cargo.toml --target x86_64-pc-windows-msvc
+```
+
+The desktop gates require the built native library. On Windows the debug build
+writes `build/windows/x64/runner/Debug/fjs.dll`:
+
+```powershell
+flutter build windows --debug --no-pub
 python tool/ci_runtime.py windows x86_64-pc-windows-msvc
 ```
 
-The Darwin platforms (macOS, iOS) build through **CocoaPods**, not Swift Package
-Manager: `packages/fjs/darwin/fjs/Package.swift`'s SwiftPM target is a binary
-target that expects a pre-built `Binaries/fjs.xcframework.zip` (the upstream
-package downloads that from its own release), while this product builds every
-native platform from its vendored source — the `Podfile`'s script phase is that
-build for iOS and macOS, exactly as the Windows CMake and Android Gradle paths
-are. Flutter 3.44 enables SwiftPM by default and would otherwise inject it and
-fail at package resolution, so build those platforms with
-`FLUTTER_SWIFT_PACKAGE_MANAGER=false` (CI sets it for the whole job; a local
-shell needs `flutter config --no-enable-swift-package-manager` or the same
-variable).
-
-`tool/ci_runtime.py` is the same runner CI uses. It runs up to four rows in
+[The runtime gate runner](tool/ci_runtime.py) is shared with CI. It runs up to four rows in
 parallel on Windows and Linux (bounded by the CPU count by default), and
 defaults to `--workers 1` on macOS to avoid Dart's concurrent native-asset
 dylib bundling race (pass `--workers` to override). It writes per-command logs
@@ -199,7 +264,7 @@ logging their headers or bodies:
 dart run tool/source_triage.dart <path-to-fjs.dll> <exported-sources.json>
 ```
 
-## Verification and evidence
+### Reading the evidence
 
 - Goldens are produced by executing pinned Legado code. `tool/` contains the
   replay tools, committed historical goldens and the selected JSONPath and
@@ -229,12 +294,6 @@ receipt, child tickets close on their own approved scope and acceptance when the
 parent Spec's closure clause retains unexecuted platform rows on the parent
 matrix, and parent Specs and platform claims wait for all required platform
 rows.
-
-### Shelf and navigation
-
-The shelf opens in cover view. Switch to a list beside **+**; the selection lasts for this launch. Both views filter the loaded books without network requests. Jackets use local artwork, not remotely fetched cover URLs.
-
-**Find books** opens precise search. Tap the scope under the title or type `@` to filter enabled sources by name or URL. Pick a source, then use **+** to add another. Removing the last source restores the selected group (all enabled sources by default). Recent picks last for this session. **Source trial** is in source management. Use the shelf's **+** for book links, local library access or migration. On narrow screens **More** contains source management, migration and settings. On desktop use the sidebar. The controlled source and its request trace are under **Settings** (or **More**), separate from the shelf.
 
 ### Driving the UI
 
@@ -289,19 +348,16 @@ use the platform path above. The driver cannot position the caret for
 `保存位置`; use a widget test when that covers the row. Inspect screenshots or
 layout for visual checks the widget tree cannot establish.
 
-Three driver mechanics cost a session before they are known. A `tap` matches
-with `hitTestable()`, so a target below the fold is never tappable and the
-command hangs until its timeout — `scrollIntoView` it first, and the same tap
-returns at once. A wait whose target is *absent* needs a new frame
-(`_waitUntilFrame` re-arms through `addPostFrameCallback`), and an idle app
-produces none, so it too hangs; a dialog nobody has answered is exactly that
-case, and the app's own log records
-`FlutterDriverExtension: Timeout while executing …`. Waits whose target is
-already present return immediately, so probe with something you know exists.
-And a `PrintWindow` capture can come back stale or partially composited — two
-captures taken minutes apart can carry identical bytes — so read layout from
-the widget inspector (`widget_inspector` → `get_widget_tree`, which needs no
-frame) or from a widget test, and treat a capture as evidence of content only.
+If a driver command stalls or a capture looks wrong:
+
+- **Off-screen target:** `tap` requires a hit-testable widget. Call
+  `scrollIntoView` first.
+- **Timeout on an idle app:** waiting for an absent target needs another
+  frame. An unanswered dialog may leave the app idle. Probe a known visible
+  control and check the log for `FlutterDriverExtension: Timeout while executing …`.
+- **Stale or partial Windows capture:** `PrintWindow` can return identical
+  bytes minutes apart. Check layout with `widget_inspector` → `get_widget_tree`
+  (no new frame needed) or a widget test. Use the capture for content only.
 
 A driven review is recorded like any other executed evidence: the exact strings
 and rows the app showed, the database rows behind them, and the commands that

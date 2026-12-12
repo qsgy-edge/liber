@@ -41,8 +41,9 @@ To hand the page the running corpus instead:
 dart run tool/first_slice_replay.dart - --serve --source-out build/slice-01.source.json
 ```
 
-then drive the app (`README.md` → Verification and evidence → Driving the UI)
-with 书源试读 → 选择书源 JSON → `build/slice-01.source.json` and keyword `回放`.
+Keep the server running and [drive the app](../../README.md#driving-the-ui).
+Open 书源管理 → 书源试读 → 选择书源 JSON (on narrow screens, start with 更多).
+Select `build/slice-01.source.json` and search for `回放`.
 
 ## What a green destination run does *not* say
 

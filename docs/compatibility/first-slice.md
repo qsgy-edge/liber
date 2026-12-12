@@ -121,8 +121,9 @@ Alternatives considered, with their costs:
 
 ## The page
 
-The slice's page is `HtmlSourceBrowser`, reached from the shelf through
-书源试读 (`SourceTrialPage`), with `OnlineReaderPage` as its chapter view. The
+The slice's page is `HtmlSourceBrowser`, opened from 书源管理 → 书源试读
+(`SourceTrialPage`). On narrow screens, start with 更多. The chapter view is
+`OnlineReaderPage`. The
 flow it must carry, in order:
 
 1. **import** — 书源试读 → 选择书源 JSON loads `SLICE-01`'s source; the source

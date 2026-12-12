@@ -1,5 +1,18 @@
 # Book Source 实测与本地回放
 
+## 试读速读谷
+
+1. 从侧栏打开 **书源管理 → 书源试读**。窄屏先点底部的 **更多**。
+2. 点 **使用速读谷书源**，书名会自动填入《凡人修仙传》。也可点 **选择书源 JSON** 载入自己的文件。
+3. 点 **搜索**，选择书籍和章节。下次可在试读页点 **继续上次阅读**。
+
+Windows 默认将阅读进度和目录保存在 `%APPDATA%\Liber\spaces\<spaceId>\data.db`。
+旧版 `online_reading.json` 只用于[迁移](../docs/user-data-contract.md)。
+
+## 样本与实测范围
+
+以下结果对应各次运行时的代码、站点和设备。当前兼容性范围见[能力矩阵](../docs/compatibility/book-source-capability-matrix.md)。
+
 导入文件：[`shudugu.json`](shudugu.json)，Legado 书源数组格式。
 
 - 站点：https://www.shudugu.org/（页面品牌为“速读谷”）。
@@ -28,8 +41,8 @@
 ## 验证边界
 
 - **已证实：** 此次线上响应和所用 Jsoup 规则可以完成搜索、详情、全目录以及连续两章正文的提取。
-- **未执行：** Android Legado 导入后完整运行（当前 `adb devices` 无设备）；封面图片下载；网站其他作品的遍历。
-- **Liber 当前支持：** 现有“书源试读”入口已实现本文件所用 CSS、作者前缀替换、完整目录分页和正文分页，可搜索选书、选择章节、上一章/下一章和保存/恢复首个可见段落的 `textOffset`。这不代表其他 HTML/JS 规则或书源已兼容。
+- **未执行：** Android Legado 导入后完整运行（测试时 `adb devices` 无设备）；封面图片下载；网站其他作品的遍历。
+- **本次验证范围：** “书源试读”入口已实现本文件所用 CSS、作者前缀替换、完整目录分页和正文分页，可搜索选书、选择章节、上一章/下一章和保存/恢复首个可见段落的 `textOffset`。这不代表其他 HTML/JS 规则或书源已兼容。
 - 本结果是实站补充测试，不是冻结 Legado oracle 的兼容性 verdict；站点结构/可用性后续可能变化。
 
 ## Liber Windows 验证（2026-09-09）
@@ -39,11 +52,9 @@
 - MCP 在 Windows 启动 `integration_test/shudugu_reader_test.dart`，真实请求后操作阅读页、点击下一章、滚动并以新 store 实例读取磁盘记录、重建阅读页。日志输出 `SHUDUGU_NATIVE_PASS chapters=2512 tocPages=3 restoredOffset=404` 和 `All tests passed!`。这验证了读盘/重建恢复，未模拟 OS 崩溃或整个进程重启。Flutter run 的测试回传插件提示缺失，判定依据是原生测试断言和实际日志；它不是 CI 平台测试回传结果。
 - 正式应用通过 MCP 重新构建启动；运行时错误检查为空。原有本地书库和迁移 importer 的全套验证不在本次范围内；本次测试使用临时独立状态文件，不写入用户的在线阅读记录。
 
-体验路径：`书源试读 → 使用速读谷书源 → 搜索 → 凡人修仙传 → 章节`。也可用“选择书源 JSON”载入原始文件。下次打开通过“继续上次阅读”恢复。
+当时的 Windows 版本使用 `%APPDATA%/Liber/online_reading.json`，按书源 URL + 书籍 URL 保存每本书的独立进度与完整目录，并保留最后阅读历史；不会缓存小说全文，加载正文仍需要网络。旧单书记录可继续读取，只有用户点击“加入书架”才进入正式书架。
 
-在线阅读记录：Windows `%APPDATA%/Liber/online_reading.json`。现已按书源 URL + 书籍 URL 保存每本书的独立进度与完整目录，并保留最后阅读历史；不会缓存小说全文，加载正文仍需要网络。旧单书记录可继续读取，只有用户点击“加入书架”才进入正式书架。
-
-## 在线书架阶段
+## 在线书架验证（旧版 JSON 存储）
 
 - 搜索条目和详情页均可显式加入书架；重复加入保留章节和段落进度。
 - 主书架显示已加入的在线书，点击后直接恢复原章节和段落；已有目录直接从本地加载。
@@ -53,7 +64,7 @@
 - 完整 `test/` 回归：18 项通过。含双书进度独立、跨 store 写入、重复加入、移出后待完成写入不重新加入、旧记录升级、损坏文件保护、断网目录更新保留、导航缓存恢复回归。
 - Windows 原生双书测试：MCP 运行 `integration_test/shudugu_reader_test.dart`，使用真实《凡人修仙传》和《青山》搜索与目录，操作书架/阅读器并重新实例化 store 和路由。首次运行发现 Navigator 锁定，修复首帧恢复时序后热重启重跑，日志为 `SHUDUGU_TWO_BOOK_PASS firstOffset=404 secondOffset=157 shelfCount=2` / `All tests passed!`。仍非 OS 崩溃测试或 Android 验证。
 
-当前正式书架已支持这一 HTML 路径；历史迁移记录仍是独立展示，不据此声明完整迁移 v1 或 JS 书源兼容。
+该次验证覆盖了正式书架的这一 HTML 路径；当时历史迁移记录仍是独立展示，不据此声明完整迁移 v1 或 JS 书源兼容。
 
 ## 复跑
 
@@ -129,7 +140,7 @@ fvm flutter run -d windows -t tool/jiuai_review.dart "--dart-define=LIBER_REVIEW
 ```
 
 点击“回放之书”→“第一章”→“下一章”。终端 Ctrl+C 停止各自进程。常规入口仍是
-`fvm flutter run -d windows`，从“书源试读”选择 JSON；调试入口没有替换正式主页面。
+`fvm flutter run -d windows`，从“书源管理 → 书源试读”选择 JSON；调试入口没有替换正式主页面。
 
 ## Broker 嵌套与生命周期复核（2026-09-14）
 
