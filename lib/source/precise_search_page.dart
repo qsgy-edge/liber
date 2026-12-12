@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:fjs/fjs.dart' show ConvertTarget;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../local/text_engine.dart';
 import '../l10n/app_localizations.dart';
@@ -223,6 +224,7 @@ class PreciseSearchPage extends StatefulWidget {
     super.key,
     required this.service,
     this.switchBook,
+    this.recentSourceIds,
     this.initialName,
     this.initialAuthor,
     this.transport,
@@ -238,6 +240,10 @@ class PreciseSearchPage extends StatefulWidget {
   /// The shelf book this page re-points when a candidate is picked. Null for
   /// the plain search entry.
   final ShelfEntry? switchBook;
+
+  /// Session-owned, most recent manual picks first. Resolve each ID against
+  /// the current eligible sources; never keep a source or its lease here.
+  final List<String>? recentSourceIds;
 
   /// The name and author to search with; the switch flow takes them from the
   /// book it was opened on.
@@ -277,6 +283,13 @@ class PreciseSearchPage extends StatefulWidget {
 class _PreciseSearchPageState extends State<PreciseSearchPage> {
   final _name = TextEditingController();
   final _author = TextEditingController();
+  final _sourceFilter = TextEditingController();
+  final _searchFocus = FocusNode();
+  bool _choosingSource = false;
+  late bool _showOptions = _author.text.isNotEmpty;
+  late final _recent = widget.recentSourceIds ?? <String>[];
+  Map<String, ImportedBookSource> _sourceById = const {};
+  String? _submittedName;
 
   /// The pipelines this page's running search owns; disposing the page cancels
   /// them, the way the browser cancels the analysis it owns. A finished run's
@@ -366,6 +379,8 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
     }
     _name.dispose();
     _author.dispose();
+    _searchFocus.dispose();
+    _sourceFilter.dispose();
     super.dispose();
   }
 
@@ -453,17 +468,28 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
         sourceGroups = groups;
         sources = eligible;
         loadWordCount = wordCount;
-        selected
-          ..clear()
-          ..addAll([for (final source in eligible) source.id]);
+        selected.clear();
+        if (widget.switchBook != null) {
+          selected.addAll(eligible.map((source) => source.id));
+        } else {
+          _sourceById = {for (final source in eligible) source.id: source};
+        }
         loadingSources = false;
         status = loaded.isEmpty
             ? l10n.noSourcesInSpace
             : enabled.isEmpty
             ? l10n.noEnabledSourcesInSpace
+            : widget.switchBook == null
+            ? ''
             : l10n.chooseSourcesToSearch;
       });
-      if (_name.text.trim().isNotEmpty && eligible.isNotEmpty) {
+      // Scope changes may re-run a submitted title, never a draft.
+      final title = _name.text.trim();
+      if (title.isNotEmpty &&
+          eligible.isNotEmpty &&
+          (widget.switchBook != null ||
+              title == _submittedName ||
+              (group == null && title == widget.initialName?.trim()))) {
         unawaited(search());
       }
     } on Object catch (failure) {
@@ -517,7 +543,9 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
   }
 
   Future<void> search() async {
-    if (!mounted || running || loadingSources) return;
+    if (!mounted || running || loadingSources || picking || _choosingSource) {
+      return;
+    }
     final generation = _generation;
     final task = _runSearch(generation);
     _searchTask = task.then((_) {});
@@ -566,15 +594,19 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
       setState(() => status = l10n.enterBookName);
       return false;
     }
+    // In Find books an empty tag list means the entire active group.
+    // The switch dialog instead carries an explicit set of checked sources.
+    final wholeGroup = widget.switchBook == null && selected.isEmpty;
     final chosen = [
       for (final source in sources)
-        if (selected.contains(source.id)) source,
+        if (wholeGroup || selected.contains(source.id)) source,
     ];
     if (chosen.isEmpty) {
       setState(() => status = l10n.chooseSourcesToSearchStatus);
       return false;
     }
     setState(() {
+      _submittedName = name;
       running = true;
       error = null;
       placed = List<PreciseSearchOutcome?>.filled(chosen.length, null);
@@ -1109,224 +1141,534 @@ class _PreciseSearchPageState extends State<PreciseSearchPage> {
     }
   }
 
+  // Swapping controllers keeps source text out of both the book query and
+  // searches restarted by a group change.
+  void _openScope([String query = '']) {
+    _sourceFilter.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    setState(() => _choosingSource = true);
+    _searchFocus.requestFocus();
+  }
+
+  void _closeScope() {
+    setState(() => _choosingSource = false);
+    _searchFocus.requestFocus();
+  }
+
+  void _inputChanged(String value) {
+    if (_choosingSource) {
+      setState(() {});
+      return;
+    }
+    if (!_name.value.composing.isCollapsed) return;
+    final caret = _name.selection.extentOffset;
+    if (caret <= 0) return;
+    final at = value.lastIndexOf('@', caret - 1);
+    if (at < 0) return;
+    // Only the shortcut through the caret is a filter. Keep the rest of
+    // the title if the user invoked it from the middle of the text.
+    _name.value = TextEditingValue(
+      text: value.replaceRange(at, caret, ''),
+      selection: TextSelection.collapsed(offset: at),
+    );
+    _openScope(value.substring(at + 1, caret));
+  }
+
+  void _toggleSource(String id) {
+    setState(() {
+      if (!selected.remove(id)) {
+        selected.add(id);
+        _recent
+          ..remove(id)
+          ..insert(0, id);
+        if (_recent.length > 6) _recent.removeLast();
+      }
+      // Do not leave candidates for a different scope under the new tags.
+      hits = const [];
+      listed = const [];
+      failures = const [];
+      error = null;
+      status = '';
+    });
+    _closeScope();
+  }
+
+  String _sourceName(ImportedBookSource source) {
+    final name = '${source.data['bookSourceName'] ?? ''}';
+    return name.trim().isEmpty ? source.id : name;
+  }
+
+  List<ImportedBookSource> _matches() {
+    final query = _sourceFilter.text.trim().toLowerCase();
+    if (query.isEmpty) return sources;
+    return [
+      for (final source in sources)
+        if (_sourceName(source).toLowerCase().contains(query) ||
+            source.id.toLowerCase().contains(query))
+          source,
+    ];
+  }
+
+  Widget _searchField(AppLocalizations l10n) {
+    return TextField(
+      key: const ValueKey('precise-name'),
+      controller: _choosingSource ? _sourceFilter : _name,
+      focusNode: _searchFocus,
+      textInputAction: _choosingSource
+          ? TextInputAction.done
+          : TextInputAction.search,
+      onChanged: _inputChanged,
+      onSubmitted: (_) {
+        if (!_choosingSource) {
+          unawaited(search());
+        } else if (_sourceFilter.text.trim().isEmpty) {
+          _closeScope();
+        } else if (!running && !loadingSources && !picking) {
+          final matches = _matches();
+          if (matches.isNotEmpty) _toggleSource(matches.first.id);
+        }
+      },
+      decoration: InputDecoration(
+        filled: true,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide.none,
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        prefixText: _choosingSource ? '@ ' : null,
+        hintText: _choosingSource ? l10n.findBookSources : l10n.searchTitleHint,
+        suffixIcon: _choosingSource
+            ? IconButton(
+                tooltip: l10n.cancel,
+                onPressed: _closeScope,
+                icon: const Icon(Icons.close),
+              )
+            : IconButton(
+                key: const ValueKey('precise-search'),
+                tooltip: l10n.search,
+                onPressed: loadingSources || running || picking ? null : search,
+                icon: const Icon(Icons.search),
+              ),
+      ),
+    );
+  }
+
+  Widget _scopeTags(AppLocalizations l10n) {
+    final busy = running || loadingSources || picking;
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (searchGroup.isNotEmpty)
+          InputChip(
+            avatar: const Icon(Icons.folder_outlined),
+            label: Text(searchGroup, overflow: TextOverflow.ellipsis),
+            onPressed: picking ? null : _openScope,
+            onDeleted: picking ? null : () => _loadSources(group: ''),
+          ),
+        for (final id in selected)
+          if (_sourceById[id] case final source?)
+            InputChip(
+              key: ValueKey('selected-source-${source.id}'),
+              tooltip: source.id,
+              label: Text(_sourceName(source), overflow: TextOverflow.ellipsis),
+              onDeleted: busy ? null : () => _toggleSource(source.id),
+            ),
+        if (selected.isEmpty && searchGroup.isEmpty)
+          ActionChip(
+            key: const ValueKey('precise-source-group'),
+            avatar: const Icon(Icons.expand_more),
+            label: Text(l10n.allSources),
+            onPressed: picking ? null : _openScope,
+          )
+        else
+          IconButton.outlined(
+            key: const ValueKey('precise-source-group'),
+            tooltip: l10n.addSearchSource,
+            icon: const Icon(Icons.add),
+            onPressed: picking ? null : _openScope,
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _sourcePicker(AppLocalizations l10n) {
+    final matches = _matches();
+    final filtering = _sourceFilter.text.trim().isNotEmpty;
+    final busy = loadingSources || running || picking;
+    final heading = Theme.of(context).textTheme.titleSmall;
+    final recent = [
+      if (!filtering)
+        for (final id in _recent)
+          if (!selected.contains(id)) ?_sourceById[id],
+    ];
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        sliver: SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (recent.isNotEmpty) ...[
+                Text(l10n.recentSearchSources, style: heading),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final source in recent)
+                      ActionChip(
+                        key: ValueKey('recent-source-${source.id}'),
+                        tooltip: source.id,
+                        label: Text(
+                          _sourceName(source),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onPressed: busy ? null : () => _toggleSource(source.id),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (!filtering &&
+                  (sourceGroups.isNotEmpty || selected.isNotEmpty)) ...[
+                Text(l10n.sourceGroup, style: heading),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final group in ['', ...sourceGroups])
+                      ChoiceChip(
+                        key: ValueKey('precise-group-$group'),
+                        selected: searchGroup == group && selected.isEmpty,
+                        label: Text(
+                          group.isEmpty ? l10n.allSources : group,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onSelected: (_) {
+                          _closeScope();
+                          unawaited(_loadSources(group: group));
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (loadingSources)
+                const LinearProgressIndicator()
+              else if (matches.isEmpty)
+                Text(
+                  sources.isEmpty
+                      ? error ?? status ?? l10n.noSourcesInSpace
+                      : l10n.noMatchingBookSources,
+                )
+              else
+                Text(
+                  filtering
+                      ? l10n.matchingSearchSources
+                      : searchGroup.isEmpty
+                      ? l10n.allSources
+                      : searchGroup,
+                  style: heading,
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (!loadingSources)
+        SliverList.builder(
+          itemCount: matches.length,
+          itemBuilder: (_, index) {
+            final source = matches[index];
+            final active = selected.contains(source.id);
+            return ListTile(
+              key: ValueKey('precise-source-${source.id}'),
+              title: Text(
+                _sourceName(source),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                source.id,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              selected: active,
+              trailing: Icon(active ? Icons.check : Icons.add),
+              enabled: !busy,
+              onTap: () => _toggleSource(source.id),
+            );
+          },
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final status = this.status ?? l10n.readingSources;
     final book = widget.switchBook;
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
-        title: Text(
-          book == null
-              ? l10n.preciseSearchTitle
-              : l10n.switchSourceTitle(book.title),
-        ),
+        toolbarHeight: book == null ? 72 : null,
+        titleSpacing: book == null ? 4 : null,
+        title: book == null
+            ? _searchField(l10n)
+            : Text(l10n.switchSourceTitle(book.title)),
         actions: [
-          PopupMenuButton<String>(
-            key: const ValueKey('precise-source-group'),
-            tooltip: l10n.sourceGroup,
-            enabled: !picking,
-            initialValue: searchGroup,
-            onSelected: (group) => unawaited(_loadSources(group: group)),
-            itemBuilder: (_) => [
-              for (final group in ['', ...sourceGroups])
-                CheckedPopupMenuItem<String>(
-                  key: ValueKey('precise-group-$group'),
-                  value: group,
-                  checked: group == searchGroup,
-                  child: Text(group.isEmpty ? l10n.allSources : group),
-                ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(context).width * 0.4,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        searchGroup.isEmpty ? l10n.allSources : searchGroup,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          if (book == null)
+            IconButton(
+              tooltip: l10n.searchOptions,
+              icon: const Icon(Icons.tune),
+              isSelected: _showOptions,
+              onPressed: _choosingSource
+                  ? null
+                  : () => setState(() => _showOptions = !_showOptions),
+            )
+          else
+            PopupMenuButton<String>(
+              key: const ValueKey('precise-source-group'),
+              tooltip: l10n.sourceGroup,
+              enabled: !picking,
+              initialValue: searchGroup,
+              onSelected: (group) => unawaited(_loadSources(group: group)),
+              itemBuilder: (_) => [
+                for (final group in ['', ...sourceGroups])
+                  CheckedPopupMenuItem<String>(
+                    key: ValueKey('precise-group-$group'),
+                    value: group,
+                    checked: group == searchGroup,
+                    child: Text(group.isEmpty ? l10n.allSources : group),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          searchGroup.isEmpty ? l10n.allSources : searchGroup,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                    const Icon(Icons.arrow_drop_down),
-                  ],
+                      const Icon(Icons.arrow_drop_down),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
       body: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (book != null)
-                    Text(
-                      l10n.currentSourceLine(
-                        book.source?.name ?? book.sourceRef,
-                        book.textOffset,
+        key: ValueKey(_choosingSource),
+        slivers: _choosingSource
+            ? _sourcePicker(l10n)
+            : [
+                if (book == null)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(child: _scopeTags(l10n)),
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.currentSourceLine(
+                              book.source?.name ?? book.sourceRef,
+                              book.textOffset,
+                            ),
+                            key: const ValueKey('switch-source-current'),
+                          ),
+                          if (loadingSources)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: LinearProgressIndicator(),
+                            )
+                          else ...[
+                            Text(
+                              l10n.searchedSources,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                        ],
                       ),
-                      key: const ValueKey('switch-source-current'),
                     ),
-                  if (loadingSources)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: LinearProgressIndicator(),
-                    )
-                  else ...[
-                    Text(
-                      l10n.searchedSources,
-                      style: theme.textTheme.titleMedium,
+                  ),
+                if (book != null && !loadingSources)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    sliver: SliverGrid.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 240,
+                            mainAxisExtent: 48,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                          ),
+                      itemCount: sources.length,
+                      itemBuilder: (_, index) {
+                        final source = sources[index];
+                        return Align(
+                          alignment: Alignment.centerLeft,
+                          child: FilterChip(
+                            key: ValueKey('precise-source-${source.id}'),
+                            label: Text(
+                              '${source.data['bookSourceName'] ?? source.id}',
+                            ),
+                            selected: selected.contains(source.id),
+                            onSelected: running || loadingSources
+                                ? null
+                                : (value) => setState(() {
+                                    if (value) {
+                                      selected.add(source.id);
+                                    } else {
+                                      selected.remove(source.id);
+                                    }
+                                  }),
+                          ),
+                        );
+                      },
                     ),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          if (!loadingSources)
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 240,
-                  mainAxisExtent: 48,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
+                  ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (book != null)
+                          TextField(
+                            controller: _name,
+                            key: const ValueKey('precise-name'),
+                            decoration: InputDecoration(
+                              labelText: l10n.bookName,
+                            ),
+                            onSubmitted: (_) => search(),
+                          ),
+                        if (book != null || _showOptions) ...[
+                          TextField(
+                            controller: _author,
+                            key: const ValueKey('precise-author'),
+                            decoration: InputDecoration(
+                              labelText: l10n.authorName,
+                            ),
+                            onSubmitted: (_) => search(),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Checkbox(
+                                value: checkAuthor,
+                                key: const ValueKey('precise-check-author'),
+                                onChanged: running || loadingSources
+                                    ? null
+                                    : (value) => setState(
+                                        () => checkAuthor = value ?? false,
+                                      ),
+                              ),
+                              Expanded(child: Text(l10n.mustMatchAuthor)),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Checkbox(
+                                value: loadWordCount,
+                                key: const ValueKey('precise-load-word-count'),
+                                onChanged: loadingSources || picking
+                                    ? null
+                                    : (value) => unawaited(
+                                        setLoadWordCount(value ?? false),
+                                      ),
+                              ),
+                              Expanded(child: Text(l10n.loadWordCount)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (book != null)
+                          Row(
+                            children: [
+                              FilledButton.icon(
+                                key: const ValueKey('precise-search'),
+                                onPressed: running || loadingSources
+                                    ? null
+                                    : search,
+                                icon: const Icon(Icons.search),
+                                label: Text(l10n.search),
+                              ),
+                              const SizedBox(width: 12),
+                              if (running)
+                                const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        if (book == null && (running || loadingSources))
+                          const LinearProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(status, key: const ValueKey('precise-status')),
+                        if (error != null)
+                          Text(error!, key: const ValueKey('precise-error')),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                  ),
                 ),
-                itemCount: sources.length,
-                itemBuilder: (_, index) {
-                  final source = sources[index];
-                  return Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilterChip(
-                      key: ValueKey('precise-source-${source.id}'),
-                      label: Text(
-                        '${source.data['bookSourceName'] ?? source.id}',
+                // A walk over thousands of sources admits its candidates as they
+                // arrive; each row below is built when the viewport reaches it and no
+                // sooner (#86's lesson: 8 716 rows are not built one per frame), and
+                // an answer that adds a row rebuilds the rows on screen only.
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  sliver: SliverList.builder(
+                    itemCount: failures.length,
+                    itemBuilder: (_, index) => Text(
+                      l10n.sourceErrorLine(
+                        failures[index].sourceName,
+                        '${failures[index].failure}',
                       ),
-                      selected: selected.contains(source.id),
-                      onSelected: running || loadingSources
-                          ? null
-                          : (value) => setState(() {
-                              if (value) {
-                                selected.add(source.id);
-                              } else {
-                                selected.remove(source.id);
-                              }
-                            }),
+                      style: theme.textTheme.bodySmall,
                     ),
-                  );
-                },
-              ),
-            ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: _name,
-                    key: const ValueKey('precise-name'),
-                    decoration: InputDecoration(labelText: l10n.bookName),
-                    onSubmitted: (_) => search(),
                   ),
-                  TextField(
-                    controller: _author,
-                    key: const ValueKey('precise-author'),
-                    decoration: InputDecoration(labelText: l10n.authorName),
-                    onSubmitted: (_) => search(),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Checkbox(
-                        value: checkAuthor,
-                        key: const ValueKey('precise-check-author'),
-                        onChanged: running || loadingSources
-                            ? null
-                            : (value) =>
-                                  setState(() => checkAuthor = value ?? false),
-                      ),
-                      Expanded(child: Text(l10n.mustMatchAuthor)),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Checkbox(
-                        value: loadWordCount,
-                        key: const ValueKey('precise-load-word-count'),
-                        onChanged: loadingSources || picking
-                            ? null
-                            : (value) =>
-                                  unawaited(setLoadWordCount(value ?? false)),
-                      ),
-                      Expanded(child: Text(l10n.loadWordCount)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      FilledButton.icon(
-                        key: const ValueKey('precise-search'),
-                        onPressed: running || loadingSources ? null : search,
-                        icon: const Icon(Icons.search),
-                        label: Text(l10n.search),
-                      ),
-                      const SizedBox(width: 12),
-                      if (running)
-                        const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(status, key: const ValueKey('precise-status')),
-                  if (error != null)
-                    Text(error!, key: const ValueKey('precise-error')),
-                  const SizedBox(height: 8),
-                ],
-              ),
-            ),
-          ),
-          // A walk over thousands of sources admits its candidates as they
-          // arrive; each row below is built when the viewport reaches it and no
-          // sooner (#86's lesson: 8 716 rows are not built one per frame), and
-          // an answer that adds a row rebuilds the rows on screen only.
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            sliver: SliverList.builder(
-              itemCount: failures.length,
-              itemBuilder: (_, index) => Text(
-                l10n.sourceErrorLine(
-                  failures[index].sourceName,
-                  '${failures[index].failure}',
                 ),
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            sliver: SliverList.builder(
-              itemCount: listed.length,
-              itemBuilder: (_, index) =>
-                  _candidate(listed[index], l10n, running),
-            ),
-          ),
-        ],
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                  sliver: SliverList.builder(
+                    itemCount: listed.length,
+                    itemBuilder: (_, index) =>
+                        _candidate(listed[index], l10n, running),
+                  ),
+                ),
+              ],
+      ),
+    );
+    if (book != null) return page;
+    return PopScope(
+      canPop: !_choosingSource,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _choosingSource) _closeScope();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          if (_choosingSource)
+            const SingleActivator(LogicalKeyboardKey.escape): _closeScope,
+        },
+        child: page,
       ),
     );
   }

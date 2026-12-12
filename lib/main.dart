@@ -31,7 +31,6 @@ import 'source/linux_book_source_webview_adapter.dart';
 import 'source/linux_source_hatch.dart';
 import 'source/source_login.dart';
 import 'source/source_login_dialog.dart';
-import 'source/source_trial_page.dart';
 import 'source/online_bookshelf.dart';
 import 'source/precise_search_page.dart';
 import 'source/shelf_filter.dart';
@@ -201,6 +200,7 @@ class _LiberHomePageState extends State<LiberHomePage> {
   List<ShelfEntry> _importedBooks = const <ShelfEntry>[];
   Set<String> _localShelfIds = const <String>{};
   List<ImportedBookSource> _sources = const <ImportedBookSource>[];
+  final _recentSourceIds = <String>[];
   MigrationImportRecord? _migrationResult;
   String? _migrationMessage;
   LegacyImportReport? _spaceImport;
@@ -622,44 +622,15 @@ class _LiberHomePageState extends State<LiberHomePage> {
 
     Future<void> findBook() async {
       if (shelf == null) return;
-      final trial = await showModalBottomSheet<bool>(
-        context: context,
-        useSafeArea: true,
-        showDragHandle: true,
-        builder: (sheet) => SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.manage_search),
-                  title: Text(l10n.actionPreciseSearch),
-                  onTap: () => Navigator.pop(sheet, false),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.travel_explore),
-                  title: Text(l10n.actionSourceTrial),
-                  onTap: () => Navigator.pop(sheet, true),
-                ),
-              ],
-            ),
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => PreciseSearchPage(
+            service: shelf,
+            recentSourceIds: _recentSourceIds,
           ),
         ),
       );
-      if (!context.mounted || trial == null) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => trial
-              ? SourceTrialPage(sources: _sources, service: shelf)
-              : PreciseSearchPage(service: shelf),
-        ),
-      );
-      if (!mounted) return;
-      if (trial) {
-        await _refreshShelfViews();
-      } else {
-        setState(() => _onlineRevision++);
-      }
+      if (mounted) setState(() => _onlineRevision++);
     }
 
     Widget destination(

@@ -234,7 +234,7 @@ rows.
 
 The shelf opens in cover view. Switch to a list beside **+**; the selection lasts for this launch. Both views filter the loaded books without network requests. Jackets use local artwork, not remotely fetched cover URLs.
 
-Use **Find books** for precise search or source trials, and **+** for book links, local library access or migration. On narrow screens **More** contains source management, migration and settings. On desktop use the sidebar. The controlled source and its request trace are under **Settings** (or **More**), separate from the shelf.
+**Find books** opens precise search. Tap the scope under the title or type `@` to filter enabled sources by name or URL. Pick a source, then use **+** to add another. Removing the last source restores the selected group (all enabled sources by default). Recent picks last for this session. **Source trial** is in source management. Use the shelf's **+** for book links, local library access or migration. On narrow screens **More** contains source management, migration and settings. On desktop use the sidebar. The controlled source and its request trace are under **Settings** (or **More**), separate from the shelf.
 
 ### Driving the UI
 

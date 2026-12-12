@@ -46,9 +46,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navBackup => 'Migration';
 
   @override
-  String get actionPreciseSearch => 'Precise search';
-
-  @override
   String get actionSourceTrial => 'Source trial';
 
   @override
@@ -591,7 +588,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get nextChapter => 'Next chapter';
 
   @override
-  String get preciseSearchTitle => 'Precise search';
+  String get searchTitleHint => 'Book title · @ for sources';
+
+  @override
+  String get searchOptions => 'Search options';
+
+  @override
+  String get addSearchSource => 'Add a source to search';
+
+  @override
+  String get recentSearchSources => 'Recently used';
+
+  @override
+  String get matchingSearchSources => 'Matching sources';
 
   @override
   String switchSourceTitle(String title) {

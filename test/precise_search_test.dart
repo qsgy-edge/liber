@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fjs/fjs.dart' show ConvertTarget;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liber/domain/contracts.dart';
 import 'package:liber/source/book_source_management_page.dart';
@@ -310,6 +311,25 @@ void main() {
   }
 
   tearDown(() => store.close());
+  final verticalList = find
+      .byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      )
+      .first;
+
+  Future<void> openPicker(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('precise-source-group')));
+    await tester.pumpAndSettle();
+  }
+
+  Iterable<String> pickerGroups(WidgetTester tester) => tester
+      .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+      .map(
+        (chip) => (chip.key as ValueKey<String>).value.substring(
+          'precise-group-'.length,
+        ),
+      );
 
   Future<void> pumpEntry(
     WidgetTester tester, {
@@ -346,20 +366,24 @@ void main() {
     // 甲源 list order: the inexact hit before the exact one is a candidate, and
     // the early stop drops the one after it.
     expect(find.text('第三本'), findsNothing);
-    expect(find.textContaining('别人的作者'), findsOneWidget);
+    expect(
+      find.byKey(
+        const ValueKey('precise-hit-https://a.test-https://a.test/book/1'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('· 精确匹配'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('precise-status'))).data,
       '候选 3 本，其中精确匹配 1 本',
     );
-    // The candidate list is lazy (#86), so 乙源's row is built when the viewport
-    // reaches it: the two inexact candidates are both there, 乙源's below 甲源's.
+    // Both inexact candidates must be present by the time we reach 乙源.
     await tester.scrollUntilVisible(
       find.byKey(
         const ValueKey('precise-hit-https://b.test-https://b.test/book/1'),
       ),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalList,
     );
     expect(find.textContaining('别人的作者'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
@@ -400,22 +424,103 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('只搜索选中的书源', (tester) async {
-    sourceB.hits.add(candidate('https://b.test', '1', name, author));
-
-    await pumpEntry(tester);
-    expect(sourceB.searchCalls, 1);
-
-    await tester.tap(
-      find.byKey(const ValueKey('precise-source-https://b.test')),
+  testWidgets('同一输入框按名称和网址选源，保留书名；移除最后一个标签恢复全部', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      localizedApp(
+        home: PreciseSearchPage(service: shelf, openPipeline: open),
+      ),
     );
     await tester.pumpAndSettle();
-    sourceB.searchCalls = 0;
-    await tester.tap(find.byKey(const ValueKey('precise-search')));
+    final field = find.byKey(const ValueKey('precise-name'));
+    final submit = find.byKey(const ValueKey('precise-search'));
+    await tester.enterText(field, '$name@甲');
     await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('乙源'), findsNothing);
+    await tester.tap(find.text('甲源'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, name);
+    await openPicker(tester);
+    await tester.enterText(field, 'B.TEST');
+    await tester.pumpAndSettle();
+    expect(find.text('乙源'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(InputChip), findsNWidgets(2));
+    expect(sourceA.searchCalls, 0);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(sourceA.keywords, [name]);
+    expect(sourceB.keywords, [name]);
+    expect(sourceC.searchCalls, 0);
 
-    expect(sourceB.searchCalls, 0, reason: '未选中的书源不被搜索');
-    expect(find.textContaining('· 精确匹配'), findsNothing);
+    for (final label in ['乙源', '甲源']) {
+      final tag = find.widgetWithText(InputChip, label);
+      await tester.tapAt(tester.getRect(tag).centerRight - const Offset(16, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('全部书源'), findsOneWidget);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(sourceC.keywords, [name]);
+    await openPicker(tester);
+    expect(find.text('最近使用'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('recent-source-https://b.test')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, '乙源'), findsOneWidget);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(sourceA.searchCalls, 2);
+    expect(sourceB.searchCalls, 3);
+    expect(sourceC.searchCalls, 1);
+  });
+
+  testWidgets('取消选源、切组均不提交草稿；最近使用排除已停用书源', (tester) async {
+    await store.putSourceJson({...sourceA.source, 'bookSourceGroup': '常用'});
+    await store.putSourceJson({...sourceB.source, 'enabled': false});
+    await tester.pumpWidget(
+      localizedApp(
+        home: PreciseSearchPage(
+          service: shelf,
+          recentSourceIds: ['https://b.test', 'https://c.test'],
+          openPipeline: open,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('precise-name'));
+    await tester.tap(field);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '前@半',
+        selection: TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('取消'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '前半');
+    await tester.enterText(field, '$name@不存在');
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, name);
+    await openPicker(tester);
+    expect(find.text('乙源'), findsNothing);
+    expect(find.widgetWithText(ActionChip, '丙源'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('precise-group-常用')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, name);
+    expect(byRef.values.every((fake) => fake.searchCalls == 0), isTrue);
+    await openPicker(tester);
+    expect(find.text('丙源'), findsNothing);
+    expect(find.text('甲源'), findsOneWidget);
   });
 
   /// 乙源 as the operator's backup carries a disabled used source (#107: 5 of
@@ -440,6 +545,7 @@ void main() {
     expect(sourceA.searchCalls, 1, reason: '启用的书源照常搜索一次');
     expect(sourceC.searchCalls, 1, reason: '启用的书源照常搜索一次');
     expect(sourceB.searchCalls, 0, reason: '停用的书源不被搜索');
+    await openPicker(tester);
     expect(
       find.byKey(const ValueKey('precise-source-https://b.test')),
       findsNothing,
@@ -449,6 +555,8 @@ void main() {
       find.byKey(const ValueKey('precise-source-https://a.test')),
       findsOneWidget,
     );
+    await tester.tap(find.byTooltip('取消'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('· 精确匹配'), findsNothing);
     expect(find.textContaining('候选 1 本，其中精确匹配 0 本'), findsOneWidget);
 
@@ -483,11 +591,12 @@ void main() {
 
     await pumpEntry(tester);
     expect(sourceB.searchCalls, 1, reason: '重新启用后下一次搜索就包括它');
+    expect(find.textContaining('· 精确匹配'), findsOneWidget);
+    await openPicker(tester);
     expect(
       find.byKey(const ValueKey('precise-source-https://b.test')),
       findsOneWidget,
     );
-    expect(find.textContaining('· 精确匹配'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -507,6 +616,7 @@ void main() {
     expect(sourceB.searchCalls, 0);
     expect(sourceA.searchCalls, 1);
     expect(sourceC.searchCalls, 1);
+    await openPicker(tester);
     expect(
       find.byKey(const ValueKey('precise-source-https://b.test')),
       findsNothing,
@@ -1108,6 +1218,7 @@ void main() {
       expect(sourceA.searchCalls, 1, reason: '启用成员不受书源类型限制');
       expect(sourceB.searchCalls, 0, reason: '停用成员不搜索');
       expect(sourceC.searchCalls, 0, reason: '精品扩展不是精品的精确成员');
+      await openPicker(tester);
       expect(
         find.byKey(const ValueKey('precise-source-https://a.test')),
         findsOneWidget,
@@ -1120,14 +1231,7 @@ void main() {
         find.byKey(const ValueKey('precise-source-https://c.test')),
         findsNothing,
       );
-      await tester.tap(find.byKey(const ValueKey('precise-source-group')));
-      await tester.pumpAndSettle();
-      final items = tester
-          .widgetList<CheckedPopupMenuItem<String>>(
-            find.byType(CheckedPopupMenuItem<String>),
-          )
-          .map((item) => item.value)
-          .toList();
+      final items = pickerGroups(tester);
       expect(items, [
         '',
         '备用',
@@ -1177,31 +1281,24 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('precise-source-group')));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widgetList<CheckedPopupMenuItem<String>>(
-              find.byType(CheckedPopupMenuItem<String>),
-            )
-            .map((item) => item.value),
-        [
-          '',
-          '!',
-          '😀',
-          '10',
-          '2',
-          '备',
-          '合',
-          '中',
-          '中\u200b',
-          '中\ufe0f',
-          'a',
-          'A',
-          'ab',
-          'a\u200bb',
-          'e\u0301',
-          'é',
-        ],
-      );
+      expect(pickerGroups(tester), [
+        '',
+        '!',
+        '😀',
+        '10',
+        '2',
+        '备',
+        '合',
+        '中',
+        '中\u200b',
+        '中\ufe0f',
+        'a',
+        'A',
+        'ab',
+        'a\u200bb',
+        'e\u0301',
+        'é',
+      ]);
 
       await tester.tap(find.byKey(const ValueKey('precise-group-e\u0301')));
       await tester.pumpAndSettle();
@@ -1408,29 +1505,39 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openPicker(tester);
     final first = find.byKey(const ValueKey('precise-source-https://s0.test'));
     final last = find.byKey(const ValueKey('precise-source-https://s299.test'));
-    expect(find.byType(FilterChip).evaluate().length, lessThan(40));
+    expect(find.byType(ListTile).evaluate().length, lessThan(40));
     expect(last, findsNothing);
     await tester.tap(first);
     await tester.pumpAndSettle();
+    await openPicker(tester);
     await tester.scrollUntilVisible(
       last,
       600,
       maxScrolls: 60,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalList,
     );
-    expect(tester.widget<FilterChip>(last).selected, isTrue);
+    expect(tester.widget<ListTile>(last).selected, isFalse);
     await tester.tap(last);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      first,
-      -600,
-      maxScrolls: 60,
-      scrollable: find.byType(Scrollable).first,
+    expect(find.byType(InputChip), findsNWidgets(3));
+    await openPicker(tester);
+    expect(tester.widget<ListTile>(first).selected, isTrue);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('selected-source-https://s0.test')),
+      findsNothing,
     );
-    expect(tester.widget<FilterChip>(first).selected, isFalse);
-    expect(find.byType(FilterChip).evaluate().length, lessThan(60));
+    expect(
+      find.byKey(const ValueKey('selected-source-https://s299.test')),
+      findsOneWidget,
+    );
+    await openPicker(tester);
+    expect(tester.widget<ListTile>(first).selected, isFalse);
+    expect(find.byType(ListTile).evaluate().length, lessThan(60));
     expect(
       find.byKey(const ValueKey('precise-source-https://a.test')),
       findsNothing,
@@ -1573,7 +1680,7 @@ void main() {
       tester.scrollUntilVisible(
         find.byKey(ValueKey('precise-hit-$sourceUrl-$url')),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: verticalList,
       );
 
   testWidgets('候选行给出冻结的最新章节，空值答冻结的无最新章节信息', (tester) async {
@@ -2652,7 +2759,7 @@ void main() {
       reason: '走查还在跑，命中已经在页面上',
     );
     expect(
-      find.byType(CircularProgressIndicator),
+      find.byType(LinearProgressIndicator),
       findsOneWidget,
       reason: '走查还没结束',
     );
@@ -2668,7 +2775,7 @@ void main() {
       tester.widget<Text>(find.byKey(const ValueKey('precise-status'))).data,
       '候选 2 本，其中精确匹配 2 本',
     );
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -2743,7 +2850,7 @@ void main() {
       last,
       600,
       maxScrolls: 60,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalList,
     );
     expect(last, findsOneWidget);
     expect(
@@ -2755,7 +2862,7 @@ void main() {
   });
 
   testWidgets('几百个书源只构建可见的书源筛选项', (tester) async {
-    // Source chips must have the same viewport-backed construction as the
+    // Source rows must have the same viewport-backed construction as the
     // candidate rows: the last of 300 extra sources is not built at first.
     await moreSources(300);
 
@@ -2766,9 +2873,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await openPicker(tester);
 
     expect(
-      find.byType(FilterChip).evaluate().length,
+      find.byType(ListTile).evaluate().length,
       lessThan(40),
       reason: '303 个书源里只有可见的几十个筛选项被构建',
     );
@@ -2779,11 +2887,11 @@ void main() {
       last,
       600,
       maxScrolls: 60,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalList,
     );
     expect(last, findsOneWidget);
     expect(
-      find.byType(FilterChip).evaluate().length,
+      find.byType(ListTile).evaluate().length,
       lessThan(60),
       reason: '滚到末尾也只构建视口和缓存附近的书源筛选项',
     );

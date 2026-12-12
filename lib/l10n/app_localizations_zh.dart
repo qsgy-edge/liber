@@ -45,9 +45,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navBackup => '备份迁移';
 
   @override
-  String get actionPreciseSearch => '精确搜索';
-
-  @override
   String get actionSourceTrial => '书源试读';
 
   @override
@@ -583,7 +580,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get nextChapter => '下一章';
 
   @override
-  String get preciseSearchTitle => '精确搜索';
+  String get searchTitleHint => '输入书名，@ 选择书源';
+
+  @override
+  String get searchOptions => '搜索选项';
+
+  @override
+  String get addSearchSource => '添加搜索书源';
+
+  @override
+  String get recentSearchSources => '最近使用';
+
+  @override
+  String get matchingSearchSources => '匹配书源';
 
   @override
   String switchSourceTitle(String title) {
@@ -1348,9 +1357,6 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
   String get navBackup => '備份遷移';
 
   @override
-  String get actionPreciseSearch => '精確搜尋';
-
-  @override
   String get actionSourceTrial => '書源試讀';
 
   @override
@@ -1886,7 +1892,19 @@ class AppLocalizationsZhHantHk extends AppLocalizationsZh {
   String get nextChapter => '下一章';
 
   @override
-  String get preciseSearchTitle => '精確搜尋';
+  String get searchTitleHint => '輸入書名，@ 選擇書源';
+
+  @override
+  String get searchOptions => '搜尋選項';
+
+  @override
+  String get addSearchSource => '添加搜尋書源';
+
+  @override
+  String get recentSearchSources => '最近使用';
+
+  @override
+  String get matchingSearchSources => '匹配書源';
 
   @override
   String switchSourceTitle(String title) {
@@ -2651,9 +2669,6 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
   String get navBackup => '備份遷移';
 
   @override
-  String get actionPreciseSearch => '精確搜尋';
-
-  @override
   String get actionSourceTrial => '書源試讀';
 
   @override
@@ -3189,7 +3204,19 @@ class AppLocalizationsZhHantTw extends AppLocalizationsZh {
   String get nextChapter => '下一章';
 
   @override
-  String get preciseSearchTitle => '精確搜尋';
+  String get searchTitleHint => '輸入書名，@ 選擇書源';
+
+  @override
+  String get searchOptions => '搜尋選項';
+
+  @override
+  String get addSearchSource => '新增搜尋書源';
+
+  @override
+  String get recentSearchSources => '最近使用';
+
+  @override
+  String get matchingSearchSources => '匹配書源';
 
   @override
   String switchSourceTitle(String title) {

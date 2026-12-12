@@ -180,12 +180,6 @@ abstract class AppLocalizations {
   /// **'备份迁移'**
   String get navBackup;
 
-  /// No description provided for @actionPreciseSearch.
-  ///
-  /// In zh, this message translates to:
-  /// **'精确搜索'**
-  String get actionPreciseSearch;
-
   /// No description provided for @actionSourceTrial.
   ///
   /// In zh, this message translates to:
@@ -1074,11 +1068,35 @@ abstract class AppLocalizations {
   /// **'下一章'**
   String get nextChapter;
 
-  /// No description provided for @preciseSearchTitle.
+  /// No description provided for @searchTitleHint.
   ///
   /// In zh, this message translates to:
-  /// **'精确搜索'**
-  String get preciseSearchTitle;
+  /// **'输入书名，@ 选择书源'**
+  String get searchTitleHint;
+
+  /// No description provided for @searchOptions.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索选项'**
+  String get searchOptions;
+
+  /// No description provided for @addSearchSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加搜索书源'**
+  String get addSearchSource;
+
+  /// No description provided for @recentSearchSources.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近使用'**
+  String get recentSearchSources;
+
+  /// No description provided for @matchingSearchSources.
+  ///
+  /// In zh, this message translates to:
+  /// **'匹配书源'**
+  String get matchingSearchSources;
 
   /// No description provided for @switchSourceTitle.
   ///

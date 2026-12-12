@@ -64,6 +64,14 @@ void defaultAppTest(Directory Function() root) {
         await _pumpFrames(tester);
         await tester.tap(find.text('找书'));
         await _pumpFrames(tester);
+        expect(find.byKey(const ValueKey('precise-name')), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+        await _waitForGone(tester, find.byType(LinearProgressIndicator));
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('book-source-management')));
+        await _pumpFrames(tester);
+        await _waitForGone(tester, find.byType(LinearProgressIndicator));
         final trial = find.byIcon(Icons.travel_explore).hitTestable();
         await _waitFor(tester, trial);
         expect(trial, findsOneWidget);
@@ -273,11 +281,17 @@ void settingsEntryTest(Directory Function() root) {
         await _waitFor(tester, find.byType(OnlineBookshelf));
         await tester.tap(find.widgetWithText(ListTile, '找书'));
         await settleRoute();
-        await tester.tap(find.text('精确搜索'));
-        await settleRoute();
         await _waitFor(tester, find.byKey(const ValueKey('precise-status')));
         await _waitForGone(tester, find.byType(LinearProgressIndicator));
+        await tester.tap(find.byKey(const ValueKey('precise-source-group')));
+        await settleRoute();
+        expect(
+          find.byKey(const ValueKey('precise-source-fixture')),
+          findsOneWidget,
+        );
         expect(searchSource, findsNothing);
+        await tester.tap(find.byType(BackButton));
+        await settleRoute();
         await tester.tap(find.byType(BackButton));
         await settleRoute();
         await _waitFor(tester, find.byType(OnlineBookshelf));
@@ -294,8 +308,8 @@ void settingsEntryTest(Directory Function() root) {
         await _waitFor(tester, find.byType(OnlineBookshelf));
         await tester.tap(find.widgetWithText(ListTile, '找书'));
         await settleRoute();
-        await tester.tap(find.text('精确搜索'));
-        await settleRoute();
+        await _waitForGone(tester, find.byType(LinearProgressIndicator));
+        await tester.tap(find.byKey(const ValueKey('precise-source-group')));
         await _waitFor(tester, searchSource);
         expect(searchSource, findsOneWidget);
         expect(tester.takeException(), isNull);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
 import '../store/shelf.dart';
+import 'source_trial_page.dart';
 
 /// All Book Sources in the current space, including those excluded from search.
 class BookSourceManagementPage extends StatefulWidget {
@@ -88,6 +89,7 @@ class _BookSourceManagementPageState extends State<BookSourceManagementPage> {
               ImportedBookSource(
                 id: current.id,
                 data: {...current.data, 'enabled': enabled},
+                linuxWebViewLease: current.linuxWebViewLease,
               )
             else
               current,
@@ -105,7 +107,28 @@ class _BookSourceManagementPageState extends State<BookSourceManagementPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.bookSourcesTitle)),
+      appBar: AppBar(
+        title: Text(l10n.bookSourcesTitle),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.travel_explore),
+            label: Text(l10n.actionSourceTrial),
+            onPressed: _loading || _pending.isNotEmpty
+                ? null
+                : () async {
+                    await Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => SourceTrialPage(
+                          service: widget.service,
+                          sources: _sources,
+                        ),
+                      ),
+                    );
+                    if (mounted) await _load();
+                  },
+          ),
+        ],
+      ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
